@@ -38,6 +38,7 @@ import com.panl.pui.PuiIcon
 import com.panl.pui.PuiListRow
 import com.panl.pui.PuiNavContentPadding
 import com.panl.pui.PuiTheme
+import com.panl.pui.puiProgressiveTopBlur
 import com.panl.hook.plugin.tuner.ui.MiscSection
 import com.panl.pui.rememberStatusBarHeight
 
@@ -125,7 +126,9 @@ private fun SubPageBody(
     BackHandler { onBack() }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .puiProgressiveTopBlur(height = statusH + 6.dp),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,

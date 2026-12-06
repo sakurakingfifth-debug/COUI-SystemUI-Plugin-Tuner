@@ -30,30 +30,10 @@ public final class SystemServerHooks {
 
     public static void install(ClassLoader cl) {
         // 保住开发者选项里的最小宽度（重启不被还原）
-        try {
-            Class<?> at2 = Class.forName("android.app.ActivityThread");
-            Object th2 = at2.getMethod("currentActivityThread").invoke(null);
-            android.content.Context c2 = th2 == null ? null
-                    : (android.content.Context) at2.getMethod("getSystemContext").invoke(th2);
-            if (c2 != null) {
-                DensityKeeper.bind(c2);
-                DensityKeeper.apply(c2);
-            }
-        } catch (Throwable ignored) {
-        }
-
-        // 心跳：system_server 本身就是设置提供者，直接写
-        try {
-            Class<?> at = Class.forName("android.app.ActivityThread");
-            Object th = at.getMethod("currentActivityThread").invoke(null);
-            android.content.Context c = th == null ? null
-                    : (android.content.Context) at.getMethod("getSystemContext").invoke(th);
-            if (c != null) {
-                android.provider.Settings.Global.putLong(c.getContentResolver(),
-                        "fct_hb_sys", System.currentTimeMillis() / 1000L);
-            }
-        } catch (Throwable ignored) {
-        }
+        // 注意：不要在这里应用 DensityKeeper（DPI 覆盖）。
+        // system_server 里改 density 会让 CanvasCalculateLayoutRect 算出的矩形超出屏幕
+        // （实测 1272×2772 的屏算出 2579×4188 的 rect），随后 "unknown align result"，
+        // 三分屏卡住并退回单窗口。DPI 只在 UI 进程生效即可。
         Class<?> util = Reflect.findClass(cl, UTIL);
         if (util == null) {
             Log.e("OplusPanoramaWorkBranchUtil not found", new Throwable("missing"));
@@ -62,7 +42,8 @@ public final class SystemServerHooks {
 
         int n = 0;
 
-        // Pretend the tablet panorama branch is available ...
+        // 恢复 TRUE：置 FALSE 会让全景分支整体失效（功能全灭）。
+        // 副作用是 SystemUI 可能按平板布局下拉，那个问题另行处理。
         n += Reflect.hookByName(util, "hasTabletPanoramaWorkFeature", null, Boolean.TRUE);
         n += Reflect.hookByName(util, "hasPanoramaWorkFeature", null, Boolean.TRUE);
         n += Reflect.hookByName(util, "isPanoramaWorkBranchEnable", null, Boolean.TRUE);
@@ -92,7 +73,6 @@ public final class SystemServerHooks {
         Log.i("panorama branch hooks=" + n + " (tablet branch forced)");
 
         hookWindowLimit(cl);
-        hookDensity(cl);
     }
 
     /**

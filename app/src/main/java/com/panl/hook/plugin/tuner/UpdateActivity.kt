@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -125,10 +126,11 @@ private fun OtaScreen(onBack: () -> Unit) {
         Modifier
             .fillMaxSize()
             .background(scheme.surface)
+            .statusBarsPadding()
             .padding(horizontal = 16.dp)
             .verticalScroll(rememberScrollState())
     ) {
-        Spacer(Modifier.height(statusH + 8.dp))
+        Spacer(Modifier.height(8.dp))
 
         // 顶栏
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -219,7 +221,7 @@ private fun OtaScreen(onBack: () -> Unit) {
             )
         }
 
-        Spacer(Modifier.height(120.dp))
+        Spacer(Modifier.height(32.dp))
 
         // 三个圆钮
         Row(

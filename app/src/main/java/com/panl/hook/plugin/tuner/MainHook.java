@@ -67,6 +67,9 @@ public class MainHook implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
+        // 无条件日志：用来判断模块有没有被注入到该进程（尤其是 system_server）
+        de.robv.android.xposed.XposedBridge.log("MainHook entered: " + lp.packageName);
+
         if (lp == null || lp.packageName == null) {
             return;
         }
@@ -78,15 +81,30 @@ public class MainHook implements IXposedHookLoadPackage {
         }
         // 系统桌面（全景虚拟屏）：system_server 与多窗口进程
         if ("android".equals(lp.packageName) || "system".equals(lp.packageName)) {
-            if (com.panl.hook.plugin.tuner.panorama.Prefs.enabled()) {
-                com.panl.hook.plugin.tuner.panorama.SystemServerHooks.install(lp.classLoader);
+            // system_server 里读不到 App 的 SharedPreferences（SELinux），
+            // Prefs.enabled() 会恒为 false，导致 hook 一个都装不上。
+            // 这里改为无条件安装，开关只影响 UI 显示。
+            boolean en = false;
+            try {
+                en = com.panl.hook.plugin.tuner.panorama.Prefs.enabled();
+            } catch (Throwable ignored) {
             }
+            de.robv.android.xposed.XposedBridge.log(
+                    "MainHook: system branch, prefs.enabled=" + en + " -> install hooks anyway");
+            com.panl.hook.plugin.tuner.panorama.SystemServerHooks.install(lp.classLoader);
             return;
         }
         if ("com.oplus.pscanvas".equals(lp.packageName)) {
-            if (com.panl.hook.plugin.tuner.panorama.Prefs.enabled()) {
-                com.panl.hook.plugin.tuner.panorama.ContainerHooks.install(lp.classLoader);
+            // 同 system_server：容器进程里 Prefs.enabled() 读不到设置会返回 false，
+            // 之前因此从未安装容器 hook，导致 3 面板算不出布局。
+            boolean en = false;
+            try {
+                en = com.panl.hook.plugin.tuner.panorama.Prefs.enabled();
+            } catch (Throwable ignored) {
             }
+            de.robv.android.xposed.XposedBridge.log(
+                    "MainHook: psc anvas, prefs.enabled=" + en + " -> install container hooks");
+            com.panl.hook.plugin.tuner.panorama.ContainerHooks.install(lp.classLoader);
             return;
         }
         if (!PKG.equals(lp.packageName) && !PKG_PLUGINS.equals(lp.packageName)) {
