@@ -22,8 +22,11 @@ import de.robv.android.xposed.XposedHelpers;
 final class GalleryHooks {
 
     private static final String CLS_OLIVE_SPEC = "com.oplus.gallery.basebiz.olive.util.OliveSaveSpec";
-    private static final String CLS_DURATION = "com.oplus.aiunit.vision.eeh";
-    private static final String CLS_CONFIG = "com.oplus.aiunit.vision.fxb";
+    /** 混淆名会随相册版本变：17.31 之前是 eeh/fxb，17.31.8 起是 bjk/r7e */
+    private static final String[] CLS_DURATION = {
+            "com.oplus.aiunit.vision.eeh", "com.oplus.aiunit.vision.bjk"};
+    private static final String[] CLS_CONFIG = {
+            "com.oplus.aiunit.vision.fxb", "com.oplus.aiunit.vision.r7e"};
 
     private static final ThreadLocal<Boolean> IN_PROBE = new ThreadLocal<Boolean>() {
         @Override
@@ -76,64 +79,76 @@ final class GalleryHooks {
 
     /** G2：long eeh.b() —— 硬上限（3000 / 6000） */
     private static boolean hookMaxDurationMs(ClassLoader cl) {
-        try {
-            XposedHelpers.findAndHookMethod(CLS_DURATION, cl, "b", new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam p) {
-                    if (IN_PROBE.get() || !HookConfig.galleryEnabled()) {
-                        return;
+        for (final String cls : CLS_DURATION) {
+            try {
+                XposedHelpers.findAndHookMethod(cls, cl, "b", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        if (IN_PROBE.get() || !HookConfig.galleryEnabled()) {
+                            return;
+                        }
+                        if (PROBED.compareAndSet(false, true)) {
+                            XLog.i("probe " + cls + ".b() original=" + probe(p)
+                                    + " -> " + HookConfig.galleryTargetMs());
+                        }
+                        p.setResult(HookConfig.galleryTargetMs());
                     }
-                    if (PROBED.compareAndSet(false, true)) {
-                        XLog.i("probe eeh.b() original=" + probe(p) + " -> " + HookConfig.galleryTargetMs());
-                    }
-                    p.setResult(HookConfig.galleryTargetMs());
-                }
-            });
-            return true;
-        } catch (Throwable t) {
-            XLog.e("hook eeh.b failed", t);
-            return false;
+                });
+                XLog.i("duration class = " + cls);
+                return true;
+            } catch (Throwable t) {
+                XLog.w("duration class " + cls + " miss: " + t);
+            }
         }
+        XLog.e("hook maxDuration failed", new Throwable("no candidate class"));
+        return false;
     }
 
     /** G3：int fxb.d(String key, int def) —— 文案 + 导出前校验 */
     private static boolean hookMaxDurationSec(ClassLoader cl) {
-        try {
-            XposedHelpers.findAndHookMethod(CLS_CONFIG, cl, "d", String.class, int.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam p) {
-                            if (!HookConfig.galleryEnabled()) return;
-                            if (HookConfig.GAL_MAX_SEC.equals(p.args[0])) {
-                                p.setResult(HookConfig.gallerySeconds());
+        for (final String cls : CLS_CONFIG) {
+            try {
+                XposedHelpers.findAndHookMethod(cls, cl, "d", String.class, int.class,
+                        new XC_MethodHook() {
+                            @Override
+                            protected void beforeHookedMethod(MethodHookParam p) {
+                                if (!HookConfig.galleryEnabled()) return;
+                                if (HookConfig.GAL_MAX_SEC.equals(p.args[0])) {
+                                    p.setResult(HookConfig.gallerySeconds());
+                                }
                             }
-                        }
-                    });
-            return true;
-        } catch (Throwable t) {
-            XLog.e("hook fxb.d failed", t);
-            return false;
+                        });
+                XLog.i("config class = " + cls);
+                return true;
+            } catch (Throwable t) {
+                XLog.w("config class " + cls + " miss: " + t);
+            }
         }
+        XLog.e("hook fxb.d failed", new Throwable("no candidate class"));
+        return false;
     }
 
     /** G4：boolean fxb.c(int flag, String key, boolean def) —— OliveSaveSpec.b() 的底层兜底 */
     private static boolean hookFlagReader(ClassLoader cl) {
-        try {
-            XposedHelpers.findAndHookMethod(CLS_CONFIG, cl, "c",
-                    int.class, String.class, boolean.class, new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam p) {
-                            if (!HookConfig.galleryEnabled()) return;
-                            if (HookConfig.GAL_FLAG_DYNAMIC.equals(p.args[1])) {
-                                p.setResult(Boolean.TRUE);
+        for (final String cls : CLS_CONFIG) {
+            try {
+                XposedHelpers.findAndHookMethod(cls, cl, "c",
+                        int.class, String.class, boolean.class, new XC_MethodHook() {
+                            @Override
+                            protected void beforeHookedMethod(MethodHookParam p) {
+                                if (!HookConfig.galleryEnabled()) return;
+                                if (HookConfig.GAL_FLAG_DYNAMIC.equals(p.args[1])) {
+                                    p.setResult(Boolean.TRUE);
+                                }
                             }
-                        }
-                    });
-            return true;
-        } catch (Throwable t) {
-            XLog.e("hook fxb.c failed", t);
-            return false;
+                        });
+                return true;
+            } catch (Throwable t) {
+                XLog.w("flag reader " + cls + " miss: " + t);
+            }
         }
+        XLog.e("hook fxb.c failed", new Throwable("no candidate class"));
+        return false;
     }
 
     private static Object probe(XC_MethodHook.MethodHookParam p) {

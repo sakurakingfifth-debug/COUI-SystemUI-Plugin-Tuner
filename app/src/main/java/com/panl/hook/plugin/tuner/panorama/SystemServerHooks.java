@@ -28,6 +28,53 @@ public final class SystemServerHooks {
     private SystemServerHooks() {
     }
 
+
+    /** 开关状态缓存 1s：Settings 读取很贵，而这些方法每秒被调用上百次。 */
+    private static long sEnAt = -1000L;
+    private static boolean sEn = true;
+    private static int sLastWant = Integer.MIN_VALUE;
+
+    private static boolean on() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - sEnAt > 1000L) {
+            sEnAt = now;
+            try {
+                sEn = Prefs.enabled();
+            } catch (Throwable t) {
+                sEn = true;
+            }
+        }
+        return sEn;
+    }
+
+    /** 装一个「运行时看开关」的布尔覆盖，关掉开关时立刻失效，不需要重启。 */
+    private static int hookFlag(Class<?> c, String name, final boolean value) {
+        if (c == null) {
+            return 0;
+        }
+        int n = 0;
+        for (Method m : Reflect.methodsNamed(c, name)) {
+            if (m.getReturnType() != boolean.class || m.getParameterTypes().length != 0) {
+                continue;
+            }
+            try {
+                XposedBridge.hookMethod(m, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (!on()) {
+                            return;
+                        }
+                        param.setResult(value);
+                    }
+                });
+                n++;
+            } catch (Throwable t) {
+                Log.e("hook " + name + " failed", t);
+            }
+        }
+        return n;
+    }
+
     public static void install(ClassLoader cl) {
         // 保住开发者选项里的最小宽度（重启不被还原）
         // 注意：不要在这里应用 DensityKeeper（DPI 覆盖）。
@@ -44,15 +91,15 @@ public final class SystemServerHooks {
 
         // 恢复 TRUE：置 FALSE 会让全景分支整体失效（功能全灭）。
         // 副作用是 SystemUI 可能按平板布局下拉，那个问题另行处理。
-        n += Reflect.hookByName(util, "hasTabletPanoramaWorkFeature", null, Boolean.TRUE);
-        n += Reflect.hookByName(util, "hasPanoramaWorkFeature", null, Boolean.TRUE);
-        n += Reflect.hookByName(util, "isPanoramaWorkBranchEnable", null, Boolean.TRUE);
-        n += Reflect.hookByName(util, "isPanoramaWorkBranchExcludeSmallDevice", null, Boolean.TRUE);
+        n += hookFlag(util, "hasTabletPanoramaWorkFeature", true);
+        n += hookFlag(util, "hasPanoramaWorkFeature", true);
+        n += hookFlag(util, "isPanoramaWorkBranchEnable", true);
+        n += hookFlag(util, "isPanoramaWorkBranchExcludeSmallDevice", true);
 
         // ... and keep the phone/foldable branch off, otherwise the 2-window cap kicks in.
-        n += Reflect.hookByName(util, "hasFoldPanoramaWorkFeature", null, Boolean.FALSE);
-        n += Reflect.hookByName(util, "isFoldPanoramaWorkEnable", null, Boolean.FALSE);
-        n += Reflect.hookByName(util, "isPanoramaWorkBranchForSmallDevice", null, Boolean.FALSE);
+        n += hookFlag(util, "hasFoldPanoramaWorkFeature", false);
+        n += hookFlag(util, "isFoldPanoramaWorkEnable", false);
+        n += hookFlag(util, "isPanoramaWorkBranchForSmallDevice", false);
 
         for (Method m : Reflect.methodsNamed(util, "isPanoramaForcedDisable")) {
             if (m.getReturnType() == boolean.class) {
@@ -335,7 +382,7 @@ public final class SystemServerHooks {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
                         // 总开关在运行时判断：装 hook 时可能读不到设置，这里一定读得到
-                        if (!Prefs.enabled()) {
+                        if (!on()) {
                             return;
                         }
                         if (!Prefs.getBool("float", true)) {
@@ -344,8 +391,11 @@ public final class SystemServerHooks {
                         int want = Prefs.getInt("num", 3);
                         Object r = param.getResult();
                         param.setResult(want);
-                        Log.i("getMaxWinNum scenario=" + param.args[0]
-                                + " " + r + " -> " + want);
+                        if (want != sLastWant) {   // 只在变化时打，否则每秒上千行
+                            sLastWant = want;
+                            Log.i("getMaxWinNum scenario=" + param.args[0]
+                                    + " " + r + " -> " + want);
+                        }
                     }
                 });
                 n++;
