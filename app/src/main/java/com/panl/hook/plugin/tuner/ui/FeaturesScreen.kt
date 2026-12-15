@@ -252,7 +252,7 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
                     )
                     com.panl.pui.PuiListRow(
                         icon = null,
-                        vector = com.panl.pui.PuiEqual,
+                        vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_haptic_vibration),
                         title = stringResource(R.string.entry_haptic),
                         subtitle = stringResource(R.string.sub_entry_haptic),
                         showDivider = true,

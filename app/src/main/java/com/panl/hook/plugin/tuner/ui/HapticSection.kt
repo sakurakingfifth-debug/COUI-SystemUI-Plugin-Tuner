@@ -10,9 +10,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import com.panl.hook.plugin.tuner.Prefs
 import com.panl.hook.plugin.tuner.R
-import com.panl.pui.PuiEqual
 import com.panl.pui.PuiGroup
 import com.panl.pui.PuiSliderRow
 import com.panl.pui.PuiSwitchRow
@@ -73,7 +73,7 @@ internal fun HapticSection() {
             )
             PuiSliderRow(
                 icon = null,
-                vector = PuiEqual,
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_haptic_touch),
                 label = stringResource(R.string.haptic_touch),
                 value = touch,
                 enabled = on,
@@ -88,7 +88,7 @@ internal fun HapticSection() {
             }
             PuiSliderRow(
                 icon = null,
-                vector = PuiEqual,
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_haptic_notify),
                 label = stringResource(R.string.haptic_notify),
                 value = notify,
                 enabled = on,
@@ -103,7 +103,7 @@ internal fun HapticSection() {
             }
             PuiSliderRow(
                 icon = null,
-                vector = PuiEqual,
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_haptic_ring),
                 label = stringResource(R.string.haptic_ring),
                 value = ring,
                 enabled = on,
