@@ -29,8 +29,12 @@ public final class HapticHooks {
     private static final String CLS_SETTINGS = "com.android.server.vibrator.VibrationSettings";
     private static final String CLS_SCALER = "com.android.server.vibrator.VibrationScaler";
     private static final String CLS_HAL_WRAPPER = "com.android.server.vibrator.OplusVibratorHalWrapper";
+    private static final String CLS_CONDUCTOR_EXT =
+            "com.android.server.vibrator.VibrationStepConductorExtImpl";
     private static final int MAX_INTENSITY = 2400;
     private static volatile boolean sLoggedVmax;
+    private static volatile boolean sLoggedRatio;
+    private static volatile boolean sLoggedIntensity;
 
     private HapticHooks() {
     }
@@ -40,6 +44,7 @@ public final class HapticHooks {
         n += hookCurrentIntensity(cl);
         n += hookScaleFactor(cl);
         n += hookVmax(cl);
+        n += hookAmplitudeRatio(cl);
         XposedBridge.log(TAG + ": installed " + n + " hook(s)");
     }
 
@@ -68,6 +73,11 @@ public final class HapticHooks {
                                     return;
                                 }
                                 int usage = (Integer) param.args[0];
+                                if (!sLoggedIntensity) {
+                                    sLoggedIntensity = true;
+                                    XposedBridge.log(TAG + ": intensity usage=" + usage
+                                            + " -> " + HapticPrefs.intensityFor(usage));
+                                }
                                 int v = HapticPrefs.intensityFor(usage);
                                 if (v >= 0) {
                                     param.setResult(Math.max(0, Math.min(MAX_INTENSITY, v)));
@@ -131,6 +141,65 @@ public final class HapticHooks {
             return 1;
         } catch (Throwable t) {
             XposedBridge.log(TAG + ": hook linearMotorVibratorSetVmax failed — " + t);
+            return 0;
+        }
+    }
+
+
+    /**
+     * 真正让「预置效果」变强的入口：
+     *   PerformOplusPrebakedStep.play():
+     *     strength = (int)(OplusPrebakedSegment.getEffectStrength() * conductor.getVibrationAmplitudeRatio());
+     *     if (!mIsOriginVibrator) vibrator.linearMotorVibratorOn(waveformId, strength, rtp);
+     *     else                    vibrator.performExtPrebaked(waveformId, duration, strength, ...);
+     *
+     * 另一条老路（amplitude * 2400 -> setVmax）只在某些 step 里用，本机 17:48 的
+     * dumpsys 显示播放的是 OplusPrebakedSegment，且 vmax 钩子一次都没被调到，
+     * 说明走的是 linearMotorVibratorOn —— 它直接吃 strength（0..2400），
+     * 所以把 getVibrationAmplitudeRatio() 的返回值放大即可把 strength 一起放大。
+     * 上游该方法把自身字段夹在 [0,1]，但我们是在 after 里改返回值，不受它夹。
+     */
+    private static int hookAmplitudeRatio(ClassLoader cl) {
+        try {
+            Class<?> cls = findClass(cl, CLS_CONDUCTOR_EXT);
+            if (cls == null) {
+                XposedBridge.log(TAG + ": " + CLS_CONDUCTOR_EXT + " not found");
+                return 0;
+            }
+            XposedHelpers.findAndHookMethod(cls, "getVibrationAmplitudeRatio",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                if (!HapticPrefs.enabled()) {
+                                    return;
+                                }
+                                float boost = HapticPrefs.vmaxBoost();
+                                Object r = param.getResult();
+                                if (!(r instanceof Float)) {
+                                    return;
+                                }
+                                float f = (Float) r;
+                                if (!sLoggedRatio) {
+                                    sLoggedRatio = true;
+                                    XposedBridge.log(TAG + ": ratio " + f + " boost=" + boost
+                                            + " enabled=" + HapticPrefs.enabled());
+                                }
+                                if (boost <= 1f) {
+                                    return;
+                                }
+                                float nf = f * boost;
+                                if (nf > 4f) {
+                                    nf = 4f;
+                                }
+                                param.setResult(nf);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            return 1;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": hook getVibrationAmplitudeRatio failed — " + t);
             return 0;
         }
     }
