@@ -27,6 +27,7 @@ private const val K_TOUCH = "fct_haptic_touch"
 private const val K_NOTIFY = "fct_haptic_notify"
 private const val K_RING = "fct_haptic_ring"
 private const val K_GAIN = "fct_haptic_gain"
+private const val K_VMAX = "fct_haptic_vmax"
 
 /**
  * 振感增强：
@@ -60,6 +61,7 @@ internal fun HapticSection() {
         mutableIntStateOf(Prefs.getInt(ctx, K_RING, sysInt("ring_stepless_vibration_intensity", 2400)))
     }
     var gain by remember { mutableIntStateOf(Prefs.getInt(ctx, K_GAIN, 100)) }
+    var vmax by remember { mutableIntStateOf(Prefs.getInt(ctx, K_VMAX, 100)) }
 
     Column {
         PuiGroup(title = stringResource(R.string.grp_haptic)) {
@@ -78,6 +80,7 @@ internal fun HapticSection() {
                         Prefs.putGlobal(ctx, K_NOTIFY, notify)
                         Prefs.putGlobal(ctx, K_RING, ring)
                         Prefs.putGlobal(ctx, K_GAIN, gain)
+                        Prefs.putGlobal(ctx, K_VMAX, vmax)
                     }
                 }
             )
@@ -125,6 +128,21 @@ internal fun HapticSection() {
             ) {
                 ring = it
                 Prefs.putGlobalAsync(ctx, K_RING, it)
+            }
+            PuiSliderRow(
+                icon = null,
+                vector = PuiEqual,
+                label = stringResource(R.string.haptic_vmax),
+                value = vmax,
+                enabled = on,
+                min = 100,
+                max = 150,
+                step = 5,
+                suffix = "%",
+                showDivider = true
+            ) {
+                vmax = it
+                Prefs.putGlobalAsync(ctx, K_VMAX, it)
             }
             PuiSliderRow(
                 icon = null,

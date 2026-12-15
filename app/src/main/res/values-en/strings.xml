@@ -136,5 +136,6 @@
     <string name="haptic_notify">Notification strength</string>
     <string name="haptic_ring">Ringtone strength</string>
     <string name="haptic_gain">Global gain</string>
-    <string name="haptic_hint">Strength range 0-2400 (system defaults: touch 2000, notification 1800, ringtone 2400). Global gain multiplies the amplitude factor derived from strength; already-maxed effects cannot go louder.</string>
+    <string name="haptic_vmax">Motor vmax boost (experimental)</string>
+    <string name="haptic_hint">Strength range 0-2400 (system defaults: touch 2000, notification 1800, ringtone 2400). Global gain multiplies the amplitude factor; amplitude itself is capped, so already-maxed effects need Motor vmax boost (experimental, may increase power/heat, HAL may ignore it); takes effect after reboot.</string>
 </resources>

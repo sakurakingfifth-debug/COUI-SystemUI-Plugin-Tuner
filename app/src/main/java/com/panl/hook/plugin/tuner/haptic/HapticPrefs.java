@@ -15,6 +15,7 @@ import android.provider.Settings;
  *   fct_haptic_notify  通知场景强度 0..2400
  *   fct_haptic_ring    铃声/闹钟场景强度 0..2400
  *   fct_haptic_gain    全局增益百分比 100..200（默认 100）
+ *   fct_haptic_vmax    马达上限（setVmax）放大百分比 100..150（默认 100，实验性）
  */
 public final class HapticPrefs {
 
@@ -23,6 +24,7 @@ public final class HapticPrefs {
     public static final String K_NOTIFY = "fct_haptic_notify";
     public static final String K_RING = "fct_haptic_ring";
     public static final String K_GAIN = "fct_haptic_gain";
+    public static final String K_VMAX = "fct_haptic_vmax";
 
     /** VibrationAttributes.Usage 的取值（AOSP 固定常量） */
     public static final int USAGE_RINGTONE = 33;
@@ -39,7 +41,7 @@ public final class HapticPrefs {
     private static final long TTL_MS = 1000L;
     private static long sAt = -100000L;
     private static boolean sOn;
-    private static int sTouch = -1, sNotify = -1, sRing = -1, sGain = 100;
+    private static int sTouch = -1, sNotify = -1, sRing = -1, sGain = 100, sVmax = 100;
 
     private HapticPrefs() {
     }
@@ -75,6 +77,7 @@ public final class HapticPrefs {
             sNotify = Settings.Global.getInt(cr, K_NOTIFY, -1);
             sRing = Settings.Global.getInt(cr, K_RING, -1);
             sGain = Settings.Global.getInt(cr, K_GAIN, 100);
+            sVmax = Settings.Global.getInt(cr, K_VMAX, 100);
         } catch (Throwable ignored) {
         }
     }
@@ -122,5 +125,21 @@ public final class HapticPrefs {
             g = 200;
         }
         return g / 100f;
+    }
+
+    /** 马达上限放大倍率：1.0 为原样，最高 1.5。开关关闭时恒为 1.0。 */
+    public static float vmaxBoost() {
+        refresh();
+        if (!sOn) {
+            return 1f;
+        }
+        int v = sVmax;
+        if (v < 100) {
+            v = 100;
+        }
+        if (v > 150) {
+            v = 150;
+        }
+        return v / 100f;
     }
 }

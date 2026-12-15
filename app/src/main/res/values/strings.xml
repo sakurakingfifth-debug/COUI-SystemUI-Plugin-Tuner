@@ -177,5 +177,6 @@
     <string name="haptic_notify">通知强度</string>
     <string name="haptic_ring">铃声强度</string>
     <string name="haptic_gain">全局增益</string>
-    <string name="haptic_hint">强度范围 0–2400（系统默认：触摸 2000、通知 1800、铃声 2400）。全局增益乘在按强度算出的振幅上，已满幅的振感不会再变强。</string>
+    <string name="haptic_vmax">马达上限增幅（实验）</string>
+    <string name="haptic_hint">强度范围 0–2400（系统默认：触摸 2000、通知 1800、铃声 2400）。全局增益乘在按强度算出的振幅上；振幅本身封顶，已满幅的振感要靠「马达上限增幅」提升（实验性，可能增加耗电/发热，HAL 也可能不认），重启后生效。</string>
 </resources>
