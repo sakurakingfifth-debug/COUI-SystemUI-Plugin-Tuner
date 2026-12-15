@@ -39,6 +39,8 @@ public final class LauncherStackHaptic {
     /** 混淆名（系统桌面 17.6.3） */
     private static final String CLS_STACK_DELEGATE = "qea";
     private static final String CLS_OVER_SCROLLER = "com.android.launcher3.util.OverScroller";
+    /** OPlus VibrationUtils（Java 类名 xdb），平铺会调 xdb.g(ctx, 68, 65, true) */
+    private static final String CLS_VIB_UTIL = "xdb";
     /** 兜底方案用到的 View */
     private static final String CLS_TOUCH_VIEW = "com.android.quickstep.views.OplusStackTaskView";
 
@@ -46,6 +48,10 @@ public final class LauncherStackHaptic {
 
     private static boolean sLogged, sLoggedFail;
     private static int sLogY0;
+    /** y0 放行的时间戳（uptimeMillis），xdb.g 钩子据此识别「这是堆叠滑动触发的振动」 */
+    private static volatile long sAllowedAt;
+    /** 堆叠滑动振动时长（ms），比平铺的 65ms 更长、振幅拉满 */
+    private static final long STACK_VIBRATE_MS = 95L;
     private static long sCfgAt = -100000L;
     private static boolean sOn = true;
 
@@ -56,6 +62,88 @@ public final class LauncherStackHaptic {
         if (!hookStackVibrateGate(cl)) {
             XposedBridge.log(TAG + ": y0 gate hook unavailable, fallback to onTouch");
             hookOnTouchFallback(cl);
+            return;
+        }
+        hookVibrateDispatch(cl);
+    }
+
+    /**
+     * 平铺/堆叠共用的振动出口 xdb.g(Context, effectType, durationMs, useLinear)：
+     * 当它是被我们放行的堆叠滑动触发时（y0 刚返回 true 几十毫秒内，且 effectType=68/65ms），
+     * 跳过原实现，改用更猛的一发：OneShot 95ms + 振幅 255 + usage=TOUCH。
+     */
+    private static void hookVibrateDispatch(ClassLoader cl) {
+        try {
+            Class<?> c = Class.forName(CLS_VIB_UTIL, false, cl);
+            Method target = null;
+            for (Method m : c.getDeclaredMethods()) {
+                Class<?>[] ps = m.getParameterTypes();
+                if (m.getName().equals("g") && ps.length == 4
+                        && ps[0] == Context.class && ps[1] == int.class
+                        && ps[2] == long.class && ps[3] == boolean.class) {
+                    target = m;
+                    break;
+                }
+            }
+            if (target == null) {
+                XposedBridge.log(TAG + ": xdb.g(Context,int,long,boolean) not found");
+                return;
+            }
+            XposedBridge.hookMethod(target, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        long age = android.os.SystemClock.uptimeMillis() - sAllowedAt;
+                        int type = (Integer) param.args[1];
+                        if (age > 100L || type != 68) {
+                            return;
+                        }
+                        Context ctx = (Context) param.args[0];
+                        if (!enabled(ctx)) {
+                            return;
+                        }
+                        param.setResult(null);   // 跳过原实现
+                        vibrateStack(ctx);
+                    } catch (Throwable t) {
+                        if (!sLoggedFail) {
+                            sLoggedFail = true;
+                            XposedBridge.log(TAG + ": xdb.g hook error — " + t);
+                        }
+                    }
+                }
+            });
+            XposedBridge.log(TAG + ": hooked xdb.g (stack vibrate boost)");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": hookVibrateDispatch failed — " + t);
+        }
+    }
+
+    private static void vibrateStack(Context ctx) {
+        try {
+            Vibrator vib = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) {
+                    vib = vm.getDefaultVibrator();
+                }
+            }
+            if (vib == null) {
+                vib = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vib == null || !vib.hasVibrator()) {
+                return;
+            }
+            vib.vibrate(VibrationEffect.createOneShot(STACK_VIBRATE_MS, 255),
+                    new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_TOUCH).build());
+            if (!sLogged) {
+                sLogged = true;
+                XposedBridge.log(TAG + ": stack haptic fired (one-shot " + STACK_VIBRATE_MS + "ms amp=255)");
+            }
+        } catch (Throwable t) {
+            if (!sLoggedFail) {
+                sLoggedFail = true;
+                XposedBridge.log(TAG + ": stack vibrate failed — " + t);
+            }
         }
     }
 
@@ -109,6 +197,9 @@ public final class LauncherStackHaptic {
                         float curr = (Float) getCurrVelocity.invoke(scroller);
                         float fast = fFast.getFloat(recents);
                         boolean cond = Math.abs(curr) > fast;
+                        if (cond) {
+                            sAllowedAt = android.os.SystemClock.uptimeMillis();
+                        }
                         if (sLogY0 < 30) {
                             sLogY0++;
                             XposedBridge.log(TAG + ": y0 currVelocity=" + (int) curr
