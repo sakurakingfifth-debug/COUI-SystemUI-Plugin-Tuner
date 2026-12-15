@@ -129,7 +129,7 @@ internal fun HapticSection() {
                 icon = null,
                 vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_haptic_stack),
                 title = stringResource(R.string.haptic_stack_on),
-                subtitle = stringResource(R.string.haptic_stack_on_sub),
+                subtitle = "",
                 checked = stackOn,
                 showDivider = false,
                 onChange = {
