@@ -197,7 +197,6 @@ private fun SysUiEntries(onOpen: (String, Rect?) -> Unit) {
     var fluidRect by remember { mutableStateOf<Rect?>(null) }
     var gestureRect by remember { mutableStateOf<Rect?>(null) }
     var ccRect by remember { mutableStateOf<Rect?>(null) }
-    var hapticRect by remember { mutableStateOf<Rect?>(null) }
     PuiGroup(title = null) {
         PuiListRow(
             icon = null,
@@ -223,20 +222,10 @@ private fun SysUiEntries(onOpen: (String, Rect?) -> Unit) {
             icon = PuiIcon.Grid,
             title = stringResource(R.string.entry_cc),
             subtitle = stringResource(R.string.sub_entry_cc),
-            showDivider = true,
+            showDivider = false,
             showChevron = true,
             modifier = Modifier.captureBounds { ccRect = it },
             onClick = { onOpen(SubPageActivity.PAGE_CC, ccRect) }
-        )
-        PuiListRow(
-            icon = null,
-            vector = com.panl.pui.PuiEqual,
-            title = stringResource(R.string.entry_haptic),
-            subtitle = stringResource(R.string.sub_entry_haptic),
-            showDivider = false,
-            showChevron = true,
-            modifier = Modifier.captureBounds { hapticRect = it },
-            onClick = { onOpen(SubPageActivity.PAGE_HAPTIC, hapticRect) }
         )
     }
 }

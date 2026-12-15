@@ -143,6 +143,7 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
     var cameraRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var galleryRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var desktopRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    var hapticRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var miscRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     val sysuiLabel = stringResource(R.string.entry_sysui)
     val cameraLabel = stringResource(R.string.entry_camera)
@@ -150,10 +151,12 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
     val desktopLabel = stringResource(R.string.entry_desktop)
     val fluidLabel = stringResource(R.string.entry_fluid)
     val gestureLabel = stringResource(R.string.entry_gesture)
+    val featuresLabel = stringResource(R.string.nav_features)
     fun groupOf(route: String): String = when (route) {
         "fluid", "gesture" -> sysuiLabel
         "gallery" -> galleryLabel
         "desktop" -> desktopLabel
+        "haptic" -> featuresLabel
         else -> cameraLabel
     }
 
@@ -246,6 +249,16 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
                         showChevron = true,
                         modifier = Modifier.captureBounds { desktopRect = it },
                         onClick = { onOpen("desktop", desktopRect) }
+                    )
+                    com.panl.pui.PuiListRow(
+                        icon = null,
+                        vector = com.panl.pui.PuiEqual,
+                        title = stringResource(R.string.entry_haptic),
+                        subtitle = stringResource(R.string.sub_entry_haptic),
+                        showDivider = true,
+                        showChevron = true,
+                        modifier = Modifier.captureBounds { hapticRect = it },
+                        onClick = { onOpen("haptic", hapticRect) }
                     )
                     com.panl.pui.PuiListRow(
                         icon = null,
