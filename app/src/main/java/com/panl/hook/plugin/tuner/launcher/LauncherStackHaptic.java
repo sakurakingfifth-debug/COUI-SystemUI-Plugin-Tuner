@@ -10,50 +10,175 @@ import android.provider.Settings;
 import android.view.MotionEvent;
 import android.view.View;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
 /**
- * 最近任务「堆叠」模式左右滑时补上振动。
+ * 最近任务「堆叠」模式左右滑时补上振动（按 17.3.12 社区补丁的思路，用 hook 实现）。
  *
- * 现状（系统桌面 17.6.3）：
- *   平铺模式翻页时，RecentsView.computeScroll 结算会调 xdb.g(context, 68, 65L, true)，
- *   但这条路最终走的是 OPlus 自己的 LinearmotorVibrator / linearmotor 服务，实测
- *   在 Android 17 上发不出可感知的振动（服务端 vibrate 是空实现，或 effect 映射不到波形）。
- *   堆叠模式的卡片切换走 OplusStackTaskView.onTouch，本来就没有任何振动。
+ * 平铺模式的翻页振动在 OplusRecentsViewImpl.computeScrollHelper（17.6.3 里混淆成 xp7.K0）：
+ *   ... 页面中心变化、处于 OVERVIEW、且 y0()(即 needVibrateWhenScroll) 为 true 时
+ *   -> xdb.g(context, 68, 65L, true)
  *
- * 所以这里 hook OplusStackTaskView.onTouch(View, MotionEvent)，判定为一次明确的左右滑动后，
- * 直接用标准 Vibrator API 振一下：OneShot 40ms、默认振幅、usage=TOUCH（会跟随系统的触摸强度设置）。
+ * 但堆叠模式的 delegate（qea = StackRecentsViewDelegate）把 y0() 写死成 return false，
+ * 所以堆叠模式永远不震。社区补丁是把 needVibrateWhenScroll() 的调用换成：
+ *     |mScroller.getCurrVelocity()| > mFastFlingVelocity
+ *
+ * 这里 hook qea.y0() 的 after，把返回值改成上面的速度判定。
+ * 字段：qea.c -> xp7(RecentsView)；xp7 继承的 F -> OverScroller(mScroller)；
+ *       Lb49.t1 -> mFastFlingVelocity。取不到时退回原来的 onTouch + 标准 Vibrator 方案。
  *
  * 开关：Settings.Global 的 fct_stack_haptic（默认 1 开，0 关）。
  */
 public final class LauncherStackHaptic {
 
     private static final String TAG = "StackHaptic";
-    private static final String CLS_STACK_VIEW = "com.android.quickstep.views.OplusStackTaskView";
-    /** 每次滑动震动的时长（毫秒） */
-    private static final long DURATION_MS = 40L;
+    /** 混淆名（系统桌面 17.6.3） */
+    private static final String CLS_STACK_DELEGATE = "qea";
+    private static final String CLS_OVER_SCROLLER = "com.android.launcher3.util.OverScroller";
+    /** 兜底方案用到的 View */
+    private static final String CLS_TOUCH_VIEW = "com.android.quickstep.views.OplusStackTaskView";
 
     private static final String K_ON = "fct_stack_haptic";
 
-    private static float sDownX, sDownY, sDownRawX, sDownRawY;
-    private static long sDownAt;
-    private static int sDbg;
-    private static long sLastVibrate;
+    private static boolean sLogged, sLoggedFail;
+    private static int sLogY0;
     private static long sCfgAt = -100000L;
     private static boolean sOn = true;
-
-    private static boolean sLogged;
-    private static boolean sLoggedNoVibrator;
 
     private LauncherStackHaptic() {
     }
 
     public static void install(ClassLoader cl) {
+        if (!hookStackVibrateGate(cl)) {
+            XposedBridge.log(TAG + ": y0 gate hook unavailable, fallback to onTouch");
+            hookOnTouchFallback(cl);
+        }
+    }
+
+    /**
+     * 社区补丁：把 StackRecentsViewDelegate.y0() 从恒 false 改成
+     * |scroller.getCurrVelocity()| > mFastFlingVelocity。
+     */
+    private static boolean hookStackVibrateGate(ClassLoader cl) {
         try {
-            Class<?> c = Class.forName(CLS_STACK_VIEW, false, cl);
+            Class<?> del = Class.forName(CLS_STACK_DELEGATE, false, cl);
+            Method target = null;
+            for (Method m : del.getDeclaredMethods()) {
+                if (m.getName().equals("y0") && m.getParameterTypes().length == 0
+                        && m.getReturnType() == boolean.class) {
+                    target = m;
+                    break;
+                }
+            }
+            if (target == null) {
+                XposedBridge.log(TAG + ": qea.y0() not found");
+                return false;
+            }
+            final Field fDelegate = findField(del, "c");
+            if (fDelegate == null) {
+                XposedBridge.log(TAG + ": qea.c not found");
+                return false;
+            }
+            final Class<?> scrollerCls = Class.forName(CLS_OVER_SCROLLER, false, cl);
+            final Method getCurrVelocity = scrollerCls.getMethod("getCurrVelocity");
+            XposedBridge.hookMethod(target, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        Object delegate = param.thisObject;
+                        Object recents = fDelegate.get(delegate);
+                        if (!(recents instanceof View)) {
+                            return;
+                        }
+                        if (!enabled(((View) recents).getContext())) {
+                            return;
+                        }
+                        Field fScroller = findFieldByType(recents.getClass(), scrollerCls);
+                        Field fFast = findField(recents.getClass(), "t1");
+                        if (fScroller == null || fFast == null) {
+                            return;
+                        }
+                        Object scroller = fScroller.get(recents);
+                        if (scroller == null) {
+                            return;
+                        }
+                        float curr = (Float) getCurrVelocity.invoke(scroller);
+                        float fast = fFast.getFloat(recents);
+                        boolean cond = Math.abs(curr) > fast;
+                        if (sLogY0 < 30) {
+                            sLogY0++;
+                            XposedBridge.log(TAG + ": y0 currVelocity=" + (int) curr
+                                    + " fastFling=" + (int) fast + " -> " + cond);
+                        }
+                        param.setResult(cond);
+                    } catch (Throwable t) {
+                        if (!sLoggedFail) {
+                            sLoggedFail = true;
+                            XposedBridge.log(TAG + ": y0 hook error — " + t);
+                        }
+                    }
+                }
+            });
+            XposedBridge.log(TAG + ": hooked " + CLS_STACK_DELEGATE + ".y0() (stack vibrate gate)");
+            return true;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": hookStackVibrateGate failed — " + t);
+            return false;
+        }
+    }
+
+    private static Field findField(Class<?> c, String name) {
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            try {
+                Field f = k.getDeclaredField(name);
+                f.setAccessible(true);
+                return f;
+            } catch (NoSuchFieldException ignored) {
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static Field findFieldByType(Class<?> c, Class<?> type) {
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            for (Field f : k.getDeclaredFields()) {
+                if (f.getType() == type) {
+                    f.setAccessible(true);
+                    return f;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean enabled(Context ctx) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - sCfgAt < 1000L) {
+            return sOn;
+        }
+        sCfgAt = now;
+        try {
+            sOn = Settings.Global.getInt(ctx.getContentResolver(), K_ON, 1) != 0;
+        } catch (Throwable ignored) {
+        }
+        return sOn;
+    }
+
+    /* ======================= 兜底：直接 hook 卡片 onTouch ======================= */
+
+    private static float sDownX, sDownY, sDownRawX, sDownRawY;
+    private static long sDownAt, sLastVibrate;
+    private static int sDbg;
+
+    private static void hookOnTouchFallback(ClassLoader cl) {
+        try {
+            Class<?> c = Class.forName(CLS_TOUCH_VIEW, false, cl);
             Method target = null;
             for (Method m : c.getDeclaredMethods()) {
                 Class<?>[] ps = m.getParameterTypes();
@@ -76,9 +201,9 @@ public final class LauncherStackHaptic {
                     }
                 }
             });
-            XposedBridge.log(TAG + ": hooked " + CLS_STACK_VIEW + ".onTouch");
+            XposedBridge.log(TAG + ": hooked " + CLS_TOUCH_VIEW + ".onTouch (fallback)");
         } catch (Throwable t) {
-            XposedBridge.log(TAG + ": install failed — " + t);
+            XposedBridge.log(TAG + ": install fallback failed — " + t);
         }
     }
 
@@ -98,24 +223,14 @@ public final class LauncherStackHaptic {
         if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) {
             return;
         }
-        // 用屏幕坐标：堆叠模式下卡片会跟着手指平移，本地 getX() 相对卡片几乎不变，
-        // 用 getX() 差值判断会一直是 0，永远不触发。
         float dx = e.getRawX() - sDownRawX;
         float dy = e.getRawY() - sDownRawY;
-        float ldx = e.getX() - sDownX;
-        float ldy = e.getY() - sDownY;
         long dur = e.getEventTime() - sDownAt;
         float density = v.getResources().getDisplayMetrics().density;
-        if (sDbg < 20) {
-            sDbg++;
-            XposedBridge.log(TAG + ": up rawDx=" + (int) dx + " rawDy=" + (int) dy
-                    + " localDx=" + (int) ldx + " localDy=" + (int) ldy + " dur=" + dur);
-        }
-        if (!enabled(v.getContext())) {
+        if (Math.abs(dx) < 24f * density || Math.abs(dx) < Math.abs(dy) * 1.5f || dur > 1200L) {
             return;
         }
-        // 至少滑过 24dp，水平明显占优，且不是长按
-        if (Math.abs(dx) < 24f * density || Math.abs(dx) < Math.abs(dy) * 1.5f || dur > 1200L) {
+        if (!enabled(v.getContext())) {
             return;
         }
         long now = android.os.SystemClock.uptimeMillis();
@@ -124,19 +239,6 @@ public final class LauncherStackHaptic {
         }
         sLastVibrate = now;
         vibrate(v);
-    }
-
-    private static boolean enabled(Context ctx) {
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (now - sCfgAt < 1000L) {
-            return sOn;
-        }
-        sCfgAt = now;
-        try {
-            sOn = Settings.Global.getInt(ctx.getContentResolver(), K_ON, 1) != 0;
-        } catch (Throwable ignored) {
-        }
-        return sOn;
     }
 
     private static void vibrate(View v) {
@@ -153,30 +255,18 @@ public final class LauncherStackHaptic {
                 vib = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
             }
             if (vib == null || !vib.hasVibrator()) {
-                if (!sLoggedNoVibrator) {
-                    sLoggedNoVibrator = true;
-                    XposedBridge.log(TAG + ": no vibrator available");
-                }
                 return;
             }
-            VibrationEffect effect = VibrationEffect.createOneShot(DURATION_MS,
-                    VibrationEffect.DEFAULT_AMPLITUDE);
-            VibrationAttributes attrs = new VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_TOUCH)
-                    .build();
-            vib.vibrate(effect, attrs);
+            vib.vibrate(VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE),
+                    new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_TOUCH).build());
             if (!sLogged) {
                 sLogged = true;
-                XposedBridge.log(TAG + ": stack swipe haptic fired (one-shot " + DURATION_MS + "ms, USAGE_TOUCH)");
+                XposedBridge.log(TAG + ": fallback haptic fired (one-shot 40ms)");
             }
         } catch (Throwable t) {
-            try {
-                v.performHapticFeedback(1, 1);
-            } catch (Throwable ignored) {
-            }
             if (!sLogged) {
                 sLogged = true;
-                XposedBridge.log(TAG + ": vibrate failed — " + t);
+                XposedBridge.log(TAG + ": fallback vibrate failed — " + t);
             }
         }
     }
