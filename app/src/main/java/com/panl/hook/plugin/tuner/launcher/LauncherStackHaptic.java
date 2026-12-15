@@ -50,8 +50,9 @@ public final class LauncherStackHaptic {
     private static int sLogY0;
     /** y0 放行的时间戳（uptimeMillis），xdb.g 钩子据此识别「这是堆叠滑动触发的振动」 */
     private static volatile long sAllowedAt;
-    /** 堆叠滑动振动时长（ms），比平铺的 65ms 更长、振幅拉满 */
-    private static final long STACK_VIBRATE_MS = 95L;
+    /** 堆叠滑动振动时长默认值（ms），可在「振动」页的「滑动振动时长」滑杆里改，0 表示不震 */
+    private static final int STACK_VIBRATE_MS_DEFAULT = 95;
+    private static final String K_MS = "fct_stack_ms";
     private static long sCfgAt = -100000L;
     private static boolean sOn = true;
 
@@ -120,6 +121,20 @@ public final class LauncherStackHaptic {
 
     private static void vibrateStack(Context ctx) {
         try {
+            int ms = STACK_VIBRATE_MS_DEFAULT;
+            try {
+                ms = Settings.Global.getInt(ctx.getContentResolver(), K_MS, STACK_VIBRATE_MS_DEFAULT);
+            } catch (Throwable ignored) {
+            }
+            if (ms < 0) {
+                ms = 0;
+            }
+            if (ms > 200) {
+                ms = 200;
+            }
+            if (ms == 0) {
+                return;
+            }
             Vibrator vib = null;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
@@ -133,11 +148,11 @@ public final class LauncherStackHaptic {
             if (vib == null || !vib.hasVibrator()) {
                 return;
             }
-            vib.vibrate(VibrationEffect.createOneShot(STACK_VIBRATE_MS, 255),
+            vib.vibrate(VibrationEffect.createOneShot(ms, 255),
                     new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_TOUCH).build());
             if (!sLogged) {
                 sLogged = true;
-                XposedBridge.log(TAG + ": stack haptic fired (one-shot " + STACK_VIBRATE_MS + "ms amp=255)");
+                XposedBridge.log(TAG + ": stack haptic fired (one-shot " + ms + "ms amp=255)");
             }
         } catch (Throwable t) {
             if (!sLoggedFail) {

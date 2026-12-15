@@ -172,6 +172,7 @@
     <string name="sub_entry_haptic">触摸、通知、铃声强度</string>
     <string name="grp_haptic">振动强度</string>
     <string name="grp_stack">最近任务</string>
+    <string name="haptic_stack_ms">滑动振动时长</string>
     <string name="haptic_stack_on">系统桌面后台堆叠样式启动振动</string>
     <string name="haptic_master">启用振感增强</string>
     <string name="haptic_master_sub">覆盖触摸、通知、铃声三类场景的振动强度；关闭后恢复系统原样</string>

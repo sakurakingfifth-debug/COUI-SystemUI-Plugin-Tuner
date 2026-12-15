@@ -26,6 +26,7 @@ private const val K_TOUCH = "fct_haptic_touch"
 private const val K_NOTIFY = "fct_haptic_notify"
 private const val K_RING = "fct_haptic_ring"
 private const val K_STACK = "fct_stack_haptic"
+private const val K_STACK_MS = "fct_stack_ms"
 
 /**
  * 振感增强：触摸 / 通知 / 铃声 三段独立强度（0..2400，对应 ColorOS 的 stepless 强度）。
@@ -57,6 +58,7 @@ internal fun HapticSection() {
         mutableIntStateOf(Prefs.getInt(ctx, K_RING, sysInt("ring_stepless_vibration_intensity", 2400)))
     }
     var stackOn by remember { mutableStateOf(Prefs.getBool(ctx, K_STACK, true)) }
+    var stackMs by remember { mutableIntStateOf(Prefs.getInt(ctx, K_STACK_MS, 95)) }
 
     Column {
         PuiGroup(title = stringResource(R.string.grp_haptic)) {
@@ -131,12 +133,27 @@ internal fun HapticSection() {
                 title = stringResource(R.string.haptic_stack_on),
                 subtitle = "",
                 checked = stackOn,
-                showDivider = false,
+                showDivider = true,
                 onChange = {
                     stackOn = it
                     Prefs.putGlobal(ctx, K_STACK, if (it) 1 else 0)
                 }
             )
+            PuiSliderRow(
+                icon = null,
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_haptic_stack),
+                label = stringResource(R.string.haptic_stack_ms),
+                value = stackMs,
+                enabled = stackOn,
+                min = 0,
+                max = 200,
+                step = 5,
+                suffix = " ms",
+                showDivider = false
+            ) {
+                stackMs = it
+                Prefs.putGlobalAsync(ctx, K_STACK_MS, it)
+            }
         }
     }
 }
