@@ -178,5 +178,9 @@
     <string name="haptic_ring">铃声强度</string>
     <string name="haptic_gain">全局增益</string>
     <string name="haptic_vmax">马达上限增幅（实验）</string>
-    <string name="haptic_hint">强度范围 0–2400（系统默认：触摸 2000、通知 1800、铃声 2400）。全局增益乘在按强度算出的振幅上；振幅本身封顶，已满幅的振感要靠「马达上限增幅」提升（实验性，可能增加耗电/发热，HAL 也可能不认），重启后生效。</string>
+    <string name="haptic_wave_on">波形加强</string>
+    <string name="haptic_wave_on_sub">把短促的触摸/键盘波形换成下面指定的波形 ID，手感会变重</string>
+    <string name="haptic_wave_id">替换波形 ID</string>
+    <string name="haptic_wave_max">仅替换不超过</string>
+    <string name="haptic_hint">强度范围 0–2400（系统默认：触摸 2000、通知 1800、铃声 2400）。全局增益乘在按强度算出的振幅上；振幅本身封顶，已满幅的振感要靠「马达上限增幅」提升（实验性；实测驱动会忽略超过 2400 的请求）。波形加强参考 ID：2=系统触摸 45ms，111=键盘 36ms，309=桌面 80ms，364=系统 350ms，392=通知 1754ms。</string>
 </resources>

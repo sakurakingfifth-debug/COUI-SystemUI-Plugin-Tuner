@@ -31,10 +31,12 @@ public final class HapticHooks {
     private static final String CLS_HAL_WRAPPER = "com.android.server.vibrator.OplusVibratorHalWrapper";
     private static final String CLS_CONDUCTOR_EXT =
             "com.android.server.vibrator.VibrationStepConductorExtImpl";
+    private static final String CLS_PREBAKED = "android.os.vibrator.OplusPrebakedSegment";
     private static final int MAX_INTENSITY = 2400;
     private static volatile boolean sLoggedVmax;
     private static volatile boolean sLoggedRatio;
     private static volatile boolean sLoggedIntensity;
+    private static volatile boolean sLoggedWave;
 
     private HapticHooks() {
     }
@@ -45,6 +47,7 @@ public final class HapticHooks {
         n += hookScaleFactor(cl);
         n += hookVmax(cl);
         n += hookAmplitudeRatio(cl);
+        n += hookWaveformId(cl);
         XposedBridge.log(TAG + ": installed " + n + " hook(s)");
     }
 
@@ -200,6 +203,61 @@ public final class HapticHooks {
             return 1;
         } catch (Throwable t) {
             XposedBridge.log(TAG + ": hook getVibrationAmplitudeRatio failed — " + t);
+            return 0;
+        }
+    }
+
+
+    /**
+     * 波形加强：把「短促的触摸/键盘类预置效果」换成指定 ID 的波形。
+     *
+     * PerformOplusPrebakedStep.play() 里用的是 OplusPrebakedSegment.getRealWaveformId()，
+     * 它只是 mWaveformId（>=65536 时减掉 65536），所以在 after 里直接换返回值即可。
+     * 只在「总开关 + 波形开关」都打开、波形 ID > 0、原始 ID > 0、
+     * 且该段时长 <= 阈值时才替换，长波形（通知/铃声）不受影响。
+     */
+    private static int hookWaveformId(ClassLoader cl) {
+        try {
+            Class<?> cls = findClass(cl, CLS_PREBAKED);
+            if (cls == null) {
+                XposedBridge.log(TAG + ": " + CLS_PREBAKED + " not found");
+                return 0;
+            }
+            XposedHelpers.findAndHookMethod(cls, "getRealWaveformId",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                if (!HapticPrefs.waveEnabled()) {
+                                    return;
+                                }
+                                Object r = param.getResult();
+                                if (!(r instanceof Integer)) {
+                                    return;
+                                }
+                                int id = (Integer) r;
+                                int target = HapticPrefs.waveId();
+                                if (id <= 0 || target <= 0 || id == target) {
+                                    return;
+                                }
+                                long dur = (Long) XposedHelpers.callMethod(param.thisObject, "getDuration");
+                                if (dur > HapticPrefs.waveMaxMs()) {
+                                    return;
+                                }
+                                int usage = (Integer) XposedHelpers.callMethod(param.thisObject, "getDefaultUsage");
+                                param.setResult(target);
+                                if (!sLoggedWave) {
+                                    sLoggedWave = true;
+                                    XposedBridge.log(TAG + ": wave " + id + " -> " + target
+                                            + " (dur=" + dur + "ms, usage=" + usage + ")");
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            return 1;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": hook getRealWaveformId failed — " + t);
             return 0;
         }
     }

@@ -28,6 +28,9 @@ private const val K_NOTIFY = "fct_haptic_notify"
 private const val K_RING = "fct_haptic_ring"
 private const val K_GAIN = "fct_haptic_gain"
 private const val K_VMAX = "fct_haptic_vmax"
+private const val K_WAVE_ON = "fct_haptic_wave_on"
+private const val K_WAVE_ID = "fct_haptic_wave_id"
+private const val K_WAVE_MAX = "fct_haptic_wave_max"
 
 /**
  * 振感增强：
@@ -62,6 +65,9 @@ internal fun HapticSection() {
     }
     var gain by remember { mutableIntStateOf(Prefs.getInt(ctx, K_GAIN, 100)) }
     var vmax by remember { mutableIntStateOf(Prefs.getInt(ctx, K_VMAX, 100)) }
+    var waveOn by remember { mutableStateOf(Prefs.getBool(ctx, K_WAVE_ON, false)) }
+    var waveId by remember { mutableIntStateOf(Prefs.getInt(ctx, K_WAVE_ID, 309)) }
+    var waveMax by remember { mutableIntStateOf(Prefs.getInt(ctx, K_WAVE_MAX, 150)) }
 
     Column {
         PuiGroup(title = stringResource(R.string.grp_haptic)) {
@@ -81,6 +87,9 @@ internal fun HapticSection() {
                         Prefs.putGlobal(ctx, K_RING, ring)
                         Prefs.putGlobal(ctx, K_GAIN, gain)
                         Prefs.putGlobal(ctx, K_VMAX, vmax)
+                        Prefs.putGlobal(ctx, K_WAVE_ON, if (waveOn) 1 else 0)
+                        Prefs.putGlobal(ctx, K_WAVE_ID, waveId)
+                        Prefs.putGlobal(ctx, K_WAVE_MAX, waveMax)
                     }
                 }
             )
@@ -143,6 +152,48 @@ internal fun HapticSection() {
             ) {
                 vmax = it
                 Prefs.putGlobalAsync(ctx, K_VMAX, it)
+            }
+            PuiSwitchRow(
+                icon = null,
+                title = stringResource(R.string.haptic_wave_on),
+                subtitle = stringResource(R.string.haptic_wave_on_sub),
+                checked = waveOn,
+                enabled = on,
+                showDivider = true,
+                onChange = {
+                    waveOn = it
+                    Prefs.putGlobal(ctx, K_WAVE_ON, if (it) 1 else 0)
+                }
+            )
+            PuiSliderRow(
+                icon = null,
+                vector = PuiEqual,
+                label = stringResource(R.string.haptic_wave_id),
+                value = waveId,
+                enabled = on && waveOn,
+                min = 1,
+                max = 500,
+                step = 1,
+                suffix = "",
+                showDivider = true
+            ) {
+                waveId = it
+                Prefs.putGlobalAsync(ctx, K_WAVE_ID, it)
+            }
+            PuiSliderRow(
+                icon = null,
+                vector = PuiEqual,
+                label = stringResource(R.string.haptic_wave_max),
+                value = waveMax,
+                enabled = on && waveOn,
+                min = 30,
+                max = 400,
+                step = 10,
+                suffix = " ms",
+                showDivider = true
+            ) {
+                waveMax = it
+                Prefs.putGlobalAsync(ctx, K_WAVE_MAX, it)
             }
             PuiSliderRow(
                 icon = null,

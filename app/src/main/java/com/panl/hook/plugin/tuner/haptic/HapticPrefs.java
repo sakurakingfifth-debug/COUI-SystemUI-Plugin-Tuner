@@ -16,6 +16,9 @@ import android.provider.Settings;
  *   fct_haptic_ring    铃声/闹钟场景强度 0..2400
  *   fct_haptic_gain    全局增益百分比 100..200（默认 100）
  *   fct_haptic_vmax    马达上限（setVmax）放大百分比 100..150（默认 100，实验性）
+ *   fct_haptic_wave_on  波形加强开关 0/1（默认 0）
+ *   fct_haptic_wave_id  替换成的波形 ID（默认 309，桌面图标那种 80ms 的）
+ *   fct_haptic_wave_max 只替换时长不超过这个毫秒数的短促波形（默认 150）
  */
 public final class HapticPrefs {
 
@@ -25,6 +28,9 @@ public final class HapticPrefs {
     public static final String K_RING = "fct_haptic_ring";
     public static final String K_GAIN = "fct_haptic_gain";
     public static final String K_VMAX = "fct_haptic_vmax";
+    public static final String K_WAVE_ON = "fct_haptic_wave_on";
+    public static final String K_WAVE_ID = "fct_haptic_wave_id";
+    public static final String K_WAVE_MAX = "fct_haptic_wave_max";
 
     /** VibrationAttributes.Usage 的取值（AOSP 固定常量） */
     public static final int USAGE_RINGTONE = 33;
@@ -42,6 +48,8 @@ public final class HapticPrefs {
     private static long sAt = -100000L;
     private static boolean sOn;
     private static int sTouch = -1, sNotify = -1, sRing = -1, sGain = 100, sVmax = 100;
+    private static boolean sWaveOn;
+    private static int sWaveId = 309, sWaveMax = 150;
 
     private HapticPrefs() {
     }
@@ -78,6 +86,9 @@ public final class HapticPrefs {
             sRing = Settings.Global.getInt(cr, K_RING, -1);
             sGain = Settings.Global.getInt(cr, K_GAIN, 100);
             sVmax = Settings.Global.getInt(cr, K_VMAX, 100);
+            sWaveOn = Settings.Global.getInt(cr, K_WAVE_ON, 0) != 0;
+            sWaveId = Settings.Global.getInt(cr, K_WAVE_ID, 309);
+            sWaveMax = Settings.Global.getInt(cr, K_WAVE_MAX, 150);
         } catch (Throwable ignored) {
         }
     }
@@ -141,5 +152,23 @@ public final class HapticPrefs {
             v = 150;
         }
         return v / 100f;
+    }
+
+    /** 波形加强：总开关打开且本开关也打开时才生效。 */
+    public static boolean waveEnabled() {
+        refresh();
+        return sOn && sWaveOn;
+    }
+
+    /** 替换成的波形 ID（>0 才用）。 */
+    public static int waveId() {
+        refresh();
+        return sWaveId;
+    }
+
+    /** 只替换时长 <= 这个毫秒数的波形，避免把通知/铃声这类长波形换掉。 */
+    public static int waveMaxMs() {
+        refresh();
+        return sWaveMax;
     }
 }
