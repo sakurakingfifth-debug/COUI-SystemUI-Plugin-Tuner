@@ -1118,13 +1118,16 @@ public final class BackStyleHook {
             final boolean sideChanged = syncSidebarSide(v, loc);
             final View view = v;
             if (sideChanged) {
-                // 设置变更后侧边栏要重建面板才会读到新值，给它一点时间
+                // 侧边栏 PanelMainView 只在构造时读一次 key_float_bar_left_right，
+                // 运行中改设置面板不会换边（实测会停在旧的一侧）。必须重启侧边栏进程，
+                // 等它重新构造后再绑服务呼出。
+                restartSidebarProcess(v.getContext());
                 mainHandler().postDelayed(new Runnable() {
                     @Override
                     public void run() {
                         doShowSidebar(view);
                     }
-                }, 260L);
+                }, 500L);
             } else {
                 doShowSidebar(v);
             }
@@ -1165,6 +1168,36 @@ public final class BackStyleHook {
      * 把「侧边栏在左/在右」这个系统设置同步成手势所在的一侧。
      * 返回 true 表示这次改动了设置（调用方需要等一会儿再呼出）。
      */
+
+    /**
+     * 重启智能侧边栏进程，让它重新构造 PanelMainView（-> 重新读左右设置）。
+     * killBackgroundProcesses 是公开 API（normal 权限）；forceStopPackage 是隐藏 API 兜底。
+     * 侧边栏的进程名有 com.coloros.smartsidebar、:ui、:edgepanel，按包名一起清掉。
+     */
+    private static void restartSidebarProcess(Context ctx) {
+        sSidebarHandler = null;
+        sSidebarBinding = false;
+        sSidebarFailed = false;
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager)
+                    ctx.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) return;
+            try {
+                am.killBackgroundProcesses(SIDEBAR_PKG);
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + ": killBackgroundProcesses 失败 — " + t);
+            }
+            try {
+                XposedHelpers.callMethod(am, "forceStopPackage", SIDEBAR_PKG);
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + ": forceStopPackage 失败 — " + t);
+            }
+            XposedBridge.log(TAG + ": 侧边栏左右变更，已重启其进程");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": 重启侧边栏进程失败 — " + t);
+        }
+    }
+
     private static boolean syncSidebarSide(View v, int[] loc) {
         try {
             int screenW = v.getResources().getDisplayMetrics().widthPixels;
