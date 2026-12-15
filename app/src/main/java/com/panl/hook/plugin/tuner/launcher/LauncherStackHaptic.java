@@ -38,8 +38,9 @@ public final class LauncherStackHaptic {
 
     private static final String K_ON = "fct_stack_haptic";
 
-    private static float sDownX, sDownY;
+    private static float sDownX, sDownY, sDownRawX, sDownRawY;
     private static long sDownAt;
+    private static int sDbg;
     private static long sLastVibrate;
     private static long sCfgAt = -100000L;
     private static boolean sOn = true;
@@ -89,19 +90,30 @@ public final class LauncherStackHaptic {
         if (action == MotionEvent.ACTION_DOWN) {
             sDownX = e.getX();
             sDownY = e.getY();
+            sDownRawX = e.getRawX();
+            sDownRawY = e.getRawY();
             sDownAt = e.getEventTime();
             return;
         }
         if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) {
             return;
         }
+        // 用屏幕坐标：堆叠模式下卡片会跟着手指平移，本地 getX() 相对卡片几乎不变，
+        // 用 getX() 差值判断会一直是 0，永远不触发。
+        float dx = e.getRawX() - sDownRawX;
+        float dy = e.getRawY() - sDownRawY;
+        float ldx = e.getX() - sDownX;
+        float ldy = e.getY() - sDownY;
+        long dur = e.getEventTime() - sDownAt;
+        float density = v.getResources().getDisplayMetrics().density;
+        if (sDbg < 20) {
+            sDbg++;
+            XposedBridge.log(TAG + ": up rawDx=" + (int) dx + " rawDy=" + (int) dy
+                    + " localDx=" + (int) ldx + " localDy=" + (int) ldy + " dur=" + dur);
+        }
         if (!enabled(v.getContext())) {
             return;
         }
-        float dx = e.getX() - sDownX;
-        float dy = e.getY() - sDownY;
-        long dur = e.getEventTime() - sDownAt;
-        float density = v.getResources().getDisplayMetrics().density;
         // 至少滑过 24dp，水平明显占优，且不是长按
         if (Math.abs(dx) < 24f * density || Math.abs(dx) < Math.abs(dy) * 1.5f || dur > 1200L) {
             return;
