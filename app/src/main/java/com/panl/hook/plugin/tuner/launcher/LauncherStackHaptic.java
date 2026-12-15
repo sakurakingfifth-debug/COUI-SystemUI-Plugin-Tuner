@@ -1,6 +1,11 @@
 package com.panl.hook.plugin.tuner.launcher;
 
 import android.content.Context;
+import android.os.Build;
+import android.os.VibrationAttributes;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.provider.Settings;
 import android.view.MotionEvent;
 import android.view.View;
@@ -14,13 +19,13 @@ import de.robv.android.xposed.XposedBridge;
  * 最近任务「堆叠」模式左右滑时补上振动。
  *
  * 现状（系统桌面 17.6.3）：
- *   平铺模式翻页时，RecentsView 的 computeScroll 结算会调
- *     xdb.g(context, 68, 65L, true)   // OPlus VibrationUtils
- *   堆叠模式的卡片切换走的是 OplusStackTaskView.onTouch，没有这一步，所以没振动。
+ *   平铺模式翻页时，RecentsView.computeScroll 结算会调 xdb.g(context, 68, 65L, true)，
+ *   但这条路最终走的是 OPlus 自己的 LinearmotorVibrator / linearmotor 服务，实测
+ *   在 Android 17 上发不出可感知的振动（服务端 vibrate 是空实现，或 effect 映射不到波形）。
+ *   堆叠模式的卡片切换走 OplusStackTaskView.onTouch，本来就没有任何振动。
  *
- * 这里 hook OplusStackTaskView.onTouch(View, MotionEvent)：
- *   按下记起点，抬起/取消时如果水平位移够大、且明显大于垂直位移、且不是长按，
- *   就用和平铺完全一样的参数（效果 68 / 65ms / 走线性马达）震一下。
+ * 所以这里 hook OplusStackTaskView.onTouch(View, MotionEvent)，判定为一次明确的左右滑动后，
+ * 直接用标准 Vibrator API 振一下：OneShot 40ms、默认振幅、usage=TOUCH（会跟随系统的触摸强度设置）。
  *
  * 开关：Settings.Global 的 fct_stack_haptic（默认 1 开，0 关）。
  */
@@ -28,12 +33,8 @@ public final class LauncherStackHaptic {
 
     private static final String TAG = "StackHaptic";
     private static final String CLS_STACK_VIEW = "com.android.quickstep.views.OplusStackTaskView";
-    /** OPlus 的 VibrationUtils（混淆名，跟着 17.6.3 走；dex 里是 Lxdb;，Java 类名就是 xdb） */
-    private static final String CLS_VIB_UTIL = "xdb";
-
-    /** 平铺翻页用的效果与时长 */
-    private static final int EFFECT_ID = 68;
-    private static final long DURATION_MS = 65L;
+    /** 每次滑动震动的时长（毫秒） */
+    private static final long DURATION_MS = 40L;
 
     private static final String K_ON = "fct_stack_haptic";
 
@@ -43,9 +44,8 @@ public final class LauncherStackHaptic {
     private static long sCfgAt = -100000L;
     private static boolean sOn = true;
 
-    private static Method sVibG;
-    private static boolean sVibMissed;
     private static boolean sLogged;
+    private static boolean sLoggedNoVibrator;
 
     private LauncherStackHaptic() {
     }
@@ -129,40 +129,43 @@ public final class LauncherStackHaptic {
 
     private static void vibrate(View v) {
         Context ctx = v.getContext();
-        if (!sVibMissed) {
-            try {
-                if (sVibG == null) {
-                    ClassLoader cl = v.getClass().getClassLoader();
-                    Class<?> util = null;
-                    Throwable last = null;
-                    for (String name : new String[]{CLS_VIB_UTIL, "Lxdb;", "com.oplus.os.VibrationUtils"}) {
-                        try {
-                            util = Class.forName(name, false, cl);
-                            if (util != null) {
-                                break;
-                            }
-                        } catch (Throwable t) {
-                            last = t;
-                        }
-                    }
-                    if (util == null) {
-                        throw last != null ? last : new ClassNotFoundException("xdb");
-                    }
-                    sVibG = util.getDeclaredMethod("g", Context.class, int.class, long.class, boolean.class);
-                    sVibG.setAccessible(true);
+        try {
+            Vibrator vib = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                VibratorManager vm = (VibratorManager) ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vm != null) {
+                    vib = vm.getDefaultVibrator();
                 }
-                sVibG.invoke(null, ctx, EFFECT_ID, DURATION_MS, true);
-                if (!sLogged) {
-                    sLogged = true;
-                    XposedBridge.log(TAG + ": stack swipe haptic fired (effect " + EFFECT_ID + ")");
+            }
+            if (vib == null) {
+                vib = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vib == null || !vib.hasVibrator()) {
+                if (!sLoggedNoVibrator) {
+                    sLoggedNoVibrator = true;
+                    XposedBridge.log(TAG + ": no vibrator available");
                 }
                 return;
-            } catch (Throwable t) {
-                sVibMissed = true;
-                XposedBridge.log(TAG + ": VibrationUtils 不可用，退回 performHapticFeedback — " + t);
+            }
+            VibrationEffect effect = VibrationEffect.createOneShot(DURATION_MS,
+                    VibrationEffect.DEFAULT_AMPLITUDE);
+            VibrationAttributes attrs = new VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_TOUCH)
+                    .build();
+            vib.vibrate(effect, attrs);
+            if (!sLogged) {
+                sLogged = true;
+                XposedBridge.log(TAG + ": stack swipe haptic fired (one-shot " + DURATION_MS + "ms, USAGE_TOUCH)");
+            }
+        } catch (Throwable t) {
+            try {
+                v.performHapticFeedback(1, 1);
+            } catch (Throwable ignored) {
+            }
+            if (!sLogged) {
+                sLogged = true;
+                XposedBridge.log(TAG + ": vibrate failed — " + t);
             }
         }
-        // 兜底：和 RecentsView.performHapticFeedback(1, 1) 同样的调用
-        v.performHapticFeedback(1, 1);
     }
 }
