@@ -28,8 +28,8 @@ public final class LauncherStackHaptic {
 
     private static final String TAG = "StackHaptic";
     private static final String CLS_STACK_VIEW = "com.android.quickstep.views.OplusStackTaskView";
-    /** OPlus 的 VibrationUtils（混淆名，跟着 17.6.3 走） */
-    private static final String CLS_VIB_UTIL = "Lxdb";
+    /** OPlus 的 VibrationUtils（混淆名，跟着 17.6.3 走；dex 里是 Lxdb;，Java 类名就是 xdb） */
+    private static final String CLS_VIB_UTIL = "xdb";
 
     /** 平铺翻页用的效果与时长 */
     private static final int EFFECT_ID = 68;
@@ -132,7 +132,22 @@ public final class LauncherStackHaptic {
         if (!sVibMissed) {
             try {
                 if (sVibG == null) {
-                    Class<?> util = Class.forName(CLS_VIB_UTIL, false, v.getClass().getClassLoader());
+                    ClassLoader cl = v.getClass().getClassLoader();
+                    Class<?> util = null;
+                    Throwable last = null;
+                    for (String name : new String[]{CLS_VIB_UTIL, "Lxdb;", "com.oplus.os.VibrationUtils"}) {
+                        try {
+                            util = Class.forName(name, false, cl);
+                            if (util != null) {
+                                break;
+                            }
+                        } catch (Throwable t) {
+                            last = t;
+                        }
+                    }
+                    if (util == null) {
+                        throw last != null ? last : new ClassNotFoundException("xdb");
+                    }
                     sVibG = util.getDeclaredMethod("g", Context.class, int.class, long.class, boolean.class);
                     sVibG.setAccessible(true);
                 }
