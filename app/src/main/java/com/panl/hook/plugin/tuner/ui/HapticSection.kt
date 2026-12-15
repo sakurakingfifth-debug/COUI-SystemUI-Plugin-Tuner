@@ -96,6 +96,21 @@ internal fun HapticSection() {
             }
             PuiSliderRow(
                 icon = null,
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_haptic_stack),
+                label = stringResource(R.string.haptic_stack_ms),
+                value = stackMs,
+                enabled = on,
+                min = 0,
+                max = 100,
+                step = 5,
+                suffix = " ms",
+                showDivider = true
+            ) {
+                stackMs = it
+                Prefs.putGlobalAsync(ctx, K_STACK_MS, it)
+            }
+            PuiSliderRow(
+                icon = null,
                 vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_haptic_notify),
                 label = stringResource(R.string.haptic_notify),
                 value = notify,
@@ -133,27 +148,12 @@ internal fun HapticSection() {
                 title = stringResource(R.string.haptic_stack_on),
                 subtitle = "",
                 checked = stackOn,
-                showDivider = true,
+                showDivider = false,
                 onChange = {
                     stackOn = it
                     Prefs.putGlobal(ctx, K_STACK, if (it) 1 else 0)
                 }
             )
-            PuiSliderRow(
-                icon = null,
-                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_haptic_stack),
-                label = stringResource(R.string.haptic_stack_ms),
-                value = stackMs,
-                enabled = stackOn,
-                min = 0,
-                max = 200,
-                step = 5,
-                suffix = " ms",
-                showDivider = false
-            ) {
-                stackMs = it
-                Prefs.putGlobalAsync(ctx, K_STACK_MS, it)
-            }
         }
     }
 }

@@ -135,8 +135,8 @@ public final class LauncherStackHaptic {
             if (ms < 0) {
                 ms = 0;
             }
-            if (ms > 200) {
-                ms = 200;
+            if (ms > 100) {
+                ms = 100;
             }
             if (ms == 0) {
                 if (sLogFired < 5) {
