@@ -47,7 +47,7 @@ public final class LauncherStackHaptic {
     private static final String K_ON = "fct_stack_haptic";
 
     private static boolean sLogged, sLoggedFail;
-    private static int sLogY0;
+    private static int sLogY0, sLogXdb, sLogFired;
     /** y0 放行的时间戳（uptimeMillis），xdb.g 钩子据此识别「这是堆叠滑动触发的振动」 */
     private static volatile long sAllowedAt;
     /** 堆叠滑动振动时长默认值（ms），可在「振动」页的「滑动振动时长」滑杆里改，0 表示不震 */
@@ -96,10 +96,16 @@ public final class LauncherStackHaptic {
                     try {
                         long age = android.os.SystemClock.uptimeMillis() - sAllowedAt;
                         int type = (Integer) param.args[1];
-                        if (age > 100L || type != 68) {
+                        long dur = (Long) param.args[2];
+                        Context ctx = (Context) param.args[0];
+                        if (sLogXdb < 12) {
+                            sLogXdb++;
+                            XposedBridge.log(TAG + ": xdb.g type=" + type + " dur=" + dur
+                                    + " age=" + age + " enabled=" + enabled(ctx));
+                        }
+                        if (age > 500L) {
                             return;
                         }
-                        Context ctx = (Context) param.args[0];
                         if (!enabled(ctx)) {
                             return;
                         }
@@ -133,6 +139,10 @@ public final class LauncherStackHaptic {
                 ms = 200;
             }
             if (ms == 0) {
+                if (sLogFired < 5) {
+                    sLogFired++;
+                    XposedBridge.log(TAG + ": stack haptic skipped (ms=0)");
+                }
                 return;
             }
             Vibrator vib = null;
@@ -150,9 +160,9 @@ public final class LauncherStackHaptic {
             }
             vib.vibrate(VibrationEffect.createOneShot(ms, 255),
                     new VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_TOUCH).build());
-            if (!sLogged) {
-                sLogged = true;
-                XposedBridge.log(TAG + ": stack haptic fired (one-shot " + ms + "ms amp=255)");
+            if (sLogFired < 12) {
+                sLogFired++;
+                XposedBridge.log(TAG + ": stack haptic fired (one-shot " + ms + "ms amp=255) #" + sLogFired);
             }
         } catch (Throwable t) {
             if (!sLoggedFail) {
