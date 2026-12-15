@@ -92,6 +92,11 @@ public class MainHook implements IXposedHookLoadPackage {
             de.robv.android.xposed.XposedBridge.log(
                     "MainHook: system branch, prefs.enabled=" + en + " -> install hooks anyway");
             com.panl.hook.plugin.tuner.panorama.SystemServerHooks.install(lp.classLoader);
+            try {
+                com.panl.hook.plugin.tuner.haptic.HapticHooks.install(lp.classLoader);
+            } catch (Throwable t) {
+                de.robv.android.xposed.XposedBridge.log("MainHook: HapticHooks install failed — " + t);
+            }
             return;
         }
         if ("com.oplus.pscanvas".equals(lp.packageName)) {

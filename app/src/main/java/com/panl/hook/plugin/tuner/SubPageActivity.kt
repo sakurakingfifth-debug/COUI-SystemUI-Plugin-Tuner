@@ -26,6 +26,7 @@ import com.itgsa.animation.sharedview.ViewAnimationManager
 import com.itgsa.animation.sharedview.ViewAnimationType
 import com.panl.hook.plugin.tuner.ui.ControlCentreSection
 import com.panl.hook.plugin.tuner.ui.GallerySection
+import com.panl.hook.plugin.tuner.ui.HapticSection
 import com.panl.hook.plugin.tuner.ui.HomeSection
 import com.panl.hook.plugin.tuner.ui.LangSection
 import com.panl.hook.plugin.tuner.ui.NavSection
@@ -102,6 +103,7 @@ class SubPageActivity : ComponentActivity() {
         const val PAGE_DESKTOP = "desktop"
         const val PAGE_MISC = "misc"
         const val PAGE_LANG = "lang"
+        const val PAGE_HAPTIC = "haptic"
     }
 }
 
@@ -121,6 +123,7 @@ private fun SubPageBody(
         SubPageActivity.PAGE_DESKTOP -> stringResource(R.string.entry_desktop)
         SubPageActivity.PAGE_MISC -> stringResource(R.string.entry_misc)
         SubPageActivity.PAGE_LANG -> stringResource(R.string.entry_lang)
+        SubPageActivity.PAGE_HAPTIC -> stringResource(R.string.entry_haptic)
         else -> stringResource(R.string.entry_sysui)
     }
     BackHandler { onBack() }
@@ -176,6 +179,10 @@ private fun SubPageBody(
                 Spacer(Modifier.height(6.dp))
                 LangSection()
             }
+            SubPageActivity.PAGE_HAPTIC -> item {
+                Spacer(Modifier.height(6.dp))
+                HapticSection()
+            }
             else -> item {
                 Spacer(Modifier.height(4.dp))
                 PopSection()
@@ -190,6 +197,7 @@ private fun SysUiEntries(onOpen: (String, Rect?) -> Unit) {
     var fluidRect by remember { mutableStateOf<Rect?>(null) }
     var gestureRect by remember { mutableStateOf<Rect?>(null) }
     var ccRect by remember { mutableStateOf<Rect?>(null) }
+    var hapticRect by remember { mutableStateOf<Rect?>(null) }
     PuiGroup(title = null) {
         PuiListRow(
             icon = null,
@@ -215,10 +223,20 @@ private fun SysUiEntries(onOpen: (String, Rect?) -> Unit) {
             icon = PuiIcon.Grid,
             title = stringResource(R.string.entry_cc),
             subtitle = stringResource(R.string.sub_entry_cc),
-            showDivider = false,
+            showDivider = true,
             showChevron = true,
             modifier = Modifier.captureBounds { ccRect = it },
             onClick = { onOpen(SubPageActivity.PAGE_CC, ccRect) }
+        )
+        PuiListRow(
+            icon = null,
+            vector = com.panl.pui.PuiEqual,
+            title = stringResource(R.string.entry_haptic),
+            subtitle = stringResource(R.string.sub_entry_haptic),
+            showDivider = false,
+            showChevron = true,
+            modifier = Modifier.captureBounds { hapticRect = it },
+            onClick = { onOpen(SubPageActivity.PAGE_HAPTIC, hapticRect) }
         )
     }
 }

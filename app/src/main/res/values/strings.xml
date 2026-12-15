@@ -168,4 +168,14 @@
 温馨提醒：临时Root/越狱模式请选择软重启。</string>
     <string name="entry_misc">杂项</string>
     <string name="sub_entry_misc">DPI 等其它调整</string>
+    <string name="entry_haptic">振感增强</string>
+    <string name="sub_entry_haptic">触摸、通知、铃声强度与全局增益</string>
+    <string name="grp_haptic">振动强度</string>
+    <string name="haptic_master">启用振感增强</string>
+    <string name="haptic_master_sub">覆盖各场景的振动强度并应用全局增益；关闭后恢复系统原样</string>
+    <string name="haptic_touch">触摸强度</string>
+    <string name="haptic_notify">通知强度</string>
+    <string name="haptic_ring">铃声强度</string>
+    <string name="haptic_gain">全局增益</string>
+    <string name="haptic_hint">强度范围 0–2400（系统默认：触摸 2000、通知 1800、铃声 2400）。全局增益乘在按强度算出的振幅上，已满幅的振感不会再变强。</string>
 </resources>

@@ -126,7 +126,8 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
             Entry("camera", ctx.getString(R.string.lbl_pop_camera), "camera pop"),
             Entry("camera", ctx.getString(R.string.lbl_pop_gallery), "gallery album"),
             Entry("camera", ctx.getString(R.string.lbl_pop_ms), "live duration ms"),
-            Entry("gallery", ctx.getString(R.string.lbl_pop_gallery), "gallery album export")
+            Entry("gallery", ctx.getString(R.string.lbl_pop_gallery), "gallery album export"),
+            Entry("haptic", ctx.getString(R.string.entry_haptic), "vibration haptic motor 振感 振动 强度")
         )
     }
     val hits = remember(query, index) {

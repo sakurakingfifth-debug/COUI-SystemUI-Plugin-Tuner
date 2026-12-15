@@ -127,4 +127,14 @@
     <string name="lang_follow">Follow system language</string>
     <string name="lang_title">Language</string>
     <string name="lang_hint">The app will refresh once after you pick a language</string>
+    <string name="entry_haptic">Haptics Boost</string>
+    <string name="sub_entry_haptic">Touch, notification and ringtone strength + global gain</string>
+    <string name="grp_haptic">Vibration strength</string>
+    <string name="haptic_master">Enable haptics boost</string>
+    <string name="haptic_master_sub">Override per-scenario vibration strength and apply global gain; turn off to follow system</string>
+    <string name="haptic_touch">Touch strength</string>
+    <string name="haptic_notify">Notification strength</string>
+    <string name="haptic_ring">Ringtone strength</string>
+    <string name="haptic_gain">Global gain</string>
+    <string name="haptic_hint">Strength range 0-2400 (system defaults: touch 2000, notification 1800, ringtone 2400). Global gain multiplies the amplitude factor derived from strength; already-maxed effects cannot go louder.</string>
 </resources>
