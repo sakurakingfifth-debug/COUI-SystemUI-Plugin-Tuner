@@ -26,7 +26,7 @@
     <string name="about_repo_copied">链接已复制</string>
     <string name="about_repo_sub">github.com/sakurakingfifth-debug/COUI-SystemUI-Plugin-Tuner</string>
     <string name="about_scope">作用域</string>
-    <string name="about_scope_text" formatted="false">系统界面 / 系统界面插件 / 相机 / 相册 四个进程。请在 LSPosed 里确认都处于勾选状态，否则对应功能不会生效。</string>
+    <string name="about_scope_text" formatted="false">系统界面 / 系统界面插件 / 相机 / 相册 / 系统桌面 / 多窗口 / 系统框架。请在 LSPosed 里确认都处于勾选状态，否则对应功能不会生效。</string>
     <string name="about_back">返回</string>
     <string name="search_hint">搜索设置</string>
     <string name="nav_features">功能</string>
