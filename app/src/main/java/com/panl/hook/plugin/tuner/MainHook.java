@@ -112,6 +112,15 @@ public class MainHook implements IXposedHookLoadPackage {
             com.panl.hook.plugin.tuner.panorama.ContainerHooks.install(lp.classLoader);
             return;
         }
+        // 系统桌面：堆叠模式左右滑补振动
+        if ("com.android.launcher".equals(lp.packageName)) {
+            try {
+                com.panl.hook.plugin.tuner.launcher.LauncherStackHaptic.install(lp.classLoader);
+            } catch (Throwable t) {
+                de.robv.android.xposed.XposedBridge.log("MainHook: LauncherStackHaptic failed — " + t);
+            }
+            return;
+        }
         if (!PKG.equals(lp.packageName) && !PKG_PLUGINS.equals(lp.packageName)) {
             return;
         }
