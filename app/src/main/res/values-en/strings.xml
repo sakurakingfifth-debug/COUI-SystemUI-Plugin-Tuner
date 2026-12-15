@@ -127,7 +127,7 @@
     <string name="lang_follow">Follow system language</string>
     <string name="lang_title">Language</string>
     <string name="lang_hint">The app will refresh once after you pick a language</string>
-    <string name="entry_haptic">Haptics Boost</string>
+    <string name="entry_haptic">Vibration</string>
     <string name="sub_entry_haptic">Touch, notification and ringtone strength</string>
     <string name="grp_haptic">Vibration strength</string>
     <string name="grp_stack">Recents</string>

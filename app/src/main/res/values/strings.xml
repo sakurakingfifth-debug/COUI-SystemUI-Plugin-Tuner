@@ -168,7 +168,7 @@
 温馨提醒：临时Root/越狱模式请选择软重启。</string>
     <string name="entry_misc">杂项</string>
     <string name="sub_entry_misc">DPI 等其它调整</string>
-    <string name="entry_haptic">振感增强</string>
+    <string name="entry_haptic">振动</string>
     <string name="sub_entry_haptic">触摸、通知、铃声强度</string>
     <string name="grp_haptic">振动强度</string>
     <string name="grp_stack">最近任务</string>
