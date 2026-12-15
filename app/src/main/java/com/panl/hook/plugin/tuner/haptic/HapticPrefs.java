@@ -19,6 +19,8 @@ public final class HapticPrefs {
     public static final String K_TOUCH = "fct_haptic_touch";
     public static final String K_NOTIFY = "fct_haptic_notify";
     public static final String K_RING = "fct_haptic_ring";
+    /** 触摸场景的振动时长（ms，0..100；-1 表示不覆盖，保持系统默认） */
+    public static final String K_TOUCH_MS = "fct_touch_ms";
 
     /** VibrationAttributes.Usage 的取值（AOSP 固定常量） */
     public static final int USAGE_RINGTONE = 33;
@@ -35,7 +37,7 @@ public final class HapticPrefs {
     private static final long TTL_MS = 1000L;
     private static long sAt = -100000L;
     private static boolean sOn;
-    private static int sTouch = -1, sNotify = -1, sRing = -1;
+    private static int sTouch = -1, sNotify = -1, sRing = -1, sTouchMs = -1;
 
     private HapticPrefs() {
     }
@@ -70,6 +72,7 @@ public final class HapticPrefs {
             sTouch = Settings.Global.getInt(cr, K_TOUCH, -1);
             sNotify = Settings.Global.getInt(cr, K_NOTIFY, -1);
             sRing = Settings.Global.getInt(cr, K_RING, -1);
+            sTouchMs = Settings.Global.getInt(cr, K_TOUCH_MS, -1);
         } catch (Throwable ignored) {
         }
     }
@@ -101,5 +104,20 @@ public final class HapticPrefs {
             default:
                 return -1;
         }
+    }
+
+    /** 触摸振动时长（ms）：-1 = 不覆盖；0 = 不震；1..100 = 覆盖短振动的时长。 */
+    public static int touchDurationMs() {
+        refresh();
+        if (!sOn) {
+            return -1;
+        }
+        if (sTouchMs < 0) {
+            return -1;
+        }
+        if (sTouchMs > 100) {
+            return 100;
+        }
+        return sTouchMs;
     }
 }

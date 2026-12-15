@@ -24,14 +24,83 @@ public final class HapticHooks {
 
     private static final String TAG = "HapticHooks";
     private static final String CLS_SETTINGS = "com.android.server.vibrator.VibrationSettings";
+    private static final String CLS_PREBAKED = "android.os.vibrator.OplusPrebakedSegment";
     private static final int MAX_INTENSITY = 2400;
+    private static int sLogDur;
 
     private HapticHooks() {
     }
 
     public static void install(ClassLoader cl) {
         int n = hookCurrentIntensity(cl);
+        n += hookPrebakedDuration(cl);
         XposedBridge.log(TAG + ": installed " + n + " hook(s)");
+    }
+
+    /**
+     * 触摸振动时长：把「触摸类 usage 的短促预置振动」的时长换成用户设置的值。
+     *
+     * PerformOplusPrebakedStep.play() 里：
+     *   long dur = segment.getDuration();
+     *   if (dur != 0) { linearMotorVibratorOn(...); handleVibratorOnResult(dur); }
+     * 也就是说 duration 决定这一下振动持续多久（dur=0 时整段跳过、不震）。
+     * 只覆盖原时长 > 0 且 <= 200ms 的段，长振动（长按/通知等）不受影响。
+     */
+    private static int hookPrebakedDuration(ClassLoader cl) {
+        try {
+            Class<?> cls = findClass(cl, CLS_PREBAKED);
+            if (cls == null) {
+                XposedBridge.log(TAG + ": " + CLS_PREBAKED + " not found");
+                return 0;
+            }
+            XposedHelpers.findAndHookMethod(cls, "getDuration", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        int ms = HapticPrefs.touchDurationMs();
+                        if (ms < 0) {
+                            return;
+                        }
+                        Object r = param.getResult();
+                        if (!(r instanceof Long)) {
+                            return;
+                        }
+                        long orig = (Long) r;
+                        if (orig <= 0 || orig > 200) {
+                            return;
+                        }
+                        int usage = (Integer) XposedHelpers.callMethod(param.thisObject, "getDefaultUsage");
+                        if (!isTouchUsage(usage)) {
+                            return;
+                        }
+                        if (sLogDur < 8) {
+                            sLogDur++;
+                            XposedBridge.log(TAG + ": touch duration usage=" + usage
+                                    + " " + orig + "ms -> " + ms + "ms");
+                        }
+                        param.setResult((long) ms);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            return 1;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + ": hook getDuration failed — " + t);
+            return 0;
+        }
+    }
+
+    private static boolean isTouchUsage(int usage) {
+        switch (usage) {
+            case 18:    // TOUCH
+            case 50:    // MEDIA
+            case 34:    // PHYSICAL_EMULATION
+            case 66:    // HARDWARE_FEEDBACK
+            case 82:    // IME
+                return true;
+            default:
+                return false;
+        }
     }
 
     private static Class<?> findClass(ClassLoader cl, String name) {

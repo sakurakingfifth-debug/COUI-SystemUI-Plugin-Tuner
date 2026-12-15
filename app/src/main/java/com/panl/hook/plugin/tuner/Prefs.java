@@ -172,8 +172,17 @@ public final class Prefs {
         final Context app = ctx.getApplicationContext();
         // 同 putGlobalFloatAsync：不合并、不去抖，直接写，避免最后一次改动丢失
         IO.execute(() -> {
+            boolean ok = false;
             try {
                 Settings.Global.putInt(app.getContentResolver(), key, v);
+                ok = getInt(app, key, Integer.MIN_VALUE) == v;
+            } catch (Throwable ignored) {
+            }
+            if (!ok) {
+                // 没权限时走 root 兜底（设置写不进去是之前滑杆不生效的根因之一）
+                putGlobal(app, key, v);
+            }
+            try {
                 Settings.Global.putInt(app.getContentResolver(), Const.K_VER,
                         getInt(app, Const.K_VER, 0) + 1);
             } catch (Throwable ignored) {
@@ -196,15 +205,30 @@ public final class Prefs {
         return put(c, opacity, blur, color, cardBg, enabled);
     }
 
-    /** 写一个额外的 Global 键，并把版本号 +1 让模块立刻重读。 */
+    /** 写一个额外的 Global 键，并把版本号 +1 让模块立刻重读。没权限时用 root 兜底。 */
     public static boolean putGlobal(Context c, String key, int v) {
+        boolean ok = false;
         try {
             Settings.Global.putInt(c.getContentResolver(), key, v);
-            Settings.Global.putInt(c.getContentResolver(), Const.K_VER, getInt(c, Const.K_VER, 0) + 1);
-            return getInt(c, key, Integer.MIN_VALUE) == v;
-        } catch (Throwable t) {
-            return false;
+            ok = getInt(c, key, Integer.MIN_VALUE) == v;
+        } catch (Throwable ignored) {
         }
+        if (!ok) {
+            try {
+                if (runSu("settings put global " + key + " " + v) == 0) {
+                    sleep(120);
+                    ok = getInt(c, key, Integer.MIN_VALUE) == v;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (ok) {
+            try {
+                Settings.Global.putInt(c.getContentResolver(), Const.K_VER, getInt(c, Const.K_VER, 0) + 1);
+            } catch (Throwable ignored) {
+            }
+        }
+        return ok;
     }
 
     /** 返回胶囊那套设置是 float，单独走一条。 */
