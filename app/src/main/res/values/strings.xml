@@ -171,6 +171,8 @@
     <string name="entry_haptic">振感增强</string>
     <string name="sub_entry_haptic">触摸、通知、铃声强度</string>
     <string name="grp_haptic">振动强度</string>
+    <string name="haptic_stack_on">堆叠模式滑动振动</string>
+    <string name="haptic_stack_on_sub">最近任务堆叠模式下左右滑切换卡片时振动（与平铺一致）</string>
     <string name="haptic_master">启用振感增强</string>
     <string name="haptic_master_sub">覆盖触摸、通知、铃声三类场景的振动强度；关闭后恢复系统原样</string>
     <string name="haptic_touch">触摸强度</string>

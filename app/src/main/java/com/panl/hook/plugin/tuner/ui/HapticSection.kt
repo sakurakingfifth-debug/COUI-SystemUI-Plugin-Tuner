@@ -21,6 +21,7 @@ private const val K_ON = "fct_haptic_on"
 private const val K_TOUCH = "fct_haptic_touch"
 private const val K_NOTIFY = "fct_haptic_notify"
 private const val K_RING = "fct_haptic_ring"
+private const val K_STACK = "fct_stack_haptic"
 
 /**
  * 振感增强：触摸 / 通知 / 铃声 三段独立强度（0..2400，对应 ColorOS 的 stepless 强度）。
@@ -51,6 +52,7 @@ internal fun HapticSection() {
     var ring by remember {
         mutableIntStateOf(Prefs.getInt(ctx, K_RING, sysInt("ring_stepless_vibration_intensity", 2400)))
     }
+    var stackOn by remember { mutableStateOf(Prefs.getBool(ctx, K_STACK, true)) }
 
     Column {
         PuiGroup(title = stringResource(R.string.grp_haptic)) {
@@ -111,11 +113,22 @@ internal fun HapticSection() {
                 max = 2400,
                 step = 50,
                 suffix = "",
-                showDivider = false
+                showDivider = true
             ) {
                 ring = it
                 Prefs.putGlobalAsync(ctx, K_RING, it)
             }
+            PuiSwitchRow(
+                icon = null,
+                title = stringResource(R.string.haptic_stack_on),
+                subtitle = stringResource(R.string.haptic_stack_on_sub),
+                checked = stackOn,
+                showDivider = false,
+                onChange = {
+                    stackOn = it
+                    Prefs.putGlobal(ctx, K_STACK, if (it) 1 else 0)
+                }
+            )
         }
     }
 }

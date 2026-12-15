@@ -130,6 +130,8 @@
     <string name="entry_haptic">Haptics Boost</string>
     <string name="sub_entry_haptic">Touch, notification and ringtone strength</string>
     <string name="grp_haptic">Vibration strength</string>
+    <string name="haptic_stack_on">Stack swipe haptic</string>
+    <string name="haptic_stack_on_sub">Vibrate when swiping between cards in stacked recents (same as tiled)</string>
     <string name="haptic_master">Enable haptics boost</string>
     <string name="haptic_master_sub">Override vibration strength for touch, notification and ringtone; turn off to follow system</string>
     <string name="haptic_touch">Touch strength</string>
