@@ -2,15 +2,19 @@ package com.panl.hook.plugin.tuner.ui
 
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.unit.dp
 import com.panl.hook.plugin.tuner.Prefs
 import com.panl.hook.plugin.tuner.R
 import com.panl.pui.PuiGroup
@@ -113,13 +117,17 @@ internal fun HapticSection() {
                 max = 2400,
                 step = 50,
                 suffix = "",
-                showDivider = true
+                showDivider = false
             ) {
                 ring = it
                 Prefs.putGlobalAsync(ctx, K_RING, it)
             }
+        }
+        Spacer(Modifier.height(12.dp))
+        PuiGroup(title = stringResource(R.string.grp_stack)) {
             PuiSwitchRow(
                 icon = null,
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_haptic_stack),
                 title = stringResource(R.string.haptic_stack_on),
                 subtitle = stringResource(R.string.haptic_stack_on_sub),
                 checked = stackOn,
