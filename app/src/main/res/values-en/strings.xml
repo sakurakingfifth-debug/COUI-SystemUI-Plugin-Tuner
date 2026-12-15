@@ -128,18 +128,11 @@
     <string name="lang_title">Language</string>
     <string name="lang_hint">The app will refresh once after you pick a language</string>
     <string name="entry_haptic">Haptics Boost</string>
-    <string name="sub_entry_haptic">Touch, notification and ringtone strength + global gain</string>
+    <string name="sub_entry_haptic">Touch, notification and ringtone strength</string>
     <string name="grp_haptic">Vibration strength</string>
     <string name="haptic_master">Enable haptics boost</string>
-    <string name="haptic_master_sub">Override per-scenario vibration strength and apply global gain; turn off to follow system</string>
+    <string name="haptic_master_sub">Override vibration strength for touch, notification and ringtone; turn off to follow system</string>
     <string name="haptic_touch">Touch strength</string>
     <string name="haptic_notify">Notification strength</string>
     <string name="haptic_ring">Ringtone strength</string>
-    <string name="haptic_gain">Global gain</string>
-    <string name="haptic_vmax">Motor vmax boost (experimental)</string>
-    <string name="haptic_wave_on">Waveform boost</string>
-    <string name="haptic_wave_on_sub">Replace short touch/keyboard waveforms with the ID below; the feel becomes heavier</string>
-    <string name="haptic_wave_id">Target waveform ID</string>
-    <string name="haptic_wave_max">Only replace up to</string>
-    <string name="haptic_hint">Strength range 0-2400 (system defaults: touch 2000, notification 1800, ringtone 2400). Global gain multiplies the amplitude factor; amplitude itself is capped, so already-maxed effects need Motor vmax boost (experimental; the driver ignores requests above 2400). Waveform IDs seen: 2=system touch 45ms, 111=keyboard 36ms, 309=launcher 80ms, 364=system 350ms, 392=notification 1754ms.</string>
 </resources>

@@ -10,8 +10,8 @@ android {
         applicationId "com.panl.hook.plugin.tuner"
         minSdk 35
         targetSdk 37
-        versionCode 470
-        versionName "39.1"
+        versionCode 471
+        versionName "39.2"
     }
 
     compileOptions {
