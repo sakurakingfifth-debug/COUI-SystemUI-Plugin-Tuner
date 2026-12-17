@@ -20,9 +20,9 @@ import com.panl.pui.PuiIcon
 import com.panl.pui.PuiSwitchRow
 
 /**
- * 旧芯片专场：两个独立的性能开关。
+ * 旧芯片专场：三个独立的性能/材质开关。
  *
- * 两个键都不参与 FirstRun 的批量写 0，也没有读取默认写入：
+ * 三个键都不参与 FirstRun 的批量写 0，也没有读取默认写入：
  * 在用户第一次手动开启前，Settings.Global 中没有对应键；
  * 第一次开启成功时开始保存 1，之后才按普通 0/1 开关记忆。读取失败或缺失均按关闭处理。
  */
@@ -38,6 +38,11 @@ internal fun LegacyChipSection() {
     val controlCenterToggle = remember {
         PrefToggleState(
             Prefs.getBool(ctx, Const.K_OLDCHIP_CONTROL_CENTER_BLUR_OFF, false)
+        )
+    }
+    val materialToggle = remember {
+        PrefToggleState(
+            Prefs.getBool(ctx, Const.K_OLDCHIP_MATERIAL_TINT_OFF, false)
         )
     }
 
@@ -75,6 +80,25 @@ internal fun LegacyChipSection() {
                         if (want) 1 else 0
                     ) { result ->
                         if (controlCenterToggle.settle(token, want, result)) {
+                            showSaveFailure(appCtx, result)
+                        }
+                    }
+                },
+                showDivider = true
+            )
+            PuiSwitchRow(
+                icon = PuiIcon.Palette,
+                title = stringResource(R.string.lbl_oldchip_material_tint_off),
+                subtitle = stringResource(R.string.sub_oldchip_material_tint_off),
+                checked = materialToggle.checked,
+                onChange = { want ->
+                    val token = materialToggle.request(want)
+                    Prefs.putGlobalAsync(
+                        ctx,
+                        Const.K_OLDCHIP_MATERIAL_TINT_OFF,
+                        if (want) 1 else 0
+                    ) { result ->
+                        if (materialToggle.settle(token, want, result)) {
                             showSaveFailure(appCtx, result)
                         }
                     }

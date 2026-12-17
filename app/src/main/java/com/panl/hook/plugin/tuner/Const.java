@@ -22,6 +22,9 @@ public final class Const {
             "fct_oldchip_disable_notification_blur";
     public static final String K_OLDCHIP_CONTROL_CENTER_BLUR_OFF =
             "fct_oldchip_disable_control_center_blur";
+    /** 旧芯片专场：关闭通知卡片与控制中心磁贴的半透明取色材质，恢复普通纯色底。 */
+    public static final String K_OLDCHIP_MATERIAL_TINT_OFF =
+            "fct_oldchip_disable_material_tint";
 
     public static final int DEF_OPACITY = 100;
     public static final int DEF_BLUR = 100;

@@ -2,6 +2,7 @@ package com.panl.hook.plugin.tuner.legacy;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.graphics.Paint;
 import android.os.SystemClock;
 import android.provider.Settings;
 
@@ -13,9 +14,10 @@ import java.lang.reflect.Method;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
+import de.robv.android.xposed.XposedHelpers;
 
 /**
- * 旧芯片专场：按需关闭 ColorOS 17 通知中心 / 控制中心的整窗平台高斯模糊。
+ * 旧芯片专场：按需关闭 ColorOS 17 通知中心 / 控制中心的整窗平台高斯模糊与材质着色。
  *
  * <p>ColorOS 17 把通知页和控制中心放在同一个 NotificationShade 窗口里，共用
  * {@code PlatformBlurManagerImpl.isUnsupportBlur()} 作为平台高斯模糊的总闸门。
@@ -23,8 +25,11 @@ import de.robv.android.xposed.XposedBridge;
  * 开启后只对当前正在展示的那一页返回“不支持模糊”，由系统原逻辑自行暂停
  * {@code Blur.pauseWindowBlur()}。不修改壁纸、卡片内容或系统文件。</p>
  *
- * <p>开关每次从 Settings.Global 读取，缺省/读失败按关闭处理。两个键只在用户于
- * 「旧芯片专场」页面首次手动开启时才写入，之后正常记忆开/关状态。</p>
+ * <p>前两个开关按当前页控制整窗平台模糊；第三个开关关闭通知卡片/控制中心磁贴与
+ * 滑块的逐组件模糊及取色材质，改用不透明中性灰底。材质样式在 SystemUI 启动时
+ * 缓存，因此第三个开关切换后需重启 SystemUI 或手机生效。开关每次从 Settings.Global
+ * 读取，缺省/读失败按关闭处理。三个键只在用户于「旧芯片专场」页面首次手动开启时
+ * 才写入，之后正常记忆开/关状态。</p>
  */
 public final class LegacyBlurHook {
 
@@ -39,6 +44,12 @@ public final class LegacyBlurHook {
             "com.oplus.systemui.blur.GaussBlurUtils";
     private static final String CLS_FEATURE_OPTION =
             "com.oplusos.systemui.common.feature.NotificationFeatureOption";
+    private static final String CLS_MATERIAL_COLOR_EX =
+            "com.oplus.systemui.notification.row.material.NotificationMaterialColorExImpl";
+    private static final String CLS_MIX_COLOR_TILE =
+            "com.oplus.systemui.qs.base.res.drawable.MixColorTileDrawable";
+    private static final String CLS_AUTO_BLUR_DRAWABLE =
+            "com.oplusos.systemui.common.blurability.drawable.AutoBlurDrawable";
 
     private static final int MODE_UNKNOWN = 0;
     private static final int MODE_NOTIFICATION = 1;
@@ -56,6 +67,7 @@ public final class LegacyBlurHook {
     private static volatile Context sCfgContext;
     private static volatile boolean sDisableNotification;
     private static volatile boolean sDisableControlCenter;
+    private static volatile boolean sDisableMaterialTint;
 
     private static int sLogCount;
     private static int sLastDecision = Integer.MIN_VALUE;
@@ -73,7 +85,11 @@ public final class LegacyBlurHook {
         n += hookFeatureOption(cl);
         n += hookPanelFractions(cl);
         n += hookQsManagerState(cl);
+        n += hookCarrierTextColor();
         n += hookGaussBlur(cl);
+        n += hookMaterialColorSupport(cl);
+        n += hookMixColorTile(cl);
+        n += hookAutoBlurDrawable(cl);
         n += hookPlatformBlur(cl);
         if (n > 0) {
             synchronized (LegacyBlurHook.class) {
@@ -264,13 +280,17 @@ public final class LegacyBlurHook {
         try {
             boolean want = sOriginalGaussDisabled;
             int mode = sPanelMode;
-            if (!want && mode != MODE_UNKNOWN) {
+            if (!want) {
                 Context ctx = applicationContext();
                 if (ctx == null) {
                     return;
                 }
                 refreshFlags(ctx);
-                if (mode == MODE_NOTIFICATION) {
+                if (sDisableMaterialTint) {
+                    // 材质样式（通知卡片取色/逐卡片模糊层）在 SystemUI 启动时就已创建并缓存；
+                    // 开启此开关后需重载 SystemUI 才按无材质样式重建。切换由 App 的材质开关负责。
+                    want = true;
+                } else if (mode == MODE_NOTIFICATION) {
                     want = sDisableNotification;
                 } else if (mode == MODE_CONTROL_CENTER) {
                     want = sDisableControlCenter;
@@ -358,6 +378,329 @@ public final class LegacyBlurHook {
         }
     }
 
+    /**
+     * 通知卡片的半透明取色材质由 NotificationMaterialColorExImpl.isSupported 决定；
+     * 关闭时让它返回 false，系统会把 MaterialColorMode 降为 NORMAL_DARK/NORMAL_LIGHT，
+     * BlurMode 降为 NO_BLUR_*，卡片恢复普通纯色。该判定在启动/主题变化时也会被调用，
+     * 因此不依赖当前页是否已经打开。
+     */
+    private static int hookMaterialColorSupport(ClassLoader cl) {
+        int n = 0;
+        try {
+            Class<?> outer = Class.forName(CLS_MATERIAL_COLOR_EX, false, cl);
+            n += hookIsSupported(outer);
+            try {
+                Class<?> companion = Class.forName(CLS_MATERIAL_COLOR_EX + "$Companion", false, cl);
+                n += hookIsSupported(companion);
+            } catch (Throwable t) {
+                log("material companion unavailable: " + t);
+            }
+        } catch (Throwable t) {
+            log("hookMaterialColorSupport failed: " + t);
+        }
+        return n;
+    }
+
+    private static int hookIsSupported(Class<?> c) {
+        Method m = declared(c, "isSupported", Context.class);
+        if (m == null || m.getReturnType() != boolean.class) {
+            return 0;
+        }
+        XposedBridge.hookMethod(m, new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                try {
+                    boolean original = Boolean.TRUE.equals(param.getResult());
+                    Context ctx = null;
+                    if (param.args != null) {
+                        for (Object arg : param.args) {
+                            if (arg instanceof Context) {
+                                ctx = (Context) arg;
+                                break;
+                            }
+                        }
+                    }
+                    if (ctx == null) ctx = applicationContext();
+                    if (original && isMaterialTintOff(ctx)) {
+                        param.setResult(Boolean.FALSE);
+                        applyGaussField();
+                        reportMaterialDecision(ctx, true);
+                    }
+                } catch (Throwable t) {
+                    log("material isSupported hook failed: " + t);
+                }
+            }
+        });
+        return 1;
+    }
+
+    private static Paint sFlatTilePaint;
+
+    /**
+     * 控制中心磁贴不经过 NotificationMaterialColorExImpl，而是 MixColorTileDrawable
+     * 直接用 ViewBlurProxy(BLUR_TYPE_PLATFORM_STATIC) 绘制逐磁贴的实时模糊/材质渐变。
+     * 材质着色开关打开时完全跳过这个实时绘制，改用不透明的中性纯色重绘同一圆角路径：
+     * 未开启磁贴为深灰，已开启磁贴为浅灰，保留图标/文字原有的深浅对比和点击状态。
+     * 每次 draw 实时读开关，所以开启/关闭不需要重启 SystemUI。
+     */
+    private static int hookMixColorTile(ClassLoader cl) {
+        try {
+            Class<?> c = Class.forName(CLS_MIX_COLOR_TILE, false, cl);
+            Method draw = declared(c, "draw", android.graphics.Canvas.class);
+            if (draw == null) return 0;
+            XposedBridge.hookMethod(draw, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        if (!isMaterialTintOff(applicationContext())
+                                || param.args == null || param.args.length < 1
+                                || !(param.args[0] instanceof android.graphics.Canvas)) {
+                            return;
+                        }
+                        android.graphics.Canvas canvas = (android.graphics.Canvas) param.args[0];
+                        Object pathObj = XposedHelpers.callMethod(param.thisObject, "getPath");
+                        if (!(pathObj instanceof android.graphics.Path)) {
+                            return;
+                        }
+                        int color = flatTileColor(param.thisObject);
+                        int alpha = (color >>> 24) & 0xff;
+                        try {
+                            Object drawableAlpha = XposedHelpers.callMethod(param.thisObject, "getAlpha");
+                            if (drawableAlpha instanceof Integer) {
+                                alpha = alpha * ((Integer) drawableAlpha) / 255;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        if (alpha <= 0) {
+                            param.setResult(null);
+                            return;
+                        }
+                        Paint paint = sFlatTilePaint;
+                        if (paint == null) {
+                            paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+                            paint.setStyle(Paint.Style.FILL);
+                            sFlatTilePaint = paint;
+                        }
+                        paint.setColor((alpha << 24) | (color & 0x00ffffff));
+                        canvas.drawPath((android.graphics.Path) pathObj, paint);
+                        param.setResult(null);
+                    } catch (Throwable t) {
+                        log("flat tile draw failed: " + t);
+                    }
+                }
+            });
+            return 1;
+        } catch (Throwable t) {
+            log("hookMixColorTile failed: " + t);
+            return 0;
+        }
+    }
+
+    /**
+     * 不读取壁纸或实时模糊像素：仅依据系统当前材质配置的明暗档位选不透明中性色。
+     * 开启项系统原本使用浅色材质（topLayerColor 亮度高），未开启项使用深色。
+     */
+    private static int flatTileColor(Object drawable) {
+        int topColor = 0;
+        try {
+            Object triple = XposedHelpers.getObjectField(drawable, "currentConfig");
+            Object config = XposedHelpers.callMethod(triple, "getFirst");
+            topColor = foregroundTopColor(config);
+        } catch (Throwable ignored) {
+        }
+        return neutralColor(topColor);
+    }
+
+    private static int foregroundTopColor(Object blurMixConfig) {
+        try {
+            Object foreground = XposedHelpers.callMethod(blurMixConfig, "getForegroundShaderParam");
+            Object top = XposedHelpers.callMethod(foreground, "getTopLayerColor");
+            if (top instanceof Integer) return (Integer) top;
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    private static int neutralColor(int topColor) {
+        int r = (topColor >>> 16) & 0xff;
+        int g = (topColor >>> 8) & 0xff;
+        int b = topColor & 0xff;
+        int luminance = (r * 299 + g * 587 + b * 114) / 1000;
+        // 未激活材质在暗/亮主题下可能是 0x5A404040 或 0x80404040（alpha 不同但
+        // RGB 都是深灰），不能按 alpha 判断；只有真正高亮的激活材质才用浅灰底。
+        boolean light = luminance >= 150;
+        return light ? 0xFFE2E2E2 : 0xFF2B2B2B;
+    }
+
+    private static int sCarrierTextId;
+    private static boolean sCarrierLookupFailed;
+
+    /**
+     * 亮色主题的“无网络/运营商”小字原本是深色；材质关闭后底色改为高对比深灰，
+     * 该副标题会变成深字配深底。仅对这个 qs_carrier_text 视图在开关开启时改用
+     * 次级浅灰，主时钟、状态栏和其它页面完全不碰。
+     */
+    private static int hookCarrierTextColor() {
+        try {
+            XposedBridge.hookAllMethods(android.widget.TextView.class, "setTextColor",
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            try {
+                                if (!(param.thisObject instanceof android.widget.TextView)) return;
+                                android.widget.TextView tv = (android.widget.TextView) param.thisObject;
+                                if (!isCarrierView(tv) || !isMaterialTintOff(applicationContext())) {
+                                    return;
+                                }
+                                if (param.args != null && param.args.length == 1
+                                        && param.args[0] instanceof Integer) {
+                                    param.args[0] = 0xFFD4D4D4;
+                                } else if (param.args != null && param.args.length == 1) {
+                                    // setTextColor(ColorStateList)：跳回 int 重载并设置次级浅灰。
+                                    param.setResult(null);
+                                    tv.setTextColor(0xFFD4D4D4);
+                                }
+                            } catch (Throwable t) {
+                                log("carrier color hook failed: " + t);
+                            }
+                        }
+                    });
+            return 1;
+        } catch (Throwable t) {
+            log("hookCarrierTextColor failed: " + t);
+            return 0;
+        }
+    }
+
+    private static boolean isCarrierView(android.view.View view) {
+        if (view == null || view.getId() == 0) return false;
+        if (sCarrierTextId == 0 && !sCarrierLookupFailed) {
+            try {
+                Context ctx = applicationContext();
+                if (ctx == null) return false;
+                sCarrierTextId = ctx.getResources().getIdentifier(
+                        "qs_carrier_text", "id", "com.android.systemui");
+                if (sCarrierTextId == 0) {
+                    sCarrierLookupFailed = true;
+                    return false;
+                }
+            } catch (Throwable t) {
+                sCarrierLookupFailed = true;
+                return false;
+            }
+        }
+        return view.getId() == sCarrierTextId;
+    }
+
+    /**
+     * 亮度/音量滑块直接创建 AutoBlurDrawable + ViewBlurProxy，不经过 MixColorTileDrawable。
+     * 开关打开时在同一个 bounds/圆角内画不透明纯色：深色轨道用深灰，已填充/激活部分用浅灰；
+     * 系统原有的进度裁剪、图标和文案仍由 seekbar 视图自己绘制。
+     */
+    private static int hookAutoBlurDrawable(ClassLoader cl) {
+        try {
+            Class<?> c = Class.forName(CLS_AUTO_BLUR_DRAWABLE, false, cl);
+            Method draw = declared(c, "draw", android.graphics.Canvas.class);
+            if (draw == null) return 0;
+            XposedBridge.hookMethod(draw, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        if (!isMaterialTintOff(applicationContext())
+                                || param.args == null || param.args.length < 1
+                                || !(param.args[0] instanceof android.graphics.Canvas)
+                                || !(param.thisObject instanceof android.graphics.drawable.Drawable)) {
+                            return;
+                        }
+                        android.graphics.drawable.Drawable d =
+                                (android.graphics.drawable.Drawable) param.thisObject;
+                        android.graphics.Rect bounds = d.getBounds();
+                        if (bounds == null || bounds.width() <= 0 || bounds.height() <= 0) {
+                            return;
+                        }
+                        Object proxy = XposedHelpers.callMethod(param.thisObject, "getViewBlurProxy");
+                        Object owner = XposedHelpers.callMethod(proxy, "getView");
+                        String ownerClass = owner == null ? "" : owner.getClass().getName();
+                        if (ownerClass.equals("com.android.systemui.scrim.ScrimView")) {
+                            // 关闭材质后，亮色主题的系统底色会退成浅灰，但标题/状态图标
+                            // 仍是白色。展开态把面板底色固定为高对比深灰，亮/暗主题下
+                            // 文字都清楚；离开面板即恢复系统原绘制。
+                            if (sPanelMode != MODE_UNKNOWN) {
+                                Paint paint = sFlatTilePaint;
+                                if (paint == null) {
+                                    paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+                                    paint.setStyle(Paint.Style.FILL);
+                                    sFlatTilePaint = paint;
+                                }
+                                paint.setColor(0xFF1E1E1E);
+                                ((android.graphics.Canvas) param.args[0]).drawRect(bounds, paint);
+                                param.setResult(null);
+                            }
+                            return;
+                        }
+                        boolean seekBar = ownerClass.contains("SeekBar");
+                        // 还有三个没有走 MixColorTileDrawable 的旧式小磁贴，直接在
+                        // ConstraintLayout 上挂 248×248 的 AutoBlurDrawable；只接纳这种
+                        // 磁贴尺寸，绝不动 ScrimView 等全屏底面。
+                        boolean smallTile = ownerClass.equals("androidx.constraintlayout.widget.ConstraintLayout")
+                                && bounds.width() <= 400 && bounds.height() <= 400;
+                        if (!seekBar && !smallTile) {
+                            return;
+                        }
+                        Object config = XposedHelpers.callMethod(proxy, "getBlurConfig");
+                        Object mix = XposedHelpers.callMethod(config, "getPlatformMixConfig");
+                        int color = neutralColor(foregroundTopColor(mix));
+                        int alpha = ((color >>> 24) & 0xff) * d.getAlpha() / 255;
+                        if (alpha <= 0) {
+                            param.setResult(null);
+                            return;
+                        }
+                        float radius = Math.min(bounds.width(), bounds.height()) / 2.0f;
+                        try {
+                            Object radiusObj = XposedHelpers.callMethod(config, "getCornerRadius");
+                            if (radiusObj instanceof Number) {
+                                float configured = ((Number) radiusObj).floatValue();
+                                if (configured > 0.0f) radius = configured;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        Paint paint = sFlatTilePaint;
+                        if (paint == null) {
+                            paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+                            paint.setStyle(Paint.Style.FILL);
+                            sFlatTilePaint = paint;
+                        }
+                        paint.setColor((alpha << 24) | (color & 0x00ffffff));
+                        ((android.graphics.Canvas) param.args[0]).drawRoundRect(
+                                new android.graphics.RectF(bounds), radius, radius, paint);
+                        param.setResult(null);
+                    } catch (Throwable t) {
+                        log("flat seekbar draw failed: " + t);
+                    }
+                }
+            });
+            return 1;
+        } catch (Throwable t) {
+            log("hookAutoBlurDrawable failed: " + t);
+            return 0;
+        }
+    }
+
+    private static boolean isMaterialTintOff(Context ctx) {
+        if (ctx == null) {
+            return false;
+        }
+        refreshFlags(ctx);
+        return sDisableMaterialTint;
+    }
+
+    private static void reportMaterialDecision(Context ctx, boolean disabled) {
+        int sig = 64 | (disabled ? 1 : 0);
+        if (sig == sLastDecision) return;
+        sLastDecision = sig;
+        log("materialColorSupport original=true disabled=" + disabled + " ctx=" + (ctx != null));
+    }
+
     private static Context contextOf(Object manager) {
         if (manager == null) {
             return null;
@@ -411,6 +754,9 @@ public final class LegacyBlurHook {
         boolean notif = sDisableNotification;
         boolean control = sDisableControlCenter;
         int mode = sPanelMode;
+        if (sDisableMaterialTint && mode != MODE_UNKNOWN) {
+            return true;
+        }
         if (mode == MODE_NOTIFICATION) {
             return notif;
         }
@@ -431,9 +777,12 @@ public final class LegacyBlurHook {
             ContentResolver cr = ctx.getContentResolver();
             notif = Settings.Global.getInt(cr, Const.K_OLDCHIP_NOTIFICATION_BLUR_OFF, 0) != 0;
             control = Settings.Global.getInt(cr, Const.K_OLDCHIP_CONTROL_CENTER_BLUR_OFF, 0) != 0;
+            boolean material = Settings.Global.getInt(cr, Const.K_OLDCHIP_MATERIAL_TINT_OFF, 0) != 0;
+            sDisableMaterialTint = material;
         } catch (Throwable t) {
             notif = false;
             control = false;
+            sDisableMaterialTint = false;
         }
         sDisableNotification = notif;
         sDisableControlCenter = control;
