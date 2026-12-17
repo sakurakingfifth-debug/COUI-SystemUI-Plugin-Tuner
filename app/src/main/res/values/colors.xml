@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#F0F1F3</color>
+    <color name="card">#FFFFFF</color>
+    <color name="text_primary">#1C1B1C</color>
+    <color name="text_secondary">#4C4346</color>
+    <color name="accent">#BE3455</color>
+    <color name="accent_container">#FFD9DF</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="divider">#E3D6D9</color>
+    <color name="track">#E9DDE0</color>
+    <color name="divider_soft">#B3E3D6D9</color>
+    <color name="surface_highest">#F0E7E9</color>
+    <color name="scrim">#66000000</color>
+</resources>

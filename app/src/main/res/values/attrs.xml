@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <declare-styleable name="PSlider">
+        <attr name="psLabel" format="string" />
+        <attr name="psUnit" format="string" />
+        <attr name="psMax" format="integer" />
+        <attr name="psValue" format="integer" />
+    </declare-styleable>
+</resources>

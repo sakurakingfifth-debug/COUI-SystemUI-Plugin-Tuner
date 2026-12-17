@@ -1,0 +1,25 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+*.apk
+*.aab
+*.jks
+*.keystore
+/shots/
+/logs/
+*.log
+*.idsig
+*.zip
+# External release-signing material (never commit)
+/keystore.properties
+/signing.properties
+/keystore*.properties
+/signing*.properties
+/signing/

@@ -1,0 +1,6 @@
+id=fluidcloud_tuner
+name=流体云调节 (Zygisk)
+version=2.09
+versionCode=110
+author=sakur
+description=不依赖 Xposed 框架，通过 Zygisk 直接注入系统界面，调节流体云卡片的透明度。

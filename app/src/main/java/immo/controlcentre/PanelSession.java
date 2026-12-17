@@ -1,0 +1,499 @@
+package immo.controlcentre;
+
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.Rect;
+import android.util.Log;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
+import android.widget.FrameLayout;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
+    static final class Api {
+        private static final String QS = "com.oplus.systemui.plugins.qs.";
+        private static final String CUSTOM = QS + "customize.";
+        final Class<?> controller, tileViewModel;
+        final Field root, stub, tilePanel, personal, other, indicator, personalComponent, otherComponent;
+        final Field mountLeft, mountRight, mountTop;
+        final Constructor<?> mountLayout;
+        final Field viewModel, editing, adding, disabled, tracking, closing;
+        final Method fullyExpanded, fullyCollapsed;
+        final Method normalState, personalTiles, otherTiles, data, spec, tile, sendIntent;
+        final Method specialMode, flowValue;
+        final Object specialModeProvider;
+        final Constructor<?> removeIntent;
+        final Object targetPersonal, targetOther;
+        final NativeTile.Api tileApi;
+        final NativeWidgets.Api widgets;
+        final ResizeSpring.Api resize;
+        final PanelAnimation animation;
+        final NativeReflow reflow;
+
+        Api(ClassLoader loader) throws ReflectiveOperationException {
+            controller = loader.loadClass(QS + "OplusQSRootViewComponent");
+            root = ControlCentreModule.field(controller.getSuperclass(), "mView");
+            stub = ControlCentreModule.field(controller, "stub");
+            tilePanel = ControlCentreModule.field(controller, "panelContainer");
+            Class<?> mountParams = loader.loadClass("androidx.constraintlayout.widget.ConstraintLayout$LayoutParams");
+            mountLayout = mountParams.getConstructor(int.class, int.class);
+            mountLeft = mountParams.getField("leftToLeft");
+            mountRight = mountParams.getField("rightToRight");
+            mountTop = mountParams.getField("topToTop");
+            personal = ControlCentreModule.field(controller, "personalContainerView");
+            other = ControlCentreModule.field(controller, "otherTilesContainerView");
+            indicator = ControlCentreModule.field(controller, "pageIndicatorParent");
+            personalComponent = ControlCentreModule.field(controller, "qsPersonalComponent");
+            otherComponent = ControlCentreModule.field(controller, "qsOtherTilesComponent");
+            viewModel = ControlCentreModule.field(personalComponent.getType(), "editViewModel");
+            editing = ControlCentreModule.field(controller, "isEditMode");
+            adding = ControlCentreModule.field(controller, "isAddingMode");
+            disabled = ControlCentreModule.field(controller, "qsDisabled");
+            tracking = ControlCentreModule.field(controller, "isTracking");
+            closing = ControlCentreModule.field(controller, "isClosing");
+            fullyExpanded = controller.getMethod("isFullyExpanded");
+            fullyCollapsed = controller.getMethod("isFullyCollapsed");
+            normalState = viewModel.getType().getDeclaredMethod("getNormalState");
+            personalTiles = normalState.getReturnType().getDeclaredMethod("getAllPersonalTiles");
+            otherTiles = normalState.getReturnType().getDeclaredMethod("getOtherAddedTiles");
+
+            Class<?> grid = loader.loadClass("com.oplusos.systemui.common.viewholder.GridData");
+            data = grid.getDeclaredMethod("getData");
+            tileViewModel = loader.loadClass(CUSTOM + "view.viewholder.TileViewModel");
+            spec = tileViewModel.getDeclaredMethod("getSpec");
+            tile = tileViewModel.getDeclaredMethod("getQsTile");
+            Class<?> target = loader.loadClass(CUSTOM + "viewmodel.IntentTarget");
+            Class<?> intent = loader.loadClass(CUSTOM + "viewmodel.TileEditIntent");
+            removeIntent = loader.loadClass(intent.getName() + "$RemoveOneTileIntent")
+                    .getDeclaredConstructor(grid);
+            sendIntent = viewModel.getType().getDeclaredMethod("sendIntent", intent, target);
+            targetPersonal = target.getField("PERSONAL_LIST").get(null);
+            targetOther = target.getField("OTHER_LIST").get(null);
+
+            Class<?> special = loader.loadClass(QS + "OplusQSSpecialModeProvider");
+            Object companion = special.getField("Companion").get(null);
+            specialModeProvider = companion.getClass().getMethod("getInstance").invoke(companion);
+            specialMode = special.getMethod("getSuperPowerSaveMode");
+            flowValue = specialMode.getReturnType().getMethod("getValue");
+            tileApi = new NativeTile.Api(loader);
+            widgets = new NativeWidgets.Api(loader, viewModel.getType(), stub.getType());
+            resize = new ResizeSpring.Api(loader);
+            animation = new PanelAnimation(loader, controller, personalComponent.getType(), otherComponent.getType());
+            reflow = new NativeReflow(loader, personalComponent.getType());
+        }
+    }
+
+    private record Entry(TileSource source, Object data, Object target) {}
+
+    private final Api api;
+    private final Object controller, model, stub, personalMotion, otherMotion;
+    private final FrameLayout root;
+    private final ViewGroup tilePanel;
+    private final View personal, other, indicator;
+    private final TileGrid.Pager scroll;
+    private final TileGrid grid;
+    private final NativeWidgets.SliderPair sliderPair;
+    private final GridPreferences preferences;
+    private final SharedPreferences settings;
+    private final KeyguardManager keyguard;
+    private final Rect box = new Rect();
+    private final ViewTreeObserver observer;
+    private final SharedPreferences.OnSharedPreferenceChangeListener settingsListener;
+    private final Runnable applySettings = this::loadSetting;
+    private final ViewGroup.MarginLayoutParams mountParams;
+    private final int swipeOverflowTag;
+    private Map<String, Entry> entries = Map.of();
+    private Object lastState;
+    private final Set<Class<?>> skippedTileTypes = new HashSet<>();
+    private boolean active;
+    private boolean closed;
+    private boolean enabled;
+    private float openingCascade = 1;
+    private boolean animationBound;
+    private boolean swipeBound;
+    private boolean verticalActive;
+    private final List<PanelAnimation.RowPose> nativeRows = new ArrayList<>();
+    private int normalTop;
+    private int originalPersonalAccessibility, originalOtherAccessibility;
+    private int personalVisibility, otherVisibility, indicatorVisibility;
+    /** 原厂「设备空间」行高度：保留它，网格让出顶部这么多空间 */
+    private boolean originalClipChildren;
+    private boolean originalClipPadding, nativeHorizontalSwipe;
+
+    PanelSession(Api api, Object controller, FrameLayout root, SharedPreferences settings)
+            throws ReflectiveOperationException {
+        this.api = api;
+        this.controller = controller;
+        this.root = root;
+        stub = api.stub.get(controller);
+        Object personalController = api.personalComponent.get(controller);
+        personalMotion = api.animation.personalDelegate.get(personalController);
+        otherMotion = api.animation.otherDelegate.get(api.otherComponent.get(controller));
+        tilePanel = (ViewGroup) api.tilePanel.get(controller);
+        personal = (View) api.personal.get(controller);
+        other = (View) api.other.get(controller);
+        swipeOverflowTag = other.getResources().getIdentifier(PanelAnimation.SWIPE_OVERFLOW_TAG,
+                "id", "com.android.systemui");
+        indicator = (View) api.indicator.get(controller);
+        model = api.viewModel.get(personalController);
+        Context context = root.getContext();
+        sliderPair = NativeWidgets.SliderPair.create(api.widgets, other.getContext(), model);
+        keyguard = context.getSystemService(KeyguardManager.class);
+        Context storage = context.createDeviceProtectedStorageContext();
+        this.settings = settings;
+        preferences = new GridPreferences(storage.getSharedPreferences(
+                "immo.controlcentre.systemui", Context.MODE_PRIVATE));
+        grid = new TileGrid(context, preferences, this::remove, api.resize, api.reflow,
+                api.reflow.animator(personalController));
+        scroll = new TileGrid.Pager(context);
+        scroll.setId(View.generateViewId());
+        scroll.addView(grid, new FrameLayout.LayoutParams(-1, -2));
+        mountParams = (ViewGroup.MarginLayoutParams) api.mountLayout.newInstance(0, 0);
+        api.mountLeft.setInt(mountParams, 0);
+        api.mountRight.setInt(mountParams, 0);
+        api.mountTop.setInt(mountParams, 0);
+        settingsListener = (preferences, key) -> {
+            if (key == null || immo.compat.GlobalPrefs.ENABLED.equals(key)
+                    || immo.compat.GlobalPrefs.CASCADE.equals(key)
+                    || immo.compat.GlobalPrefs.FREE.equals(key)) {
+                root.post(applySettings);
+            }
+        };
+        settings.registerOnSharedPreferenceChangeListener(settingsListener);
+        observer = root.getViewTreeObserver();
+        observer.addOnPreDrawListener(this);
+        loadSetting();
+    }
+
+    private void loadSetting() {
+        if (closed) return;
+        try {
+            enabled = settings.getBoolean(immo.compat.GlobalPrefs.ENABLED, false);
+            openingCascade = Math.max(0, Math.min(200, settings.getInt(immo.compat.GlobalPrefs.CASCADE, 100))) / 100f;
+            grid.setFreePositions(settings.getBoolean(immo.compat.GlobalPrefs.FREE, false));
+        } catch (RuntimeException error) {
+            Log.w(ControlCentreModule.TAG, "Unable to read the grid setting", error);
+        }
+        if (!enabled) deactivate();
+        root.invalidate();
+    }
+
+    @Override public boolean onPreDraw() {
+        if (closed) return true;
+        try {
+            boolean eligible = enabled && !keyguard.isDeviceLocked()
+                    && root.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT
+                    && !api.disabled.getBoolean(controller)
+                    && !Boolean.TRUE.equals(api.flowValue.invoke(api.specialMode.invoke(api.specialModeProvider)));
+            if (!eligible) {
+                deactivate();
+                return true;
+            }
+            Object state = api.normalState.invoke(model);
+            if (state != lastState) {
+                readTiles(state);
+                lastState = state;
+            }
+            if (!grid.hasTiles() || (sliderPair != null && sliderPair.failed())) {
+                deactivate();
+                return true;
+            }
+
+            boolean editing = api.editing.getBoolean(controller);
+            boolean adding = api.adding.getBoolean(controller);
+            boolean resting = (boolean) api.fullyExpanded.invoke(controller)
+                    && !api.tracking.getBoolean(controller) && !api.closing.getBoolean(controller);
+            boolean horizontalSwipe = nativeHorizontalSwipe
+                    || swipeOverflowTag != 0 && Boolean.TRUE.equals(other.getTag(swipeOverflowTag));
+            scroll.setHorizontalSwipe(horizontalSwipe);
+            int panelTop = topWithinRoot(tilePanel);
+            int top = Math.min(topWithinRoot(personal), topWithinRoot(other)) - panelTop;
+            if (resting && !editing && top > 0) normalTop = top;
+            if (normalTop > 0) top = normalTop;
+            int bottom = Math.min(tilePanel.getHeight() - tilePanel.getPaddingBottom(),
+                    root.getHeight() - panelTop - dp(28));
+            if (top < 0 || bottom - top < dp(80)) {
+                if (!horizontalSwipe) deactivate();
+                return true;
+            }
+            int width = Math.min(root.getWidth() - 2 * dp(32),
+                    tilePanel.getWidth() - tilePanel.getPaddingLeft() - tilePanel.getPaddingRight());
+            if (width <= 0) return true;
+            int topMargin = Math.max(0, top - tilePanel.getPaddingTop());
+            if (mountParams.topMargin != topMargin || mountParams.height != bottom - top
+                    || mountParams.width != width) {
+                mountParams.topMargin = topMargin;
+                mountParams.height = bottom - top;
+                mountParams.width = width;
+                if (active) scroll.setLayoutParams(mountParams);
+            }
+            scroll.setCatalogOpen(adding);
+            grid.setEditing(editing && !adding);
+            activate();
+            grid.setListening(root.isShown() && tilePanel.isShown());
+            if (root.isShown()) mirrorVerticalRows(editing, resting);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            Log.w(ControlCentreModule.TAG, "Switching back to the stock panel", error);
+            close();
+        }
+        return true;
+    }
+
+    private int topWithinRoot(View view) {
+        box.set(0, 0, view.getWidth(), view.getHeight());
+        root.offsetDescendantRectToMyCoords(view, box);
+        return box.top;
+    }
+
+    private int dp(int value) {
+        return Math.round(root.getResources().getDisplayMetrics().density * value);
+    }
+
+    boolean hasSwipeTargets(Object owner) {
+        return owner == controller && active && enabled;
+    }
+
+    Object controller() { return controller; }
+
+    boolean wantsGridSwipe(Object owner, MotionEvent event) {
+        return (owner == root || owner instanceof ViewGroup parent && isUnder(parent)) && wantsGridSwipe(event);
+    }
+
+    boolean wantsGridSwipe(MotionEvent event) {
+        return active && scroll.wantsPageSwipe(event);
+    }
+
+    void setNativeHorizontalSwipe(boolean activeSwipe) {
+        nativeHorizontalSwipe = activeSwipe;
+        scroll.setHorizontalSwipe(activeSwipe);
+    }
+
+    void resetPageWhenCollapsed() throws ReflectiveOperationException {
+        if (active && !root.isShown() && (boolean) api.fullyCollapsed.invoke(controller)) {
+            scroll.resetPosition();
+        }
+    }
+
+    private boolean isUnder(ViewGroup ancestor) {
+        for (var parent = root.getParent(); parent != null; parent = parent.getParent()) {
+            if (parent == ancestor) return true;
+        }
+        return false;
+    }
+
+    PanelAnimation.SwipeTargets horizontalTargets() {
+        PanelAnimation.SwipeTargets targets = grid.horizontalTargets(scroll.currentPage(), id -> {
+                    Entry entry = entries.get(id);
+                    return entry != null && entry.target() == api.targetOther;
+                });
+        if (!swipeBound && !targets.all().isEmpty()) {
+            swipeBound = true;
+            Log.i(ControlCentreModule.TAG, "Native horizontal swipe bound to " + targets.all().size()
+                    + " tiles with " + targets.trailing().size() + " lower edge targets");
+        }
+        return targets;
+    }
+
+    boolean isStockTile(View view) {
+        if (view == personal || view == other) return true;
+        for (android.view.ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) {
+            if (parent == personal || parent == other) return true;
+            if (parent == root) return false;
+        }
+        return false;
+    }
+
+    private void mirrorVerticalRows(boolean editing, boolean expanded) throws ReflectiveOperationException {
+        if (editing) {
+            settleVerticalRows();
+            return;
+        }
+        PanelAnimation animation = api.animation;
+        Object animator = animation.animator.invoke(controller);
+        Object chain = animation.elementsChain.invoke(animator);
+        // The native overscroll spring can still hold the rows while the rebound chain is idle.
+        boolean atRest = expanded && !animation.draggingPastEnd.getBoolean(chain)
+                && !(boolean) animation.fractionRunning.invoke(animator)
+                && (boolean) animation.isIdle.invoke(animation.springSystem.get(chain));
+        if (atRest && !verticalActive) return;
+        nativeRows.clear();
+        atRest &= readNativeRows(personalMotion, animator, atRest);
+        atRest &= readNativeRows(otherMotion, animator, atRest);
+        if (atRest) {
+            settleVerticalRows();
+            return;
+        }
+        verticalActive = true;
+        scroll.setPivotX(scroll.getWidth() / 2f);
+        scroll.setPivotY(personal.getPivotY());
+        scroll.setScaleX(personal.getScaleX());
+        scroll.setScaleY(personal.getScaleY());
+        scroll.setTranslationY(personal.getTranslationY());
+        grid.mirrorVerticalRows(nativeRows, api.closing.getBoolean(controller) ? 1 : openingCascade);
+        scroll.onVerticalPoseChanged();
+        if (!animationBound && !nativeRows.isEmpty()) {
+            animationBound = true;
+            Log.i(ControlCentreModule.TAG, "Native vertical row poses bound to grid");
+        }
+    }
+
+    private boolean readNativeRows(Object component, Object animator, boolean checkAtRest)
+            throws ReflectiveOperationException {
+        PanelAnimation animation = api.animation;
+        int count = (int) animation.rowCount.invoke(component);
+        boolean atRest = true;
+        for (int i = 0; i < count; i++) {
+            View row = (View) animation.rowView.invoke(component, i);
+            nativeRows.add(PanelAnimation.RowPose.read(row));
+            if (checkAtRest && row != null && (boolean) animation.isAnimating.invoke(animator, row)) {
+                atRest = false;
+                checkAtRest = false;
+            }
+        }
+        return atRest;
+    }
+
+    private void settleVerticalRows() {
+        if (!verticalActive) return;
+        verticalActive = false;
+        scroll.setScaleX(1);
+        scroll.setScaleY(1);
+        scroll.setTranslationY(0);
+        grid.settleVerticalRows();
+        scroll.onVerticalPoseChanged();
+    }
+
+    private void activate() {
+        if (!active) {
+            originalPersonalAccessibility = personal.getImportantForAccessibility();
+            originalOtherAccessibility = other.getImportantForAccessibility();
+            personalVisibility = personal.getVisibility();
+            otherVisibility = other.getVisibility();
+            indicatorVisibility = indicator.getVisibility();
+            originalClipChildren = tilePanel.getClipChildren();
+            originalClipPadding = tilePanel.getClipToPadding();
+            tilePanel.setClipChildren(false);
+            tilePanel.setClipToPadding(false);
+            tilePanel.addView(scroll, mountParams);
+            active = true;
+            personal.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            other.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            Log.i(ControlCentreModule.TAG, "Unified tiles mounted in the native panel");
+        }
+        personalVisibility = hideStock(personal, personalVisibility);
+        otherVisibility = hideStock(other, otherVisibility);
+        indicatorVisibility = hideStock(indicator, indicatorVisibility);
+    }
+
+
+
+
+    private int hideStock(View stock, int original) {
+        int visibility = stock.getVisibility();
+        if (visibility == View.VISIBLE) stock.setVisibility(View.INVISIBLE);
+        return visibility == View.INVISIBLE ? original : visibility;
+    }
+
+    private void deactivate() {
+        settleVerticalRows();
+        scroll.setHorizontalSwipe(false);
+        if (!active) return;
+        active = false;
+        swipeBound = false;
+        nativeHorizontalSwipe = false;
+        tilePanel.removeView(scroll);
+        tilePanel.setClipChildren(originalClipChildren);
+        tilePanel.setClipToPadding(originalClipPadding);
+        personal.setImportantForAccessibility(originalPersonalAccessibility);
+        other.setImportantForAccessibility(originalOtherAccessibility);
+        personal.setVisibility(personalVisibility);
+        other.setVisibility(otherVisibility);
+        indicator.setVisibility(indicatorVisibility);
+        grid.resetHorizontalTargets();
+        grid.setListening(false);
+    }
+
+    void close() {
+        if (closed) return;
+        closed = true;
+        if (observer.isAlive()) observer.removeOnPreDrawListener(this);
+        settings.unregisterOnSharedPreferenceChangeListener(settingsListener);
+        root.removeCallbacks(applySettings);
+        deactivate();
+        scroll.resetPosition();
+        grid.dispose();
+    }
+
+    private void readTiles(Object state) throws ReflectiveOperationException {
+        Map<String, Entry> next = new LinkedHashMap<>();
+        readEntries(state, next);
+        List<TileSource> sources = new ArrayList<>();
+        next.values().forEach(entry -> sources.add(entry.source()));
+        List<TileSource> previous = new ArrayList<>();
+        entries.values().forEach(entry -> previous.add(entry.source()));
+        if (!sources.equals(previous)) grid.submit(sources);
+        entries = next;
+    }
+
+    private void readEntries(Object state, Map<String, Entry> result) throws ReflectiveOperationException {
+        addTiles(result, (List<?>) api.personalTiles.invoke(state), api.targetPersonal);
+        addTiles(result, (List<?>) api.otherTiles.invoke(state), api.targetOther);
+    }
+
+    private void addTiles(Map<String, Entry> result, List<?> values, Object target)
+            throws ReflectiveOperationException {
+        Context context = other.getContext();
+        for (Object value : values) {
+            Object data = api.data.invoke(value);
+            if (data == null) continue;
+            if (api.tileViewModel.isInstance(data)) {
+                String id = (String) api.spec.invoke(data);
+                Object tile = api.tile.invoke(data);
+                Entry old = entries.get(id);
+                TileSource source = old != null && old.source() instanceof NativeTile nativeTile
+                        && nativeTile.wraps(tile) ? old.source() : new NativeTile(api.tileApi, id, context, tile);
+                result.put(id, new Entry(source, value, target));
+            } else if (data.getClass().getSimpleName().equals("MediaViewModel")) {
+                String id = SystemControls.MEDIA_SPEC;
+                TileSource media = entries.containsKey(id) ? entries.get(id).source()
+                        : new NativeWidgets.Media(api.widgets, api.tileApi, stub, context);
+                result.put(id, new Entry(media, value, target));
+            } else if (data.getClass().getSimpleName().equals("BrightnessVolumeViewModel")) {
+                for (boolean brightness : new boolean[]{true, false}) {
+                    String id = SystemControls.SLIDER_SPEC + (brightness ? "/brightness" : "/volume");
+                    TileSource slider = entries.containsKey(id) ? entries.get(id).source()
+                            : new NativeWidgets.Slider(api.widgets, context, model, brightness, sliderPair);
+                    result.put(id, new Entry(slider, value, target));
+                }
+            } else if (skippedTileTypes.add(data.getClass())) {
+                Log.i(ControlCentreModule.TAG, "Skipping unsupported tile data: " + data.getClass().getName());
+            }
+        }
+    }
+
+    private void remove(String id) {
+        Entry entry = entries.get(id);
+        if (entry == null || !entry.source().removable() || !active) return;
+        try {
+            if (api.editing.getBoolean(controller) && !api.adding.getBoolean(controller)) {
+                api.sendIntent.invoke(model, api.removeIntent.newInstance(entry.data()), entry.target());
+                // 删掉后让剩下的磁贴往前走，别留空位
+                grid.compact();
+            }
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            Log.w(ControlCentreModule.TAG, "Unable to remove a tile", error);
+        }
+    }
+}

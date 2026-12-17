@@ -1,0 +1,163 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+
+// ---------------------------------------------------------------------------
+// Release signing is injected from outside the repository.
+//
+// Environment variables (highest precedence):
+//   FCT_KEYSTORE_FILE, FCT_KEYSTORE_PASSWORD, FCT_KEY_ALIAS, FCT_KEY_PASSWORD
+// or an untracked Java .properties file (FCT_SIGNING_PROPERTIES, else
+// <repo>/keystore.properties) with keys:
+//   storeFile, storePassword, keyAlias, keyPassword
+// Relative storeFile paths are resolved against the repository root.
+//
+// - Nothing secret is stored in this file, and the keystore is read in place
+//   (never copied into the repository).
+// - The debug build uses AGP's standard debug signing config (independent
+//   debug key), never the release key.
+// - Release packaging fails early with a clear message when no signing config
+//   is present, unless -Pfct.allowUnsignedRelease=true is passed explicitly.
+// ---------------------------------------------------------------------------
+def signingProps = new Properties()
+def signingPropsPath = System.getenv('FCT_SIGNING_PROPERTIES')?.trim()
+if (!signingPropsPath) {
+    def defaultProps = rootProject.file('keystore.properties')
+    if (defaultProps.exists()) signingPropsPath = defaultProps.absolutePath
+}
+if (signingPropsPath) {
+    def signingPropsFile = file(signingPropsPath)
+    if (!signingPropsFile.isFile()) {
+        throw new GradleException("Signing properties file not found: ${signingPropsPath} " +
+                "(from FCT_SIGNING_PROPERTIES or <repo>/keystore.properties).")
+    }
+    signingPropsFile.withInputStream { stream -> signingProps.load(stream) }
+}
+
+def nonBlank = { Object... values ->
+    values.find { it != null && it.toString().trim().length() > 0 }?.toString()?.trim()
+}
+def releaseKeystore = nonBlank(System.getenv('FCT_KEYSTORE_FILE'), signingProps.getProperty('storeFile'))
+def releaseStorePassword = nonBlank(System.getenv('FCT_KEYSTORE_PASSWORD'), signingProps.getProperty('storePassword'))
+def releaseKeyAlias = nonBlank(System.getenv('FCT_KEY_ALIAS'), signingProps.getProperty('keyAlias'))
+def releaseKeyPassword = nonBlank(System.getenv('FCT_KEY_PASSWORD'), signingProps.getProperty('keyPassword'))
+def releaseSigningValues = [releaseKeystore, releaseStorePassword, releaseKeyAlias, releaseKeyPassword]
+def releaseSigningProvidedCount = releaseSigningValues.count { it != null }
+if (releaseSigningProvidedCount > 0 && releaseSigningProvidedCount < 4) {
+    def missingNames = []
+    if (releaseKeystore == null) missingNames << 'FCT_KEYSTORE_FILE / storeFile'
+    if (releaseStorePassword == null) missingNames << 'FCT_KEYSTORE_PASSWORD / storePassword'
+    if (releaseKeyAlias == null) missingNames << 'FCT_KEY_ALIAS / keyAlias'
+    if (releaseKeyPassword == null) missingNames << 'FCT_KEY_PASSWORD / keyPassword'
+    throw new GradleException("Incomplete release signing configuration; missing: ${missingNames.join(', ')}. " +
+            "Provide all four values (env vars or untracked properties), or none to compile-only " +
+            "or use -Pfct.allowUnsignedRelease=true.")
+}
+def releaseSigningConfigured = releaseSigningProvidedCount == 4
+def releaseKeystoreFile = null
+if (releaseSigningConfigured) {
+    releaseKeystoreFile = rootProject.file(releaseKeystore)
+    if (!releaseKeystoreFile.isFile()) {
+        throw new GradleException("Release keystore not found: ${releaseKeystoreFile}. " +
+                "Point FCT_KEYSTORE_FILE / storeFile at an existing keystore (it is read in place and never copied).")
+    }
+}
+def allowUnsignedRelease = (project.findProperty('fct.allowUnsignedRelease')?.toString()?.trim()?.toBoolean()) ?: false
+
+android {
+    namespace 'com.panl.hook.plugin.tuner'
+    compileSdk 37
+
+    defaultConfig {
+        applicationId "com.panl.hook.plugin.tuner"
+        minSdk 35
+        targetSdk 37
+        versionCode 501
+        versionName "42.2"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    buildFeatures {
+        compose true
+        // 关于页要显示版本号
+        buildConfig true
+    }
+
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            release {
+                storeFile releaseKeystoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+            // No signingConfig override on purpose: AGP uses the independent
+            // debug key (ANDROID_USER_HOME/debug.keystore), never the release key.
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (releaseSigningConfigured) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    packaging {
+        resources.excludes += ['META-INF/*.kotlin_module', 'META-INF/LICENSE*', 'kotlin/**']
+    }
+}
+
+dependencies {
+    compileOnly files('libs/xposed-api-stubs.jar')
+
+    implementation platform('androidx.compose:compose-bom:2025.10.00')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.activity:activity-compose:1.9.3'
+    implementation 'androidx.core:core-ktx:1.9.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.9.4'
+    implementation 'org.luckypray:dexkit:2.0.2'
+    // 一镜到底无缝动画：源码不开源，用示例仓附带的 aar
+    implementation files('libs/sharedview-kit-1.0.0.6.aar')
+}
+
+// Fail before any work if release packaging is requested without a signing config.
+if (!releaseSigningConfigured) {
+    gradle.taskGraph.whenReady { taskGraph ->
+        if (allowUnsignedRelease) return
+        def releasePackagingTaskNames = [
+                'assembleRelease', 'packageRelease', 'bundleRelease', 'packageReleaseBundle', 'signReleaseBundle'
+        ]
+        def hits = taskGraph.allTasks.findAll { task ->
+            task.project == project && releasePackagingTaskNames.contains(task.name)
+        }
+        if (!hits.isEmpty()) {
+            throw new GradleException(
+                    "Release signing is not configured, so signed release packaging cannot run (" +
+                    hits.collect { it.path }.sort().join(', ') + ").\n" +
+                    "Provide FCT_KEYSTORE_FILE, FCT_KEYSTORE_PASSWORD, FCT_KEY_ALIAS and FCT_KEY_PASSWORD " +
+                    "(or FCT_SIGNING_PROPERTIES / untracked <repo>/keystore.properties with storeFile, " +
+                    "storePassword, keyAlias, keyPassword).\n" +
+                    "For a compile-only check run e.g. :app:compileReleaseKotlin; for an explicitly unsigned " +
+                    "release APK add -Pfct.allowUnsignedRelease=true.")
+        }
+    }
+}

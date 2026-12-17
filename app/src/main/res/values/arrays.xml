@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        LSPosed 的「推荐应用」列表。
+        注意：xposedscope 有两种写法 —— android:value 只能写一个包名，
+        要多个必须用 android:resource 指向一个 string-array，否则作用域里
+        只有第一个包会显示「推荐应用」徽标，另外几个是手勾的，模块一更新就可能被清掉。
+    -->
+    <string-array name="xposed_scope">
+        <!-- android = 系统框架(system_server)；pscanvas = 多窗口进程 -->
+        <item>com.android.systemui</item>
+        <item>com.oplus.systemui.plugins</item>
+        <item>com.oplus.camera</item>
+        <item>com.coloros.gallery3d</item>
+        <item>android</item>
+        <item>com.oplus.pscanvas</item>
+        <!-- 系统桌面：最近任务堆叠模式滑动振动 -->
+        <item>com.android.launcher</item>
+    </string-array>
+</resources>

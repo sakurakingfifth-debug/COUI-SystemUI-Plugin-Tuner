@@ -1,0 +1,27 @@
+package com.panl.hook.plugin.tuner;
+
+public final class Const {
+
+    public static final String K_ENABLED = "fct_enabled";
+    public static final String K_OPACITY = "fct_opacity";
+    public static final String K_BLUR = "fct_blur";
+    public static final String K_COLOR = "fct_color";
+    public static final String K_VER = "fct_ver";
+    public static final String K_MATCH = "fct_match_card";
+    /** 点开胶囊后大卡片的底色强度：100 = 原厂，0 = 完全透出壁纸 */
+    public static final String K_CARD_BG = "fct_card_bg";
+    /** 侧滑返回箭头改成竖向小胶囊：1 = 开，0 = 原厂 */
+    public static final String K_BACK_CAPSULE = "fct_back_capsule";
+    /** 相机大师模式的调色盘入口（实验）：1 = 显示，0 = 关闭；默认关闭。 */
+    public static final String K_CAMERA_PALETTE = "fct_camera_palette_entry";
+
+    public static final int DEF_OPACITY = 100;
+    public static final int DEF_BLUR = 100;
+    public static final int DEF_CARD_BG = 100;
+    public static final int DEF_CAMERA_PALETTE = 0;
+    /** 0 = 跟随原厂配色（灰色混色 + 黑色 scrim），不做任何改色 */
+    public static final int DEF_COLOR = 0;
+
+    private Const() {
+    }
+}
