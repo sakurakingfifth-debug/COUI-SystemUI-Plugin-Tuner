@@ -77,7 +77,7 @@ private const val K_POP_MS = "fct_pop_ms"
 private const val K_GAL_SEC = "fct_gallery_sec"
 
 /** 单个设置开关的待确认状态：先展示用户意图，落盘失败时回到最近一次确认值。 */
-private class PrefToggleState(initial: Boolean) {
+internal class PrefToggleState(initial: Boolean) {
     var checked by mutableStateOf(initial)
     private var confirmed = initial
     private var generation = 0
@@ -101,7 +101,7 @@ private class PrefToggleState(initial: Boolean) {
     }
 }
 
-private fun showSaveFailure(appCtx: Context, result: Int) {
+internal fun showSaveFailure(appCtx: Context, result: Int) {
     Toast.makeText(appCtx, Prefs.messageRes(result), Toast.LENGTH_SHORT).show()
 }
 
@@ -158,7 +158,10 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
             Entry("camera", ctx.getString(R.string.lbl_pop_ms), "live duration ms"),
             Entry("camera", ctx.getString(R.string.lbl_camera_palette), "master palette camera 调色盘 大师模式 实验"),
             Entry("gallery", ctx.getString(R.string.lbl_pop_gallery), "gallery album export"),
-            Entry("haptic", ctx.getString(R.string.entry_haptic), "vibration haptic motor 振感 振动 强度")
+            Entry("haptic", ctx.getString(R.string.entry_haptic), "vibration haptic motor 振感 振动 强度"),
+            Entry("legacy", ctx.getString(R.string.entry_oldchip), "oldchip legacy performance blur 旧芯片 专场 模糊 性能"),
+            Entry("legacy", ctx.getString(R.string.lbl_oldchip_notification_blur_off), "blur notification oldchip 旧芯片 通知界面 模糊"),
+            Entry("legacy", ctx.getString(R.string.lbl_oldchip_control_center_blur_off), "blur control center oldchip 旧芯片 控制中心 模糊")
         )
     }
     val hits = remember(query, index) {
@@ -175,6 +178,7 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
     var galleryRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var desktopRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var hapticRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    var legacyRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var miscRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     val sysuiLabel = stringResource(R.string.entry_sysui)
     val cameraLabel = stringResource(R.string.entry_camera)
@@ -183,11 +187,13 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
     val fluidLabel = stringResource(R.string.entry_fluid)
     val gestureLabel = stringResource(R.string.entry_gesture)
     val featuresLabel = stringResource(R.string.nav_features)
+    val legacyLabel = stringResource(R.string.entry_oldchip)
     fun groupOf(route: String): String = when (route) {
         "fluid", "gesture" -> sysuiLabel
         "gallery" -> galleryLabel
         "desktop" -> desktopLabel
         "haptic" -> featuresLabel
+        "legacy" -> legacyLabel
         else -> cameraLabel
     }
 
@@ -290,6 +296,15 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
                         showChevron = true,
                         modifier = Modifier.captureBounds { hapticRect = it },
                         onClick = { onOpen("haptic", hapticRect) }
+                    )
+                    com.panl.pui.PuiListRow(
+                        icon = PuiIcon.Glow,
+                        title = legacyLabel,
+                        subtitle = stringResource(R.string.sub_entry_oldchip),
+                        showDivider = true,
+                        showChevron = true,
+                        modifier = Modifier.captureBounds { legacyRect = it },
+                        onClick = { onOpen("legacy", legacyRect) }
                     )
                     com.panl.pui.PuiListRow(
                         icon = null,

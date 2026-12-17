@@ -185,4 +185,11 @@
     <string name="haptic_touch">触摸强度</string>
     <string name="haptic_notify">通知强度</string>
     <string name="haptic_ring">铃声强度</string>
+    <string name="entry_oldchip">旧芯片专场</string>
+    <string name="sub_entry_oldchip">按页关闭通知与控制中心的实时模糊</string>
+    <string name="lbl_oldchip_notification_blur_off">关闭通知界面模糊</string>
+    <string name="sub_oldchip_notification_blur_off">关闭通知下拉界面的实时背景模糊，减轻旧芯片 GPU 负担</string>
+    <string name="lbl_oldchip_control_center_blur_off">关闭控制中心模糊</string>
+    <string name="sub_oldchip_control_center_blur_off">关闭控制中心的实时背景模糊，减轻旧芯片 GPU 负担</string>
+    <string name="hint_oldchip_blur_switches">两个开关默认关闭；首次手动开启后才会记住之后的开关状态。开启后重新下拉通知或打开控制中心即可查看效果。</string>
 </resources>

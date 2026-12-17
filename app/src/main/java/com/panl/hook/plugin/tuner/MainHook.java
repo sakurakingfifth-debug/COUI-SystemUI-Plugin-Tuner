@@ -151,6 +151,10 @@ public class MainHook implements IXposedHookLoadPackage {
             ok += hookMaterialColor(cl) ? 1 : 0;
             // 侧滑返回胶囊：整套从 BackStyleMod 6.5 移植（自带 Oplus / AOSP 两条路）
             BackStyleHook.install(lp);
+            // 旧芯片专场：仅在 SystemUI 主进程按页关闭通知/控制中心的平台高斯模糊。
+            if (PKG.equals(lp.packageName)) {
+                com.panl.hook.plugin.tuner.legacy.LegacyBlurHook.install(cl);
+            }
             int ccFlag = -1;
             try {
                 android.content.Context c0 = AppCtx.current();

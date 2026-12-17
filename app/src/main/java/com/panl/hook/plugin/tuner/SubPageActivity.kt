@@ -29,6 +29,7 @@ import com.panl.hook.plugin.tuner.ui.GallerySection
 import com.panl.hook.plugin.tuner.ui.HapticSection
 import com.panl.hook.plugin.tuner.ui.HomeSection
 import com.panl.hook.plugin.tuner.ui.LangSection
+import com.panl.hook.plugin.tuner.ui.LegacyChipSection
 import com.panl.hook.plugin.tuner.ui.NavSection
 import com.panl.hook.plugin.tuner.ui.PopSection
 import com.panl.hook.plugin.tuner.ui.SubPageHeader
@@ -104,6 +105,7 @@ class SubPageActivity : ComponentActivity() {
         const val PAGE_MISC = "misc"
         const val PAGE_LANG = "lang"
         const val PAGE_HAPTIC = "haptic"
+        const val PAGE_LEGACY = "legacy"
     }
 }
 
@@ -124,6 +126,7 @@ private fun SubPageBody(
         SubPageActivity.PAGE_MISC -> stringResource(R.string.entry_misc)
         SubPageActivity.PAGE_LANG -> stringResource(R.string.entry_lang)
         SubPageActivity.PAGE_HAPTIC -> stringResource(R.string.entry_haptic)
+        SubPageActivity.PAGE_LEGACY -> stringResource(R.string.entry_oldchip)
         else -> stringResource(R.string.entry_sysui)
     }
     BackHandler { onBack() }
@@ -182,6 +185,10 @@ private fun SubPageBody(
             SubPageActivity.PAGE_HAPTIC -> item {
                 Spacer(Modifier.height(6.dp))
                 HapticSection()
+            }
+            SubPageActivity.PAGE_LEGACY -> item {
+                Spacer(Modifier.height(6.dp))
+                LegacyChipSection()
             }
             else -> item {
                 Spacer(Modifier.height(4.dp))

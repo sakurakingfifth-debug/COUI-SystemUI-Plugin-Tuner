@@ -144,4 +144,11 @@
     <string name="haptic_touch">Touch strength</string>
     <string name="haptic_notify">Notification strength</string>
     <string name="haptic_ring">Ringtone strength</string>
+    <string name="entry_oldchip">Legacy chip corner</string>
+    <string name="sub_entry_oldchip">Turn off live blur on notifications and Control Center separately</string>
+    <string name="lbl_oldchip_notification_blur_off">Turn off notification shade blur</string>
+    <string name="sub_oldchip_notification_blur_off">Disable live background blur on the notification shade to reduce GPU load on older chips</string>
+    <string name="lbl_oldchip_control_center_blur_off">Turn off Control Center blur</string>
+    <string name="sub_oldchip_control_center_blur_off">Disable live background blur in Control Center to reduce GPU load on older chips</string>
+    <string name="hint_oldchip_blur_switches">Both switches start off. Your choice is remembered only after you turn one on for the first time. Pull notifications down again or reopen Control Center to see the change.</string>
 </resources>
