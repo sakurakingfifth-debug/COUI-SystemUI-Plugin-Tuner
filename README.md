@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`42.6`（`versionCode 505`）。源码包文件名中的 `42.7` 不是构建元数据里的版本号。
+当前工程版本：`42.7`（`versionCode 506`）。源码包文件名中的 `42.7` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -50,7 +50,7 @@
 - **静态壁纸背景（`legacy/StaticWallpaperBackground.java`）**：读取 `WallpaperManager.FLAG_SYSTEM` 当前桌面壁纸（当前实机为 `wallpaper` 文件，解码抽样360×792），先线性压暗到69.3%，再在低分辨率缓存图上做真正的可分离高斯卷积（σ相对1440宽屏约210px，120宽缓存上σ=17.5、半径53），结果缓存为120×264、126,720字节的不透明 `Bitmap`。展开通知/控制中心时 `ScrimView` 的 `AutoBlurDrawable` 路径直接跳过原动态绘制，只把这张现成位图双线性放大铺满屏幕；每帧没有高斯、RenderEffect、BlurDrawable或动态取景。只画 `behind_scrim` 的底图，`front_scrim` 的重复动态覆层直接跳过，减少一次整屏采样/混合；`notifications_scrim` 的状态栏渐变原样保留。仅第一/第二项单独开启时，系统先走了普通回退 Scrim 的路径由 `ScrimView.onDraw` Hook 覆盖为同一静态图，未选页面与锁屏/AOD仍原样。
 - **预加载、缓存与失效性能**：`refreshFlags` 首次拿到可用 SystemUI Context 时就让后台 `HandlerThread`（后台优先级）异步生成，不等用户展开面板才计算。实测冷启动一次生成约0.3秒且发生在启动后台，非展开时；热重建（收到 `ACTION_WALLPAPER_CHANGED`）约56ms，缓存未就绪才短暂回退深灰并自动失效重绘。相比最初240×528缓存（约1秒生成、506,880字节），最终像素量降4倍、卷积抽头从211降到107，绘制只开双线性过滤、关闭每帧抖动与alpha混合，并复用目标矩形。缓存是静态低频渐变，实机截图与参考背景的平均绝对通道误差仅约0.65/255；壁纸变化会清空旧缓存并重新生成，不动态逐帧模糊。
 - **通知/控制中心呼出过渡（42.5 修复）**：ColorOS 的 `ScrimControllerExImp.showBehindScrim(f)` 将 QS/通知展开比例 f 传给 `ViewBlurProxy.setBlurAmount(f)`；原动态背景据此从透明/小半径逐渐显现。旧静态替换直接以不透明位图铺满，第一帧就盖住底层应用，用户看到“下滑直接切换、没有过渡”。现在两条静态路径（第三项材质开启的 AutoBlurDrawable.draw，以及仅第一/第二项开启的 ScrimView.onDraw 回退）都会读取 `getViewBlurProxy().getBlurAmount()` 并乘上 Drawable alpha，用 `StaticWallpaperBackground.draw(..., alpha)` 按原动画进度半透明绘制；稳定到 f=1 后仍是不透明位图直绘。仍跳过 front_scrim 的重复整屏填充，因为 behind 的静态底已承担过渡透明度；系统负责的底层 app 缩放/暗化与图标动画未改。
-- 第三项通过 `NotificationMaterialColorModeController` / `NotificationMaterialColorExImpl.isSupported` 让通知卡片使用普通颜色模式；同时 hook 控制中心的 `MixColorTileDrawable`、无 `MixColorTileDrawable` 的小磁贴以及亮度/音量滑块 `AutoBlurDrawable`，跳过各自逐组件实时高斯并按当前激活/未激活状态画不透明的中性灰底。未激活使用深灰、激活使用浅灰，避免白色图标/文字失去对比。通知页面板底图同样使用上述静态压暗模糊壁纸；运营商副标题仍改为次级浅灰，通知卡片在亮色主题下为浅色卡片 + 深色正文。
+- 第三项通过 `NotificationMaterialColorModeController` / `NotificationMaterialColorExImpl.isSupported` 让通知卡片使用普通颜色模式；同时 hook 控制中心的 `MixColorTileDrawable`、无 `MixColorTileDrawable` 的小磁贴以及亮度/音量滑块 `AutoBlurDrawable`，跳过各自逐组件实时高斯并按当前激活/未激活状态画不透明的中性灰底。未激活使用深灰、激活使用浅灰，避免白色图标/文字失去对比。通知页面板底图同样使用上述静态压暗模糊壁纸；运营商副标题仍改为次级浅灰，通知卡片在亮色主题下为浅色卡片 + 深色正文。**42.7 修复**：`hookMixColorTile` 此前漏了 `isMaterialTintOff(applicationContext())` 守卫，导致即使第三键缺失/0，所有 `MixColorTileDrawable` 仍被无条件画成不透明纯灰（新安装或清设置后用户看到“开关没开但材质去着色已生效”）。现在未开启时直接 return 交还系统原材质绘制，只有第三键为1才替换；与其它子 Hook 一致。逐项审计结果见 `reports/oldchip-switch-audit-42.7.md`。
 - 材质/逐卡片高斯在 SystemUI 启动时就已创建并缓存，因此**第三项切换后需要重启 SystemUI 或手机**才生效，界面和说明均有提示；前两项仍即时生效。第三项关闭并重启后会恢复系统原材质。关闭后通知卡片/磁贴/滑块上的实时高斯、彩色半透明取色和模糊光斑均被替换为纯色底。
 - **锁屏壁纸隔离**：第三项不再在 SystemUI 启动时全局常驻修改 `NotificationFeatureOption.isGaussBlurDisabled`（锁屏 Scrim/壁纸路径也读取它，曾导致锁屏壁纸被纯色 Scrim 覆盖）；通知卡片逐卡片高斯改为仅在 `ViewBlurManager.decideBlurType` 返回值处降级为 `BlurTypeNon`。同时增加 `KeyguardManager.isKeyguardLocked()` 门禁与 `ScrimControllerExImp.handleGaussBlur` 锁屏复位：锁屏/AOD 期间不记录通知/控制中心展开态、不重绘锁屏 Scrim、不套用磁贴/滑块纯色替换，离开面板直接熄屏也会把高斯字段恢复系统原值。亮/暗主题下锁屏壁纸、锁屏通知和面板去模糊可同时正常。
 - **第四项锁屏控件具体实现**：在 `com.oplus.keyguard.style.widgets` 插件类加载器 Hook `InstantCardView.draw`，将其中的 HAPJS 卡片根 `org.hapjs.card.support.d` 的 `com.oplus.posteffect.BlurDrawable` 背景替换为不透明圆角 `GradientDrawable`；按四个可见槽位使用与原本暖棕/鼠尾草绿取色对应的纯色（`#6B5A48`、`#4F7F6F`、`#4B7C6B`、`#6B5A48`）。在 `com.oplus.keyguard.clock.base` 插件类加载器 Hook `OplusLaunchableImageView.onDraw`，仅对 `BottomAffordanceContainer` 的直属两个按钮（左/右手电筒、相机）将 `BlurDrawable` 圆形背景替换为纯色（左 `#3D4A48`、右 `#3F7767`），保留前景图标、点击、步数进度环等。只换控件背景，不碰锁屏壁纸、时钟、Scrim 或其它 `OplusLaunchableImageView`。
@@ -121,4 +121,4 @@ $env:TMP = $env:TEMP
 
 - Hook 深度绑定 ColorOS/OPPO 私有实现，系统升级/换机型后可能失效，严重时影响系统界面、窗口、相机或系统服务；请谨慎授权作用域，并先在可恢复设备验证。
 - 本工程是静态代码与构建层面的整改版；未在真机上完成全部 Hook、Root 授权、截图/安装与各机型回归。项目没有自动化设备测试。
-- Zygisk 入口是旧的 2.09 独立窄实现，RRO 是胶囊颜色实验片段，均不等同于当前 42.6 主 APK。旧脚本已停用。
+- Zygisk 入口是旧的 2.09 独立窄实现，RRO 是胶囊颜色实验片段，均不等同于当前 42.7 主 APK。旧脚本已停用。

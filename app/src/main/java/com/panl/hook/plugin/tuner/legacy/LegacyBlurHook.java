@@ -720,10 +720,14 @@ public final class LegacyBlurHook {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     try {
-                        if (isKeyguardLocked(applicationContext())
+                        // 第三项未开启时必须完全放行系统原绘制。下面 flatTileColor()
+                        // 不读取开关；此前漏了本守卫，导致安装模块后即使所有旧芯片键
+                        // 都缺失/为0，MixColorTileDrawable 仍被无条件替换成不透明纯灰。
+                        if (!isMaterialTintOff(applicationContext())
+                                || isKeyguardLocked(applicationContext())
                                 || param.args == null || param.args.length < 1
                                 || !(param.args[0] instanceof android.graphics.Canvas)) {
-            return;
+                            return;
                         }
                         android.graphics.Canvas canvas = (android.graphics.Canvas) param.args[0];
                         Object pathObj = XposedHelpers.callMethod(param.thisObject, "getPath");
