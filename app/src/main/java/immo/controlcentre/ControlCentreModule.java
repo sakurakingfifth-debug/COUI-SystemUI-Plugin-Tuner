@@ -7,6 +7,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.MotionEvent;
+import android.view.View;
 import android.widget.FrameLayout;
 import immo.compat.Module.HookHandle;
 import immo.compat.Module;
@@ -112,6 +113,147 @@ public final class ControlCentreModule extends Module {
         }
     }
 
+    /**
+     * 44.6：蓝牙/WLAN/热点等原生二级面板沿用旧版分离高度（396dp/348dp），竖屏高度偏矮、
+     * 部分条目被底部“更多设置”遮住；横屏原生宽度仅360dp。OplusQSDetail.updateLayoutFrame
+     * 是原生设置 mDetailFrame LayoutParams 的统一出口，在其后按当前方向覆盖尺寸：
+     *   竖屏：宽度保持系统大卡1104px，高度对齐原生媒体展开卡（屏幕高-224dp≈1988px）；
+     *   横屏：宽度对齐原生媒体dialog资源580dp≈2030px，高度保持系统可用高（屏高-48dp）。
+     * 同步 mAdapterVerticalHeight/LandscapeHeight，避免 ADAPTIVE 的延迟 Runnable 把高度改回旧值。
+     */
+    private static void installDetailSizeOverride(ClassLoader loader) {
+        try {
+            Class<?> detail = loader.loadClass("com.oplus.systemui.qs.detail.OplusQSDetail");
+            Class<?> dialogHeight = loader.loadClass(
+                    "com.oplus.systemui.common.dialog.OplusQSDetailDialogProvider$DialogHeight");
+            Method update = detail.getDeclaredMethod("updateLayoutFrame", dialogHeight);
+            Field frameField = detail.getDeclaredField("mDetailFrame");
+            Field verticalField = detail.getDeclaredField("mAdapterVerticalHeight");
+            Field landscapeField = detail.getDeclaredField("mAdapterLandscapeHeight");
+            Field wrapField = detail.getDeclaredField("mChangeTypeAndWrapHeight");
+            frameField.setAccessible(true);
+            verticalField.setAccessible(true);
+            landscapeField.setAccessible(true);
+            wrapField.setAccessible(true);
+            XposedBridge.hookMethod(update, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        Object self = param.thisObject;
+                        Object frameValue = frameField.get(self);
+                        if (!(frameValue instanceof View frame)) return;
+                        android.view.ViewGroup.LayoutParams raw = frame.getLayoutParams();
+                        if (!(raw instanceof android.widget.LinearLayout.LayoutParams lp)) return;
+                        int[] target = detailSizeTarget(frame);
+                        lp.width = target[0];
+                        lp.height = target[1];
+                        // 横屏原代码仅清左/右margin；竖屏保留原生24dp左右margin，宽与父内容宽度吻合。
+                        verticalField.setInt(self, target[1]);
+                        landscapeField.setInt(self, target[1]);
+                        wrapField.setBoolean(self, false);
+                        frame.setLayoutParams(lp);
+                        XposedBridge.log("[ControlCentreGrid] detail size override "
+                                + (target[2] == 1 ? "landscape " : "portrait ") + target[0] + "x" + target[1]);
+                    } catch (Throwable error) {
+                        XposedBridge.log("[ControlCentreGrid] detail size override failed: " + error);
+                    }
+                }
+            });
+            XposedBridge.log("[ControlCentreGrid] detail size override installed");
+        } catch (Throwable error) {
+            XposedBridge.log("[ControlCentreGrid] detail size override unavailable: " + error);
+        }
+    }
+
+    /** @return {width, height, landscape(0/1)} in physical pixels for the current orientation. */
+    private static int[] detailSizeTarget(View anyView) {
+        android.util.DisplayMetrics dm = anyView.getResources().getDisplayMetrics();
+        boolean land = anyView.getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        if (land) {
+            return new int[]{Math.min(dm.widthPixels - Math.round(20f * dm.density),
+                    Math.round(580f * dm.density)),
+                    dm.heightPixels - Math.round(48f * dm.density), 1};
+        }
+        return new int[]{dm.widthPixels - Math.round(48f * dm.density),
+                dm.heightPixels - Math.round(224f * dm.density), 0};
+    }
+
+    private static void resizeViewDialogDetail(View frame) {
+        if (frame == null || !frame.isShown()) return;
+        android.view.ViewGroup.LayoutParams raw = frame.getLayoutParams();
+        if (!(raw instanceof android.view.ViewGroup.MarginLayoutParams)) return;
+        int[] target = detailSizeTarget(frame);
+        if (raw.width == target[0] && raw.height == target[1]) return;
+        raw.width = target[0];
+        raw.height = target[1];
+        frame.setLayoutParams(raw);
+        XposedBridge.log("[ControlCentreGrid] ViewDialog detail resized "
+                + (target[2] == 1 ? "landscape " : "portrait ") + target[0] + "x" + target[1]
+                + " id=0x" + Integer.toHexString(frame.getId()));
+    }
+
+    private static final WeakHashMap<View, Boolean> sDetailSizeWatchers = new WeakHashMap<>();
+
+    /**
+     * ColorOS 17 的蓝牙/WLAN/热点使用新的 ViewDialog：detail_container是普通LinearLayout，
+     * 不再调用旧OplusQSDetail.updateLayoutFrame。ViewDialogContentBinder.bind会绑定每次显示的
+     * 内容视图；在其视图树预绘制阶段查找detail_container并按方向覆盖尺寸，下一帧原生重排，
+     * 内容区weight自动填充新增高度，标题/底部按钮仍由原生布局管理。
+     */
+    private static void watchViewDialogContent(View observed) {
+        if (observed == null) return;
+        synchronized (sDetailSizeWatchers) {
+            if (sDetailSizeWatchers.containsKey(observed)) return;
+            sDetailSizeWatchers.put(observed, Boolean.TRUE);
+        }
+        observed.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                try {
+                    View root = observed.getRootView();
+                    if (root != null) resizeViewDialogDetail(root.findViewById(0x7f0a0413));
+                } catch (Throwable error) {
+                    XposedBridge.log("[ControlCentreGrid] ViewDialog resize failed: " + error);
+                }
+                return true;
+            }
+        });
+    }
+
+    private static void installViewDialogSizeWatcher(ClassLoader loader) {
+        try {
+            Method[] containerMethods = loader.loadClass(
+                    "com.oplus.systemui.viewdialog.ui.binder.ViewDialogContainerBinder")
+                    .getDeclaredMethods();
+            Method[] contentMethods = loader.loadClass(
+                    "com.oplus.systemui.viewdialog.ui.binder.ViewDialogContentBinder")
+                    .getDeclaredMethods();
+            int attached = 0;
+            for (Method candidate : containerMethods) {
+                if (!"bind".equals(candidate.getName()) || candidate.getParameterTypes().length == 0
+                        || !View.class.isAssignableFrom(candidate.getParameterTypes()[0])) continue;
+                XposedBridge.hookMethod(candidate, new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.args[0] instanceof View) watchViewDialogContent((View) param.args[0]);
+                    }
+                });
+                attached++;
+            }
+            for (Method candidate : contentMethods) {
+                if (!"bind".equals(candidate.getName()) || candidate.getParameterTypes().length == 0
+                        || !View.class.isAssignableFrom(candidate.getParameterTypes()[0])) continue;
+                XposedBridge.hookMethod(candidate, new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.args[0] instanceof View) watchViewDialogContent((View) param.args[0]);
+                    }
+                });
+                attached++;
+            }
+            XposedBridge.log("[ControlCentreGrid] ViewDialog size watcher installed on " + attached + " bind methods");
+        } catch (Throwable error) {
+            XposedBridge.log("[ControlCentreGrid] ViewDialog size watcher unavailable: " + error);
+        }
+    }
+
     /** 供主模块在 SystemUI 进程里调用。重复调用是安全的（只装一次）。 */
     public static synchronized void install(ClassLoader loader, android.content.Context context) {
         if (sInstance != null) {
@@ -145,6 +287,8 @@ public final class ControlCentreModule extends Module {
         try {
             PanelSession.Api api = new PanelSession.Api(loader);
             installDetailAutoEnableGuard(loader);
+            installDetailSizeOverride(loader);
+            installViewDialogSizeWatcher(loader);
             installDeviceSpacePluginCapture(loader);
             Method attach = api.controller.getDeclaredMethod("onViewAttached");
             Method detach = api.controller.getDeclaredMethod("onViewDetached");
