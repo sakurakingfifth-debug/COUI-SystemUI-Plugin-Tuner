@@ -1,17 +1,11 @@
 package com.panl.hook.plugin.tuner.ui
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.panl.hook.plugin.tuner.Const
 import com.panl.hook.plugin.tuner.Prefs
 import com.panl.hook.plugin.tuner.R
@@ -123,7 +117,7 @@ internal fun LegacyChipSection() {
             PuiSwitchRow(
                 icon = PuiIcon.Bell,
                 title = stringResource(R.string.lbl_oldchip_notification_blur_off),
-                subtitle = stringResource(R.string.sub_oldchip_notification_blur_off),
+                subtitle = "",
                 checked = notificationToggle.checked,
                 onChange = { want ->
                     val token = notificationToggle.request(want)
@@ -142,7 +136,7 @@ internal fun LegacyChipSection() {
             PuiSwitchRow(
                 icon = PuiIcon.Grid,
                 title = stringResource(R.string.lbl_oldchip_control_center_blur_off),
-                subtitle = stringResource(R.string.sub_oldchip_control_center_blur_off),
+                subtitle = "",
                 checked = controlCenterToggle.checked,
                 onChange = { want ->
                     val token = controlCenterToggle.request(want)
@@ -161,7 +155,7 @@ internal fun LegacyChipSection() {
             PuiSwitchRow(
                 icon = PuiIcon.Palette,
                 title = stringResource(R.string.lbl_oldchip_material_tint_off),
-                subtitle = stringResource(R.string.sub_oldchip_material_tint_off),
+                subtitle = "",
                 checked = materialToggle.checked,
                 onChange = { want ->
                     val token = materialToggle.request(want)
@@ -180,7 +174,7 @@ internal fun LegacyChipSection() {
             PuiSwitchRow(
                 icon = PuiIcon.Lock,
                 title = stringResource(R.string.lbl_oldchip_lockscreen_widget_blur_off),
-                subtitle = stringResource(R.string.sub_oldchip_lockscreen_widget_blur_off),
+                subtitle = "",
                 checked = lockWidgetsToggle.checked,
                 onChange = { want ->
                     val token = lockWidgetsToggle.request(want)
@@ -199,7 +193,7 @@ internal fun LegacyChipSection() {
             PuiSwitchRow(
                 icon = PuiIcon.Home,
                 title = stringResource(R.string.lbl_oldchip_assistant_screen_blur_off),
-                subtitle = stringResource(R.string.sub_oldchip_assistant_screen_blur_off),
+                subtitle = "",
                 checked = assistantScreenToggle.checked,
                 onChange = { want ->
                     val token = assistantScreenToggle.request(want)
@@ -218,7 +212,7 @@ internal fun LegacyChipSection() {
             PuiSwitchRow(
                 icon = PuiIcon.Folder,
                 title = stringResource(R.string.lbl_oldchip_app_drawer_blur_off),
-                subtitle = stringResource(R.string.sub_oldchip_app_drawer_blur_off),
+                subtitle = "",
                 checked = appDrawerToggle.checked,
                 onChange = { want ->
                     val token = appDrawerToggle.request(want)
@@ -237,7 +231,7 @@ internal fun LegacyChipSection() {
             PuiSwitchRow(
                 icon = PuiIcon.Play,
                 title = stringResource(R.string.lbl_oldchip_video_refresh_bypass),
-                subtitle = stringResource(R.string.sub_oldchip_video_refresh_bypass),
+                subtitle = "",
                 checked = videoRefreshToggle.checked,
                 onChange = { want ->
                     val token = videoRefreshToggle.request(want)
@@ -250,12 +244,5 @@ internal fun LegacyChipSection() {
                 showDivider = false
             )
         }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = stringResource(R.string.hint_oldchip_blur_switches),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-        )
     }
 }
