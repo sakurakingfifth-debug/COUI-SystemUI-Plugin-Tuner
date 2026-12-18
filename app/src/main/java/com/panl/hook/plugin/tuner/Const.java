@@ -25,6 +25,9 @@ public final class Const {
     /** 旧芯片专场：关闭通知卡片与控制中心磁贴的半透明取色材质，恢复普通纯色底。 */
     public static final String K_OLDCHIP_MATERIAL_TINT_OFF =
             "fct_oldchip_disable_material_tint";
+    /** 旧芯片专场：关闭锁屏四个小组件与底部手电筒/相机快捷按钮的实时模糊底，换成纯色。 */
+    public static final String K_OLDCHIP_LOCKSCREEN_WIDGET_BLUR_OFF =
+            "fct_oldchip_disable_lockscreen_widget_blur";
 
     public static final int DEF_OPACITY = 100;
     public static final int DEF_BLUR = 100;

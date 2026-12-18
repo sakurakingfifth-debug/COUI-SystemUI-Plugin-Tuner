@@ -20,9 +20,9 @@ import com.panl.pui.PuiIcon
 import com.panl.pui.PuiSwitchRow
 
 /**
- * 旧芯片专场：三个独立的性能/材质开关。
+ * 旧芯片专场：四个独立的性能/材质开关。
  *
- * 三个键都不参与 FirstRun 的批量写 0，也没有读取默认写入：
+ * 四个键都不参与 FirstRun 的批量写 0，也没有读取默认写入：
  * 在用户第一次手动开启前，Settings.Global 中没有对应键；
  * 第一次开启成功时开始保存 1，之后才按普通 0/1 开关记忆。读取失败或缺失均按关闭处理。
  */
@@ -43,6 +43,11 @@ internal fun LegacyChipSection() {
     val materialToggle = remember {
         PrefToggleState(
             Prefs.getBool(ctx, Const.K_OLDCHIP_MATERIAL_TINT_OFF, false)
+        )
+    }
+    val lockWidgetsToggle = remember {
+        PrefToggleState(
+            Prefs.getBool(ctx, Const.K_OLDCHIP_LOCKSCREEN_WIDGET_BLUR_OFF, false)
         )
     }
 
@@ -99,6 +104,25 @@ internal fun LegacyChipSection() {
                         if (want) 1 else 0
                     ) { result ->
                         if (materialToggle.settle(token, want, result)) {
+                            showSaveFailure(appCtx, result)
+                        }
+                    }
+                },
+                showDivider = true
+            )
+            PuiSwitchRow(
+                icon = PuiIcon.Lock,
+                title = stringResource(R.string.lbl_oldchip_lockscreen_widget_blur_off),
+                subtitle = stringResource(R.string.sub_oldchip_lockscreen_widget_blur_off),
+                checked = lockWidgetsToggle.checked,
+                onChange = { want ->
+                    val token = lockWidgetsToggle.request(want)
+                    Prefs.putGlobalAsync(
+                        ctx,
+                        Const.K_OLDCHIP_LOCKSCREEN_WIDGET_BLUR_OFF,
+                        if (want) 1 else 0
+                    ) { result ->
+                        if (lockWidgetsToggle.settle(token, want, result)) {
                             showSaveFailure(appCtx, result)
                         }
                     }

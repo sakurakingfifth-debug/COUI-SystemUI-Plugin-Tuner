@@ -29,23 +29,26 @@
 - 它不会修改相机拍摄算法或照片本身，但会接管返回键并临时隐藏/恢复相机控件。实验功能如遇问题请立即关闭并重启相机。
 - 设置保存失败会在界面提示并回滚开关，不会伪装为已开启。相机已在运行时，关闭后回到相机或下一次界面事件会隐藏入口；如遇到异常可强行停止相机后重开。
 
-### 旧芯片专场（通知界面 / 控制中心去模糊）
+### 旧芯片专场（通知/控制中心/锁屏控件去模糊与材质优化）
 
-打开 **功能 → 旧芯片专场**（位于「振动」与「杂项」之间），有三个独立开关：
+打开 **功能 → 旧芯片专场**（位于「振动」与「杂项」之间），有四个独立开关：
 
 - **关闭通知界面模糊**
 - **关闭控制中心模糊**
 - **关闭卡片与磁贴材质着色**（关闭通知卡片、控制中心磁贴/媒体卡/滑块的半透明取色材质与逐卡片高斯，改为不透明中性灰底）
+- **关闭锁屏控件模糊**（锁屏时钟下方四个即时小组件、底部手电筒与相机快捷按钮的实时模糊底换成对应纯色）
 
-- 三个开关**第一次使用默认关闭**；在用户第一次手动开启前，不写入对应设置键，也不会把默认关闭当成已记忆的选择。首次成功开启后才写入 1，之后正常记忆 0/1。写入失败仍由统一机制回滚并提示。
+- 四个开关**第一次使用默认关闭**；在用户第一次手动开启前，不写入对应设置键，也不会把默认关闭当成已记忆的选择。首次成功开启后才写入 1，之后正常记忆 0/1。写入失败仍由统一机制回滚并提示。
 - 开启「关闭通知界面模糊」时，只在下拉通知页展开期间关闭 NotificationShade 通知页的实时高斯模糊及相关材质模糊判定；控制中心仍保持原效果。
 - 开启「关闭控制中心模糊」时，只在控制中心页展开期间关闭同类实时背景模糊；通知页保持原效果。两项都开启则两页都关闭。
 - 第三项通过 `NotificationMaterialColorModeController` / `NotificationMaterialColorExImpl.isSupported` 让通知卡片使用普通颜色模式；同时 hook 控制中心的 `MixColorTileDrawable`、无 `MixColorTileDrawable` 的小磁贴以及亮度/音量滑块 `AutoBlurDrawable`，跳过各自逐组件实时高斯并按当前激活/未激活状态画不透明的中性灰底。未激活使用深灰、激活使用浅灰，避免白色图标/文字失去对比。亮色主题下系统原生无高斯回退会把面板底色退成浅灰，所以第三项还会把展开态的面板背景固定为高对比深灰，并将原本为深色的运营商标题改为次级浅灰；通知卡片在亮色主题下为浅色卡片 + 深色正文。
 - 材质/逐卡片高斯在 SystemUI 启动时就已创建并缓存，因此**第三项切换后需要重启 SystemUI 或手机**才生效，界面和说明均有提示；前两项仍即时生效。第三项关闭并重启后会恢复系统原材质。关闭后通知卡片/磁贴/滑块上的实时高斯、彩色半透明取色和模糊光斑均被替换为纯色底。
 - **锁屏壁纸隔离**：第三项不再在 SystemUI 启动时全局常驻修改 `NotificationFeatureOption.isGaussBlurDisabled`（锁屏 Scrim/壁纸路径也读取它，曾导致锁屏壁纸被纯色 Scrim 覆盖）；通知卡片逐卡片高斯改为仅在 `ViewBlurManager.decideBlurType` 返回值处降级为 `BlurTypeNon`。同时增加 `KeyguardManager.isKeyguardLocked()` 门禁与 `ScrimControllerExImp.handleGaussBlur` 锁屏复位：锁屏/AOD 期间不记录通知/控制中心展开态、不重绘锁屏 Scrim、不套用磁贴/滑块纯色替换，离开面板直接熄屏也会把高斯字段恢复系统原值。亮/暗主题下锁屏壁纸、锁屏通知和面板去模糊可同时正常。
-- 离开对应页面后恢复系统原始模糊判定，不修改系统属性、壁纸或系统文件。该功能已在 **一加 8 Pro（IN2023，Android 17 / ColorOS V17.0.1，SystemUI 17.99.02）** 上通过实机通知页、控制中心与重启 SystemUI 回归。
-- 实现依赖 ColorOS 17 的 `PlatformBlurManagerImpl`、`OplusSeparateNotificationAndQSManager`、`GaussBlurUtils`、`NotificationFeatureOption`、`NotificationMaterialColorModeController`、`MixColorTileDrawable`、`AutoBlurDrawable` 私有实现，仅保证在该验证环境有效；其它 ColorOS 版本或其它一加机型可能因类名/资源 id/流程变化无效或配色不同。
-- 对应设置键：`fct_oldchip_disable_notification_blur`、`fct_oldchip_disable_control_center_blur`、`fct_oldchip_disable_material_tint`。
+- **第四项锁屏控件具体实现**：在 `com.oplus.keyguard.style.widgets` 插件类加载器 Hook `InstantCardView.draw`，将其中的 HAPJS 卡片根 `org.hapjs.card.support.d` 的 `com.oplus.posteffect.BlurDrawable` 背景替换为不透明圆角 `GradientDrawable`；按四个可见槽位使用与原本暖棕/鼠尾草绿取色对应的纯色（`#6B5A48`、`#4F7F6F`、`#4B7C6B`、`#6B5A48`）。在 `com.oplus.keyguard.clock.base` 插件类加载器 Hook `OplusLaunchableImageView.onDraw`，仅对 `BottomAffordanceContainer` 的直属两个按钮（左/右手电筒、相机）将 `BlurDrawable` 圆形背景替换为纯色（左 `#3D4A48`、右 `#3F7767`），保留前景图标、点击、步数进度环等。只换控件背景，不碰锁屏壁纸、时钟、Scrim 或其它 `OplusLaunchableImageView`。
+- 第四项与第三项独立；开启后图标/文字/进度环保留且亮暗主题都有足够对比。首次开启前键缺失；关闭后需重启 SystemUI/手机恢复原 `BlurDrawable`（界面已提示第三、四项切换后重启）。壁纸继续正常显示。
+- 离开对应页面后恢复系统原始模糊判定，不修改系统属性、壁纸或系统文件。该功能已在 **一加 8 Pro（IN2023，Android 17 / ColorOS V17.0.1，SystemUI 17.99.02）** 上通过实机通知页、控制中心、锁屏（亮/暗）与重启回归。
+- 实现依赖 ColorOS 17 的 `PlatformBlurManagerImpl`、`OplusSeparateNotificationAndQSManager`、`GaussBlurUtils`、`NotificationFeatureOption`、`NotificationMaterialColorModeController`、`MixColorTileDrawable`、`AutoBlurDrawable`、`KeyguardStyleWidget` 的 HAPJS `BlurDrawable`、`KeyguardClockBase` 的 `OplusLaunchableImageView` 私有实现，仅保证在该验证环境有效；其它 ColorOS 版本或其它一加机型可能因类名/资源 id/流程变化无效或配色不同。
+- 对应设置键：`fct_oldchip_disable_notification_blur`、`fct_oldchip_disable_control_center_blur`、`fct_oldchip_disable_material_tint`、`fct_oldchip_disable_lockscreen_widget_blur`。
 
 ## 设置、权限与生效
 

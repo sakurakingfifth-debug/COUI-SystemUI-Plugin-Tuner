@@ -186,12 +186,14 @@
     <string name="haptic_notify">通知强度</string>
     <string name="haptic_ring">铃声强度</string>
     <string name="entry_oldchip">旧芯片专场</string>
-    <string name="sub_entry_oldchip">按页关闭实时模糊，并可关闭卡片与磁贴材质着色</string>
+    <string name="sub_entry_oldchip">按页关闭实时模糊，并可关闭卡片、磁贴及锁屏控件材质</string>
     <string name="lbl_oldchip_notification_blur_off">关闭通知界面模糊</string>
     <string name="sub_oldchip_notification_blur_off">关闭通知下拉界面的实时背景模糊，减轻旧芯片 GPU 负担</string>
     <string name="lbl_oldchip_control_center_blur_off">关闭控制中心模糊</string>
     <string name="sub_oldchip_control_center_blur_off">关闭控制中心的实时背景模糊，减轻旧芯片 GPU 负担</string>
     <string name="lbl_oldchip_material_tint_off">关闭卡片与磁贴材质着色</string>
     <string name="sub_oldchip_material_tint_off">将通知卡片、控制中心磁贴和滑块的半透明材质改为不透明纯灰底，关闭材质取色与逐卡片模糊；切换本项后需重启系统界面或手机生效</string>
-    <string name="hint_oldchip_blur_switches">三个开关默认关闭；首次手动开启后才会记住之后的开关状态。前两项在重新下拉通知或打开控制中心后生效；第三项切换后需重启系统界面或手机才会按新材质重建。</string>
+    <string name="lbl_oldchip_lockscreen_widget_blur_off">关闭锁屏控件模糊</string>
+    <string name="sub_oldchip_lockscreen_widget_blur_off">把时钟下四个小组件和底部手电筒、相机按钮的实时模糊底换成对应纯色，保留图标与文字；切换后需重启系统界面或手机生效</string>
+    <string name="hint_oldchip_blur_switches">四个开关默认关闭；首次手动开启后才会记住之后的开关状态。前两项在重新下拉通知或打开控制中心后生效；第三、四项切换后需重启系统界面或手机才会重建材质。</string>
 </resources>

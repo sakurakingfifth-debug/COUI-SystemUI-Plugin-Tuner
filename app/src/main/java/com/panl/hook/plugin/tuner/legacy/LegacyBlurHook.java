@@ -69,11 +69,143 @@ public final class LegacyBlurHook {
     private static volatile boolean sDisableNotification;
     private static volatile boolean sDisableControlCenter;
     private static volatile boolean sDisableMaterialTint;
+    private static volatile boolean sDisableLockWidgetBlur;
 
     private static int sLogCount;
     private static int sLastDecision = Integer.MIN_VALUE;
 
     private LegacyBlurHook() {
+    }
+
+    /** 锁屏卡片对应的纯色：暖棕/鼠尾草绿，与原本的壁纸取色明度相近但不再实时采样。 */
+    private static final int LOCK_CARD_WARM = 0xFF6B5A48;
+    private static final int LOCK_CARD_GREEN_1 = 0xFF4F7F6F;
+    private static final int LOCK_CARD_GREEN_2 = 0xFF4B7C6B;
+    private static final int LOCK_CARD_WARM_2 = 0xFF6B5A48;
+    private static final int LOCK_TORCH_SOLID = 0xFF3D4A48;
+    private static final int LOCK_CAMERA_SOLID = 0xFF3F7767;
+
+    private static boolean sWidgetsHookInstalled;
+    private static boolean sBottomShortcutsHookInstalled;
+
+    private static boolean isBlurBackground(android.view.View view) {
+        android.graphics.drawable.Drawable bg = view.getBackground();
+        return bg != null && "com.oplus.posteffect.BlurDrawable".equals(bg.getClass().getName());
+    }
+
+    private static android.graphics.drawable.Drawable solidDrawable(int color, float radiusPx, boolean oval) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setShape(oval ? android.graphics.drawable.GradientDrawable.OVAL
+                : android.graphics.drawable.GradientDrawable.RECTANGLE);
+        g.setColor(color);
+        if (!oval) g.setCornerRadius(radiusPx);
+        return g;
+    }
+
+    /**
+     * 锁屏时钟下的四个小组件由 KeyguardStyleWidget 承载，卡片根视图是 HAPJS 的
+     * org.hapjs.card.support.d，背景为 com.oplus.posteffect.BlurDrawable（实时取景）。
+     * 新开关开启时在该卡片绘制前换成圆角纯色，文字、图标、点击和日期/步数内容保持。
+     * 用每个卡片在屏幕上的槽位选择原本对应的暖棕/绿色纯色；不改壁纸与其它锁屏元素。
+     */
+    public static void installKeyguardWidgets(ClassLoader cl) {
+        if (sWidgetsHookInstalled) return;
+        sWidgetsHookInstalled = true;
+        try {
+            Class<?> instant = Class.forName(
+                    "com.oplus.keyguard.style.widgets.container.view.InstantCardView", false, cl);
+            Method draw = declared(instant, "draw", android.graphics.Canvas.class);
+            if (draw == null) {
+                log("lockscreen widgets draw not found");
+                return;
+            }
+            XposedBridge.hookMethod(draw, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        if (!isLockWidgetBlurOff(applicationContext())) return;
+                        replaceLockWidgetCardBackgrounds((android.view.View) param.thisObject);
+                    } catch (Throwable t) {
+                        log("lockscreen widget solid background failed: " + t);
+                    }
+                }
+            });
+            log("lockscreen widget hooks installed");
+        } catch (Throwable t) {
+            log("installKeyguardWidgets failed: " + t);
+        }
+    }
+
+    private static void replaceLockWidgetCardBackgrounds(android.view.View root) {
+        if (!(root instanceof android.view.ViewGroup)) return;
+        android.view.ViewGroup group = (android.view.ViewGroup) root;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            android.view.View child = group.getChildAt(i);
+            if ("org.hapjs.card.support.d".equals(child.getClass().getName())
+                    && isBlurBackground(child)) {
+                int[] loc = new int[2];
+                child.getLocationOnScreen(loc);
+                int screenWidth = Math.max(1, child.getResources().getDisplayMetrics().widthPixels);
+                int slot = Math.max(0, Math.min(3, loc[0] * 4 / screenWidth));
+                int color;
+                if (slot == 0) color = LOCK_CARD_WARM;
+                else if (slot == 1) color = LOCK_CARD_GREEN_1;
+                else if (slot == 2) color = LOCK_CARD_GREEN_2;
+                else color = LOCK_CARD_WARM_2;
+                float radius = 16.0f * child.getResources().getDisplayMetrics().density;
+                child.setBackground(solidDrawable(color, radius, false));
+                log("lockscreen widget card -> solid slot=" + slot
+                        + " color=#" + Integer.toHexString(color));
+            } else if (child instanceof android.view.ViewGroup) {
+                replaceLockWidgetCardBackgrounds(child);
+            }
+        }
+    }
+
+    /**
+     * 锁屏底部手电筒/相机快捷按钮由 KeyguardClockBase 的 OplusLaunchableImageView
+     * 绘制，其 background 同样是 com.oplus.posteffect.BlurDrawable。仅处理
+     * BottomAffordanceContainer 的两个直属图标，开启新开关后换成深灰/深绿纯色圆。
+     */
+    public static void installKeyguardBottomShortcuts(ClassLoader cl) {
+        if (sBottomShortcutsHookInstalled) return;
+        sBottomShortcutsHookInstalled = true;
+        try {
+            Class<?> launch = Class.forName(
+                    "com.oplus.keyguard.ui.base.widget.OplusLaunchableImageView", false, cl);
+            Method onDraw = declared(launch, "onDraw", android.graphics.Canvas.class);
+            if (onDraw == null) {
+                log("lockscreen shortcut onDraw not found");
+                return;
+            }
+            XposedBridge.hookMethod(onDraw, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        if (!isLockWidgetBlurOff(applicationContext())) return;
+                        android.view.View v = (android.view.View) param.thisObject;
+                        android.view.ViewParent parent = v.getParent();
+                        if (parent == null || !"com.oplus.keyguard.ui.base.view.BottomAffordanceContainer"
+                                .equals(parent.getClass().getName()) || !isBlurBackground(v)) {
+                            return;
+                        }
+                        int[] loc = new int[2];
+                        v.getLocationOnScreen(loc);
+                        int screenWidth = Math.max(1, v.getResources().getDisplayMetrics().widthPixels);
+                        boolean left = loc[0] < screenWidth / 2;
+                        int color = left ? LOCK_TORCH_SOLID : LOCK_CAMERA_SOLID;
+                        v.setBackground(solidDrawable(color, 0.0f, true));
+                        log("lockscreen shortcut -> solid " + (left ? "left" : "right")
+                                + " color=#" + Integer.toHexString(color));
+                    } catch (Throwable t) {
+                        log("lockscreen shortcut solid background failed: " + t);
+                    }
+                }
+            });
+            log("lockscreen shortcut hooks installed");
+        } catch (Throwable t) {
+            log("installKeyguardBottomShortcuts failed: " + t);
+        }
     }
 
     public static void install(ClassLoader cl) {
@@ -912,15 +1044,25 @@ public final class LegacyBlurHook {
             control = Settings.Global.getInt(cr, Const.K_OLDCHIP_CONTROL_CENTER_BLUR_OFF, 0) != 0;
             boolean material = Settings.Global.getInt(cr, Const.K_OLDCHIP_MATERIAL_TINT_OFF, 0) != 0;
             sDisableMaterialTint = material;
+            boolean lockWidgets = Settings.Global.getInt(
+                    cr, Const.K_OLDCHIP_LOCKSCREEN_WIDGET_BLUR_OFF, 0) != 0;
+            sDisableLockWidgetBlur = lockWidgets;
         } catch (Throwable t) {
             notif = false;
             control = false;
             sDisableMaterialTint = false;
+            sDisableLockWidgetBlur = false;
         }
         sDisableNotification = notif;
         sDisableControlCenter = control;
         sCfgContext = ctx;
         sCfgAt = now;
+    }
+
+    private static boolean isLockWidgetBlurOff(Context ctx) {
+        if (ctx == null) return false;
+        refreshFlags(ctx);
+        return sDisableLockWidgetBlur;
     }
 
     private static void reportDecision(int mode, boolean original, boolean notif,

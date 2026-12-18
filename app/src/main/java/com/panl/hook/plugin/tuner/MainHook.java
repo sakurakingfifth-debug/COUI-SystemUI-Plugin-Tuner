@@ -124,6 +124,14 @@ public class MainHook implements IXposedHookLoadPackage {
             }
             return;
         }
+        if ("com.oplus.keyguard.style.widgets".equals(lp.packageName)) {
+            com.panl.hook.plugin.tuner.legacy.LegacyBlurHook.installKeyguardWidgets(lp.classLoader);
+            return;
+        }
+        if ("com.oplus.keyguard.clock.base".equals(lp.packageName)) {
+            com.panl.hook.plugin.tuner.legacy.LegacyBlurHook.installKeyguardBottomShortcuts(lp.classLoader);
+            return;
+        }
         if (!PKG.equals(lp.packageName) && !PKG_PLUGINS.equals(lp.packageName)) {
             return;
         }
