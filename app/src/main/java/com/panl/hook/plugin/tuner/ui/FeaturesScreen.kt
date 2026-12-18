@@ -298,7 +298,8 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
                         onClick = { onOpen("haptic", hapticRect) }
                     )
                     com.panl.pui.PuiListRow(
-                        icon = PuiIcon.Glow,
+                        icon = null,
+                        vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_oldchip_cpu_charge),
                         title = legacyLabel,
                         subtitle = stringResource(R.string.sub_entry_oldchip),
                         showDivider = true,
