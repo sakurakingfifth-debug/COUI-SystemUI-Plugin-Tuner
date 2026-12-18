@@ -61,6 +61,8 @@ final class StaticWallpaperBackground {
     private static WeakReference<Drawable> sLastScrim = new WeakReference<>(null);
     // 只开双线性放大；不在每帧做抖动/透明混合，后面把缓存 Bitmap 标记为不含 alpha。
     private static final Paint DRAW_PAINT = new Paint(Paint.FILTER_BITMAP_FLAG);
+    // 面板呼出/收起时沿用 ColorOS 自己的 blurAmount 透明度；仅在过渡帧使用，稳定后走不透明 DRAW_PAINT。
+    private static final Paint DRAW_ALPHA_PAINT = new Paint(Paint.FILTER_BITMAP_FLAG);
     private static final RectF DRAW_DST = new RectF();
 
     private StaticWallpaperBackground() {
@@ -214,6 +216,16 @@ final class StaticWallpaperBackground {
      * 同时只触发一次后台生成，绝不在绘制线程做高斯。
      */
     static boolean draw(Canvas canvas, Rect bounds, Drawable owner) {
+        return draw(canvas, bounds, owner, 255);
+    }
+
+    /**
+     * 按系统动画当前的不透明度绘制同一张静态壁纸。
+     * 通知/控制中心原背景通过 ViewBlurProxy.blurAmount 在0..1间变化完成遮罩过渡；
+     * 替换成静态位图后必须继续使用该透明度，否则第一帧就整屏不透明会遮住底层应用，
+     * 表现为下滑时旧页面瞬间消失、没有呼出过渡。alpha=255 时仍走原来的不透明热路径。
+     */
+    static boolean draw(Canvas canvas, Rect bounds, Drawable owner, int alpha) {
         if (canvas == null || bounds == null || bounds.width() <= 0 || bounds.height() <= 0) {
             return false;
         }
@@ -228,6 +240,8 @@ final class StaticWallpaperBackground {
             schedule("first draw / retry", false);
             return false;
         }
+        alpha = Math.max(0, Math.min(255, alpha));
+        if (alpha == 0) return true;
         float scale = Math.max(bounds.width() / (float) b.getWidth(),
                 bounds.height() / (float) b.getHeight());
         float dw = b.getWidth() * scale;
@@ -237,7 +251,12 @@ final class StaticWallpaperBackground {
         int save = canvas.save();
         canvas.clipRect(bounds);
         DRAW_DST.set(left, top, left + dw, top + dh);
-        canvas.drawBitmap(b, null, DRAW_DST, DRAW_PAINT);
+        Paint paint = DRAW_PAINT;
+        if (alpha < 255) {
+            DRAW_ALPHA_PAINT.setAlpha(alpha);
+            paint = DRAW_ALPHA_PAINT;
+        }
+        canvas.drawBitmap(b, null, DRAW_DST, paint);
         canvas.restoreToCount(save);
         return true;
     }

@@ -865,6 +865,30 @@ public final class LegacyBlurHook {
      * 开关打开时在同一个 bounds/圆角内画不透明纯色：深色轨道用深灰，已填充/激活部分用浅灰；
      * 系统原有的进度裁剪、图标和文案仍由 seekbar 视图自己绘制。
      */
+    /**
+     * ColorOS 呼出/收起通知和控制中心时，ScrimControllerExImp.showBehindScrim(f) 把
+     * QS 展开比例 f 同时传给 ViewBlurProxy.setBlurAmount(f)。原动态背景把 f 乘到
+     * blurAlpha/半径上，所以从0逐渐显现，底层应用和面板一起完成过渡。
+     * 静态背景必须沿用这个透明度；之前固定画255会使第一帧就整屏盖住原页面，
+     * 看起来像瞬间切换、没有呼出动画。仍按 Drawable 自身 alpha 相乘，锁屏等其它状态不受影响。
+     */
+    private static int scrimBlurAlpha(android.graphics.drawable.Drawable d, Object proxy) {
+        float amount = 1.0f;
+        try {
+            if (proxy != null) {
+                Object v = XposedHelpers.callMethod(proxy, "getBlurAmount");
+                if (v instanceof Number) amount = ((Number) v).floatValue();
+            }
+        } catch (Throwable ignored) {
+            // 反射偶发失败时退回完整绘制，至少不改变已开启功能的稳定态外观。
+        }
+        if (Float.isNaN(amount) || Float.isInfinite(amount)) amount = 1.0f;
+        amount = Math.max(0.0f, Math.min(1.0f, amount));
+        int drawableAlpha = d == null ? 255 : d.getAlpha();
+        if (drawableAlpha <= 0) return 0;
+        return Math.round(amount * Math.min(255, drawableAlpha));
+    }
+
     private static int hookAutoBlurDrawable(ClassLoader cl) {
         try {
             Class<?> c = Class.forName(CLS_AUTO_BLUR_DRAWABLE, false, cl);
@@ -912,8 +936,9 @@ public final class LegacyBlurHook {
                                 }
                                 Context bgCtx = applicationContext();
                                 if (bgCtx != null) StaticWallpaperBackground.start(bgCtx);
+                                int alpha = scrimBlurAlpha(d, proxy);
                                 boolean drewBitmap = StaticWallpaperBackground.draw(
-                                        (android.graphics.Canvas) param.args[0], bounds, d);
+                                        (android.graphics.Canvas) param.args[0], bounds, d, alpha);
                                 if (!drewBitmap) {
                                     Paint paint = sFlatTilePaint;
                                     if (paint == null) {
@@ -922,6 +947,7 @@ public final class LegacyBlurHook {
                                         sFlatTilePaint = paint;
                                     }
                                     paint.setColor(0xFF1E1E1E);
+                                    paint.setAlpha(alpha);
                                     ((android.graphics.Canvas) param.args[0]).drawRect(bounds, paint);
                                 }
                                 param.setResult(null);
@@ -1025,9 +1051,17 @@ public final class LegacyBlurHook {
                         }
                         if (!"behind_scrim".equals(scrimName)) return;
                         StaticWallpaperBackground.start(ctx);
+                        android.graphics.drawable.Drawable drawable =
+                                (android.graphics.drawable.Drawable) dr;
+                        Object proxy = null;
+                        try {
+                            proxy = XposedHelpers.callMethod(drawable, "getViewBlurProxy");
+                        } catch (Throwable ignored) {
+                        }
+                        int alpha = scrimBlurAlpha(drawable, proxy);
                         boolean drawn = StaticWallpaperBackground.draw(
                                 (android.graphics.Canvas) param.args[0],
-                                new android.graphics.Rect(0, 0, w, h), null);
+                                new android.graphics.Rect(0, 0, w, h), null, alpha);
                         if (drawn) {
                             // 跳过系统普通回退 Scrim 的绘制，避免在静态壁纸上再叠一层浅灰。
                             param.setResult(null);
