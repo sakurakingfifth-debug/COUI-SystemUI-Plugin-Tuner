@@ -70,6 +70,7 @@ public final class LegacyBlurHook {
     private static volatile boolean sDisableControlCenter;
     private static volatile boolean sDisableMaterialTint;
     private static volatile boolean sDisableLockWidgetBlur;
+    private static boolean sStaticBackgroundPreloadRequested;
 
     private static int sLogCount;
     private static int sLastDecision = Integer.MIN_VALUE;
@@ -225,6 +226,7 @@ public final class LegacyBlurHook {
         n += hookNotificationBlurType(cl);
         n += hookMixColorTile(cl);
         n += hookAutoBlurDrawable(cl);
+        n += hookScrimFallback(cl);
         n += hookPlatformBlur(cl);
         if (n > 0) {
             synchronized (LegacyBlurHook.class) {
@@ -232,6 +234,12 @@ public final class LegacyBlurHook {
             }
         }
         log("installed hooks=" + n);
+        try {
+            // 通知/控制中心的静态壁纸底：启动后只在后台预渲染一次，展开时直接画 Bitmap。
+            StaticWallpaperBackground.start(applicationContext());
+        } catch (Throwable t) {
+            log("static wallpaper pre-render start failed: " + t);
+        }
     }
 
     /**
@@ -712,8 +720,7 @@ public final class LegacyBlurHook {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     try {
-                        if (!isMaterialTintOff(applicationContext())
-                                || isKeyguardLocked(applicationContext())
+                        if (isKeyguardLocked(applicationContext())
                                 || param.args == null || param.args.length < 1
                                 || !(param.args[0] instanceof android.graphics.Canvas)) {
             return;
@@ -884,20 +891,45 @@ public final class LegacyBlurHook {
                         Object owner = XposedHelpers.callMethod(proxy, "getView");
                         String ownerClass = owner == null ? "" : owner.getClass().getName();
                         if (ownerClass.equals("com.android.systemui.scrim.ScrimView")) {
-                            // 关闭材质后，亮色主题的系统底色会退成浅灰，但标题/状态图标
-                            // 仍是白色。展开态把面板底色固定为高对比深灰，亮/暗主题下
-                            // 文字都清楚；离开面板即恢复系统原绘制。
-                            if (sPanelMode != MODE_UNKNOWN) {
-                                Paint paint = sFlatTilePaint;
-                                if (paint == null) {
-                                    paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-                                    paint.setStyle(Paint.Style.FILL);
-                                    sFlatTilePaint = paint;
+                            // 第三项（或当前页对应的第一/第二项）覆盖这一页时，跳过系统
+                            // AutoBlurDrawable 的实时背景，只画提前压暗+高斯的静态壁纸缓存。
+                            // 锁屏必须原样 return（外层已有 keyguard 门禁），不碰壁纸/Scrim。
+                            if (isPanelBackgroundReplaced(applicationContext())) {
+                                Object scrimName = null;
+                                try {
+                                    scrimName = XposedHelpers.getObjectField(owner, "mScrimName");
+                                } catch (Throwable ignored) {
                                 }
-                                paint.setColor(0xFF1E1E1E);
-                                ((android.graphics.Canvas) param.args[0]).drawRect(bounds, paint);
+                                if ("front_scrim".equals(scrimName)) {
+                                    // behind_scrim 已画过同一张完全不透明的静态图；front_scrim
+                                    // 若再铺一遍只是整屏重复填充。直接跳过这次动态 overlay，
+                                    // 动画时每帧少一次 1440×3168 的位图采样/混合。
+                                    param.setResult(null);
+                                    return;
+                                }
+                                if (scrimName != null && !"behind_scrim".equals(scrimName)) {
+                                    return;
+                                }
+                                Context bgCtx = applicationContext();
+                                if (bgCtx != null) StaticWallpaperBackground.start(bgCtx);
+                                boolean drewBitmap = StaticWallpaperBackground.draw(
+                                        (android.graphics.Canvas) param.args[0], bounds, d);
+                                if (!drewBitmap) {
+                                    Paint paint = sFlatTilePaint;
+                                    if (paint == null) {
+                                        paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
+                                        paint.setStyle(Paint.Style.FILL);
+                                        sFlatTilePaint = paint;
+                                    }
+                                    paint.setColor(0xFF1E1E1E);
+                                    ((android.graphics.Canvas) param.args[0]).drawRect(bounds, paint);
+                                }
                                 param.setResult(null);
                             }
+                            return;
+                        }
+                        // 其它 AutoBlurDrawable（滑块、三个特殊小磁贴）仍只由第三项接管。
+                        if (!isMaterialTintOff(applicationContext())) {
                             return;
                         }
                         boolean seekBar = ownerClass.contains("SeekBar");
@@ -946,6 +978,93 @@ public final class LegacyBlurHook {
             log("hookAutoBlurDrawable failed: " + t);
             return 0;
         }
+    }
+
+    /**
+     * 只开第一项（通知）或第二项（控制中心）、未开第三项材质总开关时，系统会先因
+     * 平台模糊被禁用而把 ScrimView 换成普通回退绘制，不再调用 AutoBlurDrawable。
+     * 这条路径在 ScrimView.onDraw 处直接画同一张静态壁纸缓存；只有当前展开页被
+     * 对应旧芯片项接管且第三项未开时才介入，其它 Scrim 渐变/锁屏仍由原逻辑绘制。
+     */
+    private static int hookScrimFallback(ClassLoader cl) {
+        try {
+            Class<?> c = Class.forName("com.android.systemui.scrim.ScrimView", false, cl);
+            Method onDraw = declared(c, "onDraw", android.graphics.Canvas.class);
+            if (onDraw == null) {
+                log("ScrimView.onDraw not found");
+                return 0;
+            }
+            XposedBridge.hookMethod(onDraw, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        Context ctx = applicationContext();
+                        if (ctx == null || !isPageFallbackStaticOnly(ctx)
+                                || param.args == null || param.args.length < 1
+                                || !(param.args[0] instanceof android.graphics.Canvas)
+                                || !(param.thisObject instanceof android.view.View)) {
+                            return;
+                        }
+                        android.view.View v = (android.view.View) param.thisObject;
+                        int w = v.getWidth();
+                        int h = v.getHeight();
+                        if (w <= 0 || h <= 0) return;
+                        // 只替换原本走 AutoBlurDrawable 的 behind_scrim/front_scrim。
+                        // notifications_scrim 的 NotificationBarDrawable 是状态栏/内容上方的
+                        // 渐变遮罩，必须保留；把它也盖成整张静态图会抹掉部分磁贴的材质层。
+                        Object dr = XposedHelpers.getObjectField(v, "mDrawable");
+                        if (dr == null || !dr.getClass().getName().endsWith(".AutoBlurDrawable")) {
+                            return;
+                        }
+                        Object scrimName = XposedHelpers.getObjectField(v, "mScrimName");
+                        if ("front_scrim".equals(scrimName)) {
+                            // 同 AutoBlurDrawable 路径：底图只在 behind_scrim 画一次，
+                            // 上方原本的动态覆层直接跳过，不重复铺整屏位图。
+                            param.setResult(null);
+                            return;
+                        }
+                        if (!"behind_scrim".equals(scrimName)) return;
+                        StaticWallpaperBackground.start(ctx);
+                        boolean drawn = StaticWallpaperBackground.draw(
+                                (android.graphics.Canvas) param.args[0],
+                                new android.graphics.Rect(0, 0, w, h), null);
+                        if (drawn) {
+                            // 跳过系统普通回退 Scrim 的绘制，避免在静态壁纸上再叠一层浅灰。
+                            param.setResult(null);
+                        }
+                    } catch (Throwable t) {
+                        log("static fallback scrim draw failed: " + t);
+                    }
+                }
+            });
+            return 1;
+        } catch (Throwable t) {
+            log("hookScrimFallback failed: " + t);
+            return 0;
+        }
+    }
+
+    private static boolean isPageFallbackStaticOnly(Context ctx) {
+        refreshFlags(ctx);
+        if (sDisableMaterialTint || isKeyguardLocked(ctx)) return false;
+        if (sPanelMode == MODE_NOTIFICATION) return sDisableNotification;
+        if (sPanelMode == MODE_CONTROL_CENTER) return sDisableControlCenter;
+        return false;
+    }
+
+    /**
+     * 通知/控制中心的整页背景是否由旧芯片选项接管：
+     * 第一项只管通知页，第二项只管控制中心页，第三项材质总开关覆盖两页。
+     * 离开对应展开页或锁屏时均返回 false，继续走系统原绘制。
+     */
+    private static boolean isPanelBackgroundReplaced(Context ctx) {
+        if (ctx == null) return false;
+        refreshFlags(ctx);
+        if (isKeyguardLocked(ctx)) return false;
+        if (sDisableMaterialTint) return sPanelMode != MODE_UNKNOWN;
+        if (sPanelMode == MODE_NOTIFICATION) return sDisableNotification;
+        if (sPanelMode == MODE_CONTROL_CENTER) return sDisableControlCenter;
+        return false;
     }
 
     private static boolean isMaterialTintOff(Context ctx) {
@@ -1057,6 +1176,13 @@ public final class LegacyBlurHook {
         sDisableControlCenter = control;
         sCfgContext = ctx;
         sCfgAt = now;
+        // install() 时 SystemUI Application Context 尚未就绪；这里第一次拿到可用 Context
+        // 就立刻让后台线程预渲染静态壁纸。之后用户展开通知/控制中心只命中现成缓存，
+        // 不再在首次展开动画期间读壁纸、做高斯或分配位图。
+        if (!sStaticBackgroundPreloadRequested) {
+            sStaticBackgroundPreloadRequested = true;
+            StaticWallpaperBackground.start(ctx);
+        }
     }
 
     private static boolean isLockWidgetBlurOff(Context ctx) {
