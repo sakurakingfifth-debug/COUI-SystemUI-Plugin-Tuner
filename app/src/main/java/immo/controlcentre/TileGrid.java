@@ -41,7 +41,8 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 final class TileGrid extends ViewGroup {
-    private static final int COLUMNS = TileLayout.COLUMNS;
+    private static final int LANDSCAPE_COLUMNS = 8;
+    private static final int LANDSCAPE_ROWS_PER_PAGE = 4;
     private static final Typeface LABEL_FONT = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private static final int RESIZE_ACTION = View.generateViewId();
     private static final int REMOVE_ACTION = View.generateViewId();
@@ -77,6 +78,10 @@ final class TileGrid extends ViewGroup {
     private final Map<TileLayout.Span, List<TileLayout.Cell>> resizeChoices = new LinkedHashMap<>();
     private boolean editing;
     private boolean listening;
+    /** 横屏时用同一批磁贴重新排成8列，不改/不回写竖屏保存的4列坐标。 */
+    private boolean orientationReady;
+    private boolean landscapeMode;
+    private final Map<String, TileLayout.Cell> portraitCells = new LinkedHashMap<>();
     /** 下一轮提交时忽略已存位置，按顺序重新紧凑排列（删磁贴后补位用） */
     private boolean compactNext;
     private int lastCount;
@@ -146,7 +151,8 @@ final class TileGrid extends ViewGroup {
         setPadding(dp(8), dp(6), dp(8), dp(12));
         setLayoutDirection(LAYOUT_DIRECTION_LTR);
         showLabels = readShowLabels();
-        TileLayout.rowsPerPage = showLabels ? 7 : TileLayout.ROWS_PER_PAGE;
+        TileLayout.COLUMNS = 4;
+        TileLayout.rowsPerPage = portraitRowsPerPage();
         labelsObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
             @Override public void onChange(boolean selfChange) { refreshShowLabels(); }
         };
@@ -242,7 +248,7 @@ final class TileGrid extends ViewGroup {
         showLabels = enabled;
         // 每页 8 行 ↔ 7 行：磁贴的 (列,行) 不动，只是分页边界变了，
         // 所以用户原来的排列不会被打乱，也不会写回 preferences
-        TileLayout.rowsPerPage = enabled ? 7 : TileLayout.ROWS_PER_PAGE;
+        TileLayout.rowsPerPage = landscapeMode ? LANDSCAPE_ROWS_PER_PAGE : portraitRowsPerPage();
         for (TileView view : tiles.values()) {
             view.caption.invalidate();
         }
@@ -294,16 +300,21 @@ final class TileGrid extends ViewGroup {
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int width = MeasureSpec.getSize(widthSpec);
         int height = MeasureSpec.getSize(heightSpec);
+        boolean landscape = width > height;
+        if (!orientationReady || landscape != landscapeMode) {
+            orientationReady = true;
+            if (landscape) enterLandscape(); else enterPortrait();
+        }
         int panelWidth = getParent() instanceof Pager pager ? pager.panelWidth() : width;
         // Cover the full distance a trailing row can move into either outside gutter.
         int pageGap = (int) Math.ceil(Pager.maximumPageLag(width)) + Math.max(0, panelWidth - width) + dp(4);
         pageStep = Math.max(1, width + pageGap);
-        int across = (width - getPaddingLeft() - getPaddingRight() - columnGap() * (COLUMNS - 1)) / COLUMNS;
+        int across = (width - getPaddingLeft() - getPaddingRight() - columnGap() * (TileLayout.COLUMNS - 1)) / TileLayout.COLUMNS;
         int rowsPerPage = TileLayout.rowsPerPage;
         int down = (height - getPaddingTop() - getPaddingBottom() - Pager.indicatorSpace(this)
                 - rowGap() * (rowsPerPage - 1)) / rowsPerPage;
         unit = Math.max(1, Math.min(across, down));
-        gridLeft = (width - spanPixelsX(COLUMNS)) / 2;
+        gridLeft = (width - spanPixelsX(TileLayout.COLUMNS)) / 2;
         int rows = 0;
         Arrays.fill(joinedRows, false);
         for (int i = 0; i < views.size(); i++) {
@@ -350,7 +361,63 @@ final class TileGrid extends ViewGroup {
                 manual.add(id);
             }
         }
-        preferences.saveLayout(saved, manual);
+        if (!landscapeMode) preferences.saveLayout(saved, manual);
+    }
+
+    private int portraitRowsPerPage() { return showLabels ? 7 : TileLayout.ROWS_PER_PAGE; }
+
+    /**
+     * 横屏可用区域更宽更矮：16:9横屏使用8列×4行，让单格由竖屏约1/4宽变成1/8宽，
+     * 单元尺寸由宽度约束改为高度约束（本机200px，和原生横屏圆卡同一量级）。
+     * 按竖屏视觉顺序（先行后列）重新紧凑排布；特别保留设备空间为4列，避免原生四卡
+     * 被强行拉成8列。拖动/缩放后的横屏排布仅当前横屏会话有效，竖屏原排列不覆盖。
+     */
+    private void enterLandscape() {
+        if (!landscapeMode) {
+            portraitCells.clear();
+            for (TileView view : views) portraitCells.put(view.source.id(), view.cell);
+        }
+        landscapeMode = true;
+        TileLayout.COLUMNS = LANDSCAPE_COLUMNS;
+        TileLayout.rowsPerPage = LANDSCAPE_ROWS_PER_PAGE;
+        cancelGesture();
+        List<TileView> ordered = new ArrayList<>(views);
+        ordered.sort(java.util.Comparator
+                .comparingInt((TileView view) -> view.cell == null ? Integer.MAX_VALUE : view.cell.row())
+                .thenComparingInt(view -> view.cell == null ? Integer.MAX_VALUE : view.cell.column()));
+        List<TileLayout.Span> spans = new ArrayList<>();
+        List<TileLayout.Position> none = new ArrayList<>();
+        for (TileView view : ordered) {
+            TileLayout.Span original = view.cell == null ? view.initialSize : view.cell.span();
+            spans.add(original);
+            none.add(null);
+        }
+        List<TileLayout.Cell> packed = TileLayout.restore(spans, none);
+        for (int i = 0; i < ordered.size(); i++) ordered.get(i).cell = packed.get(i);
+        rebuildOccupied();
+        animateLayout = false;
+    }
+
+    private void enterPortrait() {
+        landscapeMode = false;
+        TileLayout.COLUMNS = 4;
+        TileLayout.rowsPerPage = portraitRowsPerPage();
+        cancelGesture();
+        boolean changed = false;
+        for (TileView view : views) {
+            TileLayout.Cell saved = portraitCells.get(view.source.id());
+            if (saved != null && !saved.equals(view.cell)) {
+                view.cell = saved;
+                changed = true;
+            }
+        }
+        rebuildOccupied();
+        if (changed) invalidate();
+    }
+
+    private void rebuildOccupied() {
+        occupied.clear();
+        for (TileView view : views) if (view.cell != null) occupied.add(view.cell);
     }
 
     private int pitch() { return unit + rowGap(); }
@@ -769,7 +836,7 @@ final class TileGrid extends ViewGroup {
         int page = getParent() instanceof Pager pager ? pager.currentPage() : view.cell.page();
         float x = (dragStart.left + dx - pageOffset(page) - gridLeft) / pitchX();
         float y = (dragStart.top + dy - getPaddingTop()) / pitch();
-        int lastColumn = COLUMNS - view.cell.span().columns();
+        int lastColumn = TileLayout.COLUMNS - view.cell.span().columns();
         int lastRow = TileLayout.rowsPerPage - view.cell.span().rows();
         if (x < -.85f || x > lastColumn + .85f || y < -.75f || y > lastRow + .75f) return null;
         int column = Math.max(0, Math.min(lastColumn, Math.round(x)));
@@ -1004,7 +1071,7 @@ final class TileGrid extends ViewGroup {
         if (size.equals(previousSize) || !fits(view, size)) return false;
         List<TileLayout.Cell> resized = resizePlacement(view, size);
         if (resized == null) return false;
-        lastFullWidthResize = size.columns() == COLUMNS && previousSize.columns() == COLUMNS
+        lastFullWidthResize = size.columns() == TileLayout.COLUMNS && previousSize.columns() == TileLayout.COLUMNS
                 ? new FullWidthResize(view, previousSize, List.copyOf(occupied), resized) : null;
         for (int i = 0; i < views.size(); i++) views.get(i).cell = resized.get(i);
         saveLayout();
@@ -1075,7 +1142,7 @@ final class TileGrid extends ViewGroup {
         for (int page = firstPage; page <= lastPage; page++) {
             int rowStart = page * TileLayout.rowsPerPage;
             for (int row = rowStart; row < rowStart + TileLayout.rowsPerPage; row++) {
-                for (int col = 0; col < COLUMNS; col++) {
+                for (int col = 0; col < TileLayout.COLUMNS; col++) {
                     TileLayout.Cell cell = new TileLayout.Cell(new TileLayout.Position(col, row), TileLayout.Span.SMALL);
                     if (TileLayout.isFree(cell, placements, null)) drawCell(canvas, cell, 0x32dee7ef);
                 }

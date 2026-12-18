@@ -178,8 +178,9 @@ final class DeviceSpaceSource implements TileSource {
      * 原生插件按自己的横向分页间距排四个圆卡：本机是宽217、步长266，整行到1015px；
      * 自定义网格同一行只有990px（4列，每列216px，列距42px，步长258px），所以第四张
      * 会越过TileView右边界并被父容器裁掉25px。这里不重画、不改面板内部任何布局代码，
-     * 只在官方 row_layout 的直接子卡上做等比例横向贴合：左对齐到自定义网格列起点，
-     * 宽度217→216（仅0.5%，高度仍是216，圆仍为正圆且大小与其它1×1磁贴一致）。
+     * 在官方 row_layout 的直接子卡上贴合当前网格的4列：竖屏单元216px时横向217→216；
+     * 横屏4列半行单元200px时自然217×216等比缩到200×200。左右/上下都居中贴列，
+     * 电量环保持正圆，大小与同一行的其它1×1磁贴一致。
      * 每400ms复核（也覆盖原生重建新panel后的新子卡），数据变化/重排后自动重新贴合。
      */
     private void alignNativeRow() {
@@ -201,7 +202,8 @@ final class DeviceSpaceSource implements TileSource {
             if (cards.isEmpty()) return;
             cards.sort(java.util.Comparator.comparingInt(View::getLeft));
             int hostWidth = host.getWidth();
-            if (hostWidth <= 0) return;
+            int hostHeight = host.getHeight();
+            if (hostWidth <= 0 || hostHeight <= 0) return;
             int gap = Math.round(12f * context.getResources().getDisplayMetrics().density);
             int cell = (hostWidth - gap * 3) / 4;
             if (cell <= 0) return;
@@ -211,12 +213,19 @@ final class DeviceSpaceSource implements TileSource {
                 View card = cards.get(i);
                 int naturalLeft = card.getLeft();
                 int naturalWidth = card.getWidth();
+                int naturalTop = card.getTop();
+                int naturalHeight = card.getHeight();
+                if (naturalHeight <= 0) continue;
                 int targetLeft = i * pitch;
                 card.setPivotX(0f);
+                card.setPivotY(0f);
                 card.setScaleX(cell / (float) naturalWidth);
+                card.setScaleY(cell / (float) naturalHeight);
                 card.setTranslationX(targetLeft - naturalLeft);
+                card.setTranslationY((hostHeight - cell) / 2f - naturalTop);
                 signature.append(" [").append(i).append(':').append(naturalLeft).append('+')
-                        .append(naturalWidth).append("->").append(targetLeft).append('+').append(cell).append(']');
+                        .append(naturalWidth).append('x').append(naturalHeight).append("->")
+                        .append(targetLeft).append('+').append(cell).append(']');
             }
             String sig = signature.toString();
             if (!sig.equals(lastAlignment)) {

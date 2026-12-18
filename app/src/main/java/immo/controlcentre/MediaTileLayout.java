@@ -241,7 +241,7 @@ final class MediaTileLayout extends FrameLayout {
             layouts[i] = size.equals(TileLayout.Span.FULL_LARGE) && large != null
                     ? measureStock(large, findElements(large), width, height)
                     : size.equals(TileLayout.Span.LARGE) ? measureStock(player, elements, width, height)
-                    : size.columns() == TileLayout.COLUMNS ? wide(width, height, size.rows() == 2)
+                    : size.columns() >= 4 ? wide(width, height, size.rows() == 2)
                     : compact(width, height, size);
         }
         return new MediaResizeGeometry(layouts, unit, pitch);

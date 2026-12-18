@@ -194,7 +194,6 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         if (closed) return true;
         try {
             boolean eligible = enabled && !keyguard.isDeviceLocked()
-                    && root.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT
                     && !api.disabled.getBoolean(controller)
                     && !Boolean.TRUE.equals(api.flowValue.invoke(api.specialMode.invoke(api.specialModeProvider)));
             if (!eligible) {
@@ -234,6 +233,12 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
             int topMargin = Math.max(0, top - tilePanel.getPaddingTop());
             if (mountParams.topMargin != topMargin || mountParams.height != bottom - top
                     || mountParams.width != width) {
+                Log.i(ControlCentreModule.TAG, "grid geometry orientation="
+                        + root.getResources().getConfiguration().orientation
+                        + " root=" + root.getWidth() + "x" + root.getHeight()
+                        + " tilePanel=" + tilePanel.getWidth() + "x" + tilePanel.getHeight()
+                        + " top=" + top + " bottom=" + bottom + " width=" + width
+                        + " rowsPerPage=" + TileLayout.rowsPerPage);
                 mountParams.topMargin = topMargin;
                 mountParams.height = bottom - top;
                 mountParams.width = width;

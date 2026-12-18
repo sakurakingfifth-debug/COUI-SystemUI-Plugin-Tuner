@@ -6,7 +6,8 @@ import java.util.List;
 import java.util.Set;
 
 final class TileLayout {
-    static final int COLUMNS = 4;
+    /** 当前布局列数：竖屏4列，横屏响应式8列。保存的竖屏坐标仍以4列为基准。 */
+    static int COLUMNS = 4;
     static final int ROWS_PER_PAGE = 8;
     /** 实际每页行数：有字模式改成 7 行，给每行留更多竖向空间（可在运行时切换） */
     static int rowsPerPage = ROWS_PER_PAGE;
@@ -23,7 +24,7 @@ final class TileLayout {
         static final Span FULL_LARGE = new Span(4, 2);
 
         Span {
-            if ((columns != 1 && columns != 2 && columns != COLUMNS) || rows < 1 || rows > 2) {
+            if ((columns != 1 && columns != 2 && columns != 4 && columns != 8) || rows < 1 || rows > 2) {
                 throw new IllegalArgumentException("Invalid tile size");
             }
         }
