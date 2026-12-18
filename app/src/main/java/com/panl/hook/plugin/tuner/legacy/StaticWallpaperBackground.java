@@ -22,6 +22,7 @@ import android.os.SystemClock;
 import android.app.WallpaperManager;
 
 import java.lang.ref.WeakReference;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import de.robv.android.xposed.XposedBridge;
 
@@ -56,6 +57,7 @@ final class StaticWallpaperBackground {
     private static int sGeneration;
     private static boolean sBuilding;
     private static long sNotBefore;
+    private static final CopyOnWriteArrayList<Runnable> sReadyListeners = new CopyOnWriteArrayList<>();
     private static WeakReference<Drawable> sLastScrim = new WeakReference<>(null);
     // 只开双线性放大；不在每帧做抖动/透明混合，后面把缓存 Bitmap 标记为不含 alpha。
     private static final Paint DRAW_PAINT = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -99,6 +101,35 @@ final class StaticWallpaperBackground {
 
     static void invalidate(String reason) {
         schedule(reason, true);
+    }
+
+    /** 当前已发布的小缓存；可能为 null（尚未生成）。仅用于读取，不可修改或 recycle。 */
+    static Bitmap currentBitmap() {
+        return sBitmap;
+    }
+
+    /** 在已有的后台壁纸线程上排队做一次性的派生工作（例如桌面抽屉预放大缓存）。 */
+    static void postBackground(Runnable work) {
+        Handler worker;
+        synchronized (LOCK) {
+            worker = sWorker;
+        }
+        if (worker != null && work != null) worker.post(work);
+    }
+
+    static void postMain(Runnable work) {
+        Handler main = sMain;
+        if (main != null && work != null) main.post(work);
+    }
+
+    /**
+     * 新静态小缓存发布时在主线程通知。调用方可在回调里准备显示分辨率派生缓存，
+     * 避免把放大工作留到抽屉第一帧/滚动帧。若已有缓存，立即投递一次。
+     */
+    static void addCacheListener(Runnable listener) {
+        if (listener == null) return;
+        sReadyListeners.addIfAbsent(listener);
+        if (sBitmap != null) postMain(listener);
     }
 
     private static void schedule(final String reason, boolean clearOld) {
@@ -167,6 +198,12 @@ final class StaticWallpaperBackground {
                         } catch (Throwable ignored) {
                         }
                     }
+                    for (Runnable listener : sReadyListeners) {
+                        try {
+                            listener.run();
+                        } catch (Throwable ignored) {
+                        }
+                    }
                 });
             }
         }
@@ -180,7 +217,12 @@ final class StaticWallpaperBackground {
         if (canvas == null || bounds == null || bounds.width() <= 0 || bounds.height() <= 0) {
             return false;
         }
-        if (owner != null) sLastScrim = new WeakReference<>(owner);
+        // 原实现在每帧 new WeakReference，抽屉滚动这类连续重绘会持续制造对象。
+        // 只有 owner 真正变化时才替换；仍只保留一个弱引用，不阻碍旧 Drawable 回收。
+        if (owner != null) {
+            Drawable old = sLastScrim.get();
+            if (old != owner) sLastScrim = new WeakReference<>(owner);
+        }
         Bitmap b = sBitmap;
         if (b == null || b.isRecycled()) {
             schedule("first draw / retry", false);

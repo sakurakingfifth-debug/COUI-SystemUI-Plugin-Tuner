@@ -2,13 +2,18 @@ package com.panl.hook.plugin.tuner.legacy;
 
 import android.content.Context;
 import android.database.ContentObserver;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.View;
 
@@ -125,6 +130,8 @@ public final class LauncherDrawerBackgroundHook {
         if (sInstalled) return;
         sInstalled = true;
         try {
+            // 小缓存每次生成完时，主线程通知我们提前准备1440×3168显示缓存。
+            StaticWallpaperBackground.addCacheListener(LauncherDrawerBackgroundHook::onStaticCacheReady);
             Context early = appContext();
             if (early != null) attach(early);
             XposedBridge.hookAllMethods(android.app.Application.class, "onCreate", new XC_MethodHook() {
@@ -158,12 +165,17 @@ public final class LauncherDrawerBackgroundHook {
                 protected void beforeHookedMethod(MethodHookParam param) {
                     try {
                         if (!(param.thisObject instanceof View)) return;
-                        View v = (View) param.thisObject;
+                        final View v = (View) param.thisObject;
                         remember(v);
                         if (!useStatic()) return;
-                        // 不再执行 rr7/sr7 原动态位图应用；清掉主题前景遮罩并装静态壁纸。
-                        applyStatic(v);
+                        // 不再执行 rr7/sr7 原动态位图应用。壁纸服务回调可能在后台线程，
+                        // 原实现自己post到主线程；我们的View替换也必须回主线程执行。
                         param.setResult(null);
+                        if (Looper.myLooper() == Looper.getMainLooper()) {
+                            applyStatic(v);
+                        } else {
+                            new Handler(Looper.getMainLooper()).post(() -> applyStatic(v));
+                        }
                     } catch (Throwable t) {
                         log("onBlurBitmapChanged intercept failed: " + t);
                     }
@@ -197,15 +209,102 @@ public final class LauncherDrawerBackgroundHook {
             v.setForeground(null);
         } catch (Throwable ignored) {
         }
-        v.setBackground(new StaticWallpaperDrawable());
+        StaticWallpaperDrawable bg = new StaticWallpaperDrawable();
+        v.setBackground(bg);
+        prepareForView(bg, v);
         log("OplusStaticBlurView -> StaticWallpaperDrawable size=" + v.getWidth() + "x" + v.getHeight());
     }
 
-    /** 自有 Drawable，只直接绘制同一份120×264静态缓存；未就绪短暂画深灰占位。 */
+    /**
+     * ur7 在桌面待机时宽高还是0；不能等第一次展开布局才派生显示缓存。
+     * 此时用进程窗口/屏幕的物理分辨率预派生，布局后若实际bounds不同再按实际尺寸重建。
+     */
+    private static void prepareForView(StaticWallpaperDrawable bg, View v) {
+        int w = v.getWidth();
+        int h = v.getHeight();
+        if (w <= 0 || h <= 0) {
+            Context app = sApp;
+            if (app != null) {
+                android.util.DisplayMetrics dm = app.getResources().getDisplayMetrics();
+                w = dm.widthPixels;
+                h = dm.heightPixels;
+            }
+        }
+        bg.prepare(w, h);
+    }
+
+    private static void onStaticCacheReady() {
+        if (!sEnabled && !sAppliedThisProcess) return;
+        for (WeakReference<View> ref : sBlurViews) {
+            View v = ref.get();
+            if (v != null && v.getBackground() instanceof StaticWallpaperDrawable) {
+                prepareForView((StaticWallpaperDrawable) v.getBackground(), v);
+            }
+        }
+    }
+
+    /**
+     * 抽屉优化：不复用120×264小缓存做每帧整屏双线性放大。
+     * 小缓存生成后，在后台线程一次性放大成与全屏背景View同尺寸的显示位图（默认
+     * 1440×3168，ARGB_8888约17.4MiB），并在主线程发布。之后滚动期间 Drawable.draw
+     * 只做零分配的1:1不透明位图直绘；不再每帧缩放/滤波、save/clip或new对象。
+     * 小缓存仍是唯一算法源，壁纸广播重建小缓存后会自动派生新的显示位图。
+     */
     private static final class StaticWallpaperDrawable extends Drawable {
+        private static final Paint DRAW_OPAQUE = new Paint();
+        private final Rect mBounds = new Rect();
+        private volatile DisplayBitmap mDisplay;
+        private Bitmap mRequestedSource;
+        private int mRequestedWidth;
+        private int mRequestedHeight;
+        private boolean mRequested;
+
+        @Override
+        protected void onBoundsChange(Rect bounds) {
+            if (bounds == null) return;
+            mBounds.set(bounds);
+            prepare(bounds.width(), bounds.height());
+        }
+
+        void prepare(int width, int height) {
+            Bitmap base = StaticWallpaperBackground.currentBitmap();
+            if (width <= 0 || height <= 0 || base == null || base.isRecycled()) return;
+            DisplayBitmap cur = mDisplay;
+            if (cur != null && cur.source == base && cur.width == width && cur.height == height) return;
+            synchronized (this) {
+                if (mRequested && mRequestedSource == base
+                        && mRequestedWidth == width && mRequestedHeight == height) return;
+                mRequestedSource = base;
+                mRequestedWidth = width;
+                mRequestedHeight = height;
+                mRequested = true;
+            }
+            final Bitmap src = base;
+            StaticWallpaperBackground.postBackground(() -> buildDisplay(this, src, width, height));
+        }
+
         @Override
         public void draw(Canvas canvas) {
-            android.graphics.Rect bounds = getBounds();
+            Rect bounds = mBounds;
+            Bitmap base = StaticWallpaperBackground.currentBitmap();
+            if (base != null && !base.isRecycled()) {
+                DisplayBitmap d = mDisplay;
+                if (d != null && d.width == bounds.width() && d.height == bounds.height()) {
+                    // 热路径：缓存大小和位置不变时不分配任何对象，也不调用getBounds()/new WeakReference。
+                    int save = canvas.save();
+                    canvas.translate(bounds.left, bounds.top);
+                    canvas.drawBitmap(d.bitmap, d.sourceRect, d.destRect, DRAW_OPAQUE);
+                    canvas.restoreToCount(save);
+                    if (d.source != base) prepare(bounds.width(), bounds.height());
+                    return;
+                }
+                // 显示缓存首次构建/壁纸切换期间：先用小缓存低分辨率兜底，绝不阻塞主线程。
+                if (!StaticWallpaperBackground.draw(canvas, bounds, this)) {
+                    canvas.drawColor(0xFF1E1E1E);
+                }
+                prepare(bounds.width(), bounds.height());
+                return;
+            }
             if (!StaticWallpaperBackground.draw(canvas, bounds, this)) {
                 canvas.drawColor(0xFF1E1E1E);
             }
@@ -223,5 +322,69 @@ public final class LauncherDrawerBackgroundHook {
         public int getOpacity() {
             return PixelFormat.OPAQUE;
         }
+    }
+
+    private static final class DisplayBitmap {
+        final Bitmap bitmap;
+        final Bitmap source;
+        final int width;
+        final int height;
+        final Rect sourceRect;
+        final RectF destRect;
+
+        DisplayBitmap(Bitmap bitmap, Bitmap source, int width, int height) {
+            this.bitmap = bitmap;
+            this.source = source;
+            this.width = width;
+            this.height = height;
+            this.sourceRect = new Rect(0, 0, bitmap.getWidth(), bitmap.getHeight());
+            this.destRect = new RectF(0, 0, width, height);
+        }
+    }
+
+    private static void buildDisplay(final StaticWallpaperDrawable owner, Bitmap base,
+                                     int width, int height) {
+        long started = SystemClock.elapsedRealtime();
+        Bitmap out = null;
+        try {
+            out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(out);
+            Paint upscale = new Paint(Paint.FILTER_BITMAP_FLAG);
+            int bw = base.getWidth();
+            int bh = base.getHeight();
+            float scale = Math.max(width / (float) bw, height / (float) bh);
+            float dw = bw * scale;
+            float dh = bh * scale;
+            float left = (width - dw) * 0.5f;
+            float top = (height - dh) * 0.5f;
+            Rect fullSource = new Rect(0, 0, bw, bh);
+            c.drawBitmap(base, fullSource, new RectF(left, top, left + dw, top + dh), upscale);
+            out.setHasAlpha(false);
+        } catch (Throwable t) {
+            log("display cache build failed: " + t);
+            out = null;
+        }
+        final Bitmap built = out;
+        final long elapsed = SystemClock.elapsedRealtime() - started;
+        StaticWallpaperBackground.postMain(() -> {
+            if (built == null) {
+                synchronized (owner) {
+                    if (owner.mRequestedSource == base) owner.mRequested = false;
+                }
+                return;
+            }
+            DisplayBitmap d = new DisplayBitmap(built, base, width, height);
+            owner.mDisplay = d;
+            synchronized (owner) {
+                if (owner.mRequestedSource == base
+                        && owner.mRequestedWidth == width && owner.mRequestedHeight == height) {
+                    owner.mRequested = false;
+                }
+            }
+            owner.invalidateSelf();
+            log("display cache prepared " + width + "x" + height
+                    + " bytes=" + built.getAllocationByteCount() + " buildMs=" + elapsed
+                    + " source=" + base.getWidth() + "x" + base.getHeight());
+        });
     }
 }
