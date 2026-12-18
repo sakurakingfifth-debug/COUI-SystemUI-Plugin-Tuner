@@ -4,13 +4,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import com.panl.hook.plugin.tuner.Const
 import com.panl.hook.plugin.tuner.Prefs
 import com.panl.hook.plugin.tuner.R
 import com.panl.pui.PuiGroup
-import com.panl.pui.PuiIcon
 import com.panl.pui.PuiSwitchRow
 
 /**
@@ -115,7 +116,8 @@ internal fun LegacyChipSection() {
     Column {
         PuiGroup(title = null) {
             PuiSwitchRow(
-                icon = PuiIcon.Bell,
+                icon = null,
+                vector = ImageVector.vectorResource(R.drawable.ic_oldchip_notification_lines_remove),
                 title = stringResource(R.string.lbl_oldchip_notification_blur_off),
                 subtitle = "",
                 checked = notificationToggle.checked,
@@ -134,7 +136,8 @@ internal fun LegacyChipSection() {
                 showDivider = true
             )
             PuiSwitchRow(
-                icon = PuiIcon.Grid,
+                icon = null,
+                vector = ImageVector.vectorResource(R.drawable.ic_oldchip_row_horizontal),
                 title = stringResource(R.string.lbl_oldchip_control_center_blur_off),
                 subtitle = "",
                 checked = controlCenterToggle.checked,
@@ -153,7 +156,8 @@ internal fun LegacyChipSection() {
                 showDivider = true
             )
             PuiSwitchRow(
-                icon = PuiIcon.Palette,
+                icon = null,
+                vector = ImageVector.vectorResource(R.drawable.ic_oldchip_grid_eraser),
                 title = stringResource(R.string.lbl_oldchip_material_tint_off),
                 subtitle = "",
                 checked = materialToggle.checked,
@@ -172,7 +176,8 @@ internal fun LegacyChipSection() {
                 showDivider = true
             )
             PuiSwitchRow(
-                icon = PuiIcon.Lock,
+                icon = null,
+                vector = ImageVector.vectorResource(R.drawable.ic_oldchip_forbidden),
                 title = stringResource(R.string.lbl_oldchip_lockscreen_widget_blur_off),
                 subtitle = "",
                 checked = lockWidgetsToggle.checked,
@@ -191,7 +196,8 @@ internal fun LegacyChipSection() {
                 showDivider = true
             )
             PuiSwitchRow(
-                icon = PuiIcon.Home,
+                icon = null,
+                vector = ImageVector.vectorResource(R.drawable.ic_oldchip_grid_6),
                 title = stringResource(R.string.lbl_oldchip_assistant_screen_blur_off),
                 subtitle = "",
                 checked = assistantScreenToggle.checked,
@@ -210,7 +216,8 @@ internal fun LegacyChipSection() {
                 showDivider = true
             )
             PuiSwitchRow(
-                icon = PuiIcon.Folder,
+                icon = null,
+                vector = ImageVector.vectorResource(R.drawable.ic_oldchip_slider_vertical_1),
                 title = stringResource(R.string.lbl_oldchip_app_drawer_blur_off),
                 subtitle = "",
                 checked = appDrawerToggle.checked,
@@ -229,7 +236,8 @@ internal fun LegacyChipSection() {
                 showDivider = true
             )
             PuiSwitchRow(
-                icon = PuiIcon.Play,
+                icon = null,
+                vector = ImageVector.vectorResource(R.drawable.ic_oldchip_triangle),
                 title = stringResource(R.string.lbl_oldchip_video_refresh_bypass),
                 subtitle = "",
                 checked = videoRefreshToggle.checked,
