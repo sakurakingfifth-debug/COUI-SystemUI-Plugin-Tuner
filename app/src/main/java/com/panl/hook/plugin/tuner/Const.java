@@ -31,6 +31,9 @@ public final class Const {
     /** 旧芯片专场第五项：关闭负一屏（速览）动态背景，改用预渲染的压暗模糊壁纸静态底。 */
     public static final String K_OLDCHIP_ASSISTANT_SCREEN_BLUR_OFF =
             "fct_oldchip_disable_assistant_blur";
+    /** 旧芯片专场第六项：关闭系统桌面上滑应用抽屉的动态壁纸模糊，改用静态压暗高斯壁纸。 */
+    public static final String K_OLDCHIP_APP_DRAWER_BLUR_OFF =
+            "fct_oldchip_disable_app_drawer_blur";
 
     public static final int DEF_OPACITY = 100;
     public static final int DEF_BLUR = 100;

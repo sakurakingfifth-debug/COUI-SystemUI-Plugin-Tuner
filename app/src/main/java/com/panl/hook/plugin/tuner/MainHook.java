@@ -119,6 +119,7 @@ public class MainHook implements IXposedHookLoadPackage {
         if ("com.android.launcher".equals(lp.packageName)) {
             try {
                 com.panl.hook.plugin.tuner.launcher.LauncherStackHaptic.install(lp.classLoader);
+                com.panl.hook.plugin.tuner.legacy.LauncherDrawerBackgroundHook.install(lp.classLoader);
             } catch (Throwable t) {
                 de.robv.android.xposed.XposedBridge.log("MainHook: LauncherStackHaptic failed — " + t);
             }

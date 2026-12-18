@@ -145,7 +145,7 @@
     <string name="haptic_notify">Notification strength</string>
     <string name="haptic_ring">Ringtone strength</string>
     <string name="entry_oldchip">Legacy chip corner</string>
-    <string name="sub_entry_oldchip">Turn off live blur with static wallpaper backgrounds, card and tile tints, lockscreen and negative-screen blur</string>
+    <string name="sub_entry_oldchip">Turn off live blur with static wallpaper backgrounds, card and tile tints, lockscreen, Shelf and app-drawer blur</string>
     <string name="lbl_oldchip_notification_blur_off">Turn off notification shade blur</string>
     <string name="sub_oldchip_notification_blur_off">Disable live blur on the notification shade and use a pre-rendered, darkened blurred wallpaper bitmap to reduce GPU load on older chips</string>
     <string name="lbl_oldchip_control_center_blur_off">Turn off Control Center blur</string>
@@ -156,5 +156,7 @@
     <string name="sub_oldchip_lockscreen_widget_blur_off">Replace the live blurred backgrounds of the four widgets below the clock and the bottom flashlight and camera shortcuts with matching solid colors, keeping icons and text. Restart System UI or reboot after changing this switch.</string>
     <string name="lbl_oldchip_assistant_screen_blur_off">Turn off negative-screen background blur</string>
     <string name="sub_oldchip_assistant_screen_blur_off">Replace the live wallpaper blur behind Shelf (the leftmost home screen) with a pre-rendered, darkened Gaussian-blurred static wallpaper, keeping cards and scrolling. Reopen Shelf after turning it on; after turning it off, restart Shelf or reboot to restore the original live background.</string>
-    <string name="hint_oldchip_blur_switches">Five switches start off. Each choice is remembered only after you turn it on for the first time. The first two apply when you reopen the shade or Control Center. Restart System UI or reboot after changing the material tint or lockscreen control switch so the material is rebuilt. The negative-screen switch applies when you reopen Shelf after turning it on; restart Shelf or reboot after turning it off.</string>
+    <string name="lbl_oldchip_app_drawer_blur_off">Turn off app-drawer background blur</string>
+    <string name="sub_oldchip_app_drawer_blur_off">Replace the live wallpaper blur behind the launcher app drawer with a pre-rendered, darkened Gaussian-blurred static wallpaper, keeping app icons, search and scrolling. Reopen the drawer after turning it on; after turning it off, restart the launcher or reboot to restore the original live background.</string>
+    <string name="hint_oldchip_blur_switches">Six switches start off. Each choice is remembered only after you turn it on for the first time. The first two apply when you reopen the shade or Control Center. Restart System UI or reboot after changing the material tint or lockscreen control switch so the material is rebuilt. The negative-screen switch applies when you reopen Shelf after turning it on; restart Shelf or reboot after turning it off. The app-drawer switch applies when you reopen the drawer after turning it on; restart the launcher or reboot after turning it off.</string>
 </resources>

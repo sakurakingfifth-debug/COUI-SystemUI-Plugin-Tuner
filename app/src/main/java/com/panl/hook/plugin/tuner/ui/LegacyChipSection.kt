@@ -20,9 +20,9 @@ import com.panl.pui.PuiIcon
 import com.panl.pui.PuiSwitchRow
 
 /**
- * 旧芯片专场：五个独立的性能/材质开关。
+ * 旧芯片专场：六个独立的性能/材质开关。
  *
- * 五个键都不参与 FirstRun 的批量写 0，也没有读取默认写入：
+ * 六个键都不参与 FirstRun 的批量写 0，也没有读取默认写入：
  * 在用户第一次手动开启前，Settings.Global 中没有对应键；
  * 第一次开启成功时开始保存 1，之后才按普通 0/1 开关记忆。读取失败或缺失均按关闭处理。
  */
@@ -53,6 +53,11 @@ internal fun LegacyChipSection() {
     val assistantScreenToggle = remember {
         PrefToggleState(
             Prefs.getBool(ctx, Const.K_OLDCHIP_ASSISTANT_SCREEN_BLUR_OFF, false)
+        )
+    }
+    val appDrawerToggle = remember {
+        PrefToggleState(
+            Prefs.getBool(ctx, Const.K_OLDCHIP_APP_DRAWER_BLUR_OFF, false)
         )
     }
 
@@ -147,6 +152,25 @@ internal fun LegacyChipSection() {
                         if (want) 1 else 0
                     ) { result ->
                         if (assistantScreenToggle.settle(token, want, result)) {
+                            showSaveFailure(appCtx, result)
+                        }
+                    }
+                },
+                showDivider = true
+            )
+            PuiSwitchRow(
+                icon = PuiIcon.Folder,
+                title = stringResource(R.string.lbl_oldchip_app_drawer_blur_off),
+                subtitle = stringResource(R.string.sub_oldchip_app_drawer_blur_off),
+                checked = appDrawerToggle.checked,
+                onChange = { want ->
+                    val token = appDrawerToggle.request(want)
+                    Prefs.putGlobalAsync(
+                        ctx,
+                        Const.K_OLDCHIP_APP_DRAWER_BLUR_OFF,
+                        if (want) 1 else 0
+                    ) { result ->
+                        if (appDrawerToggle.settle(token, want, result)) {
                             showSaveFailure(appCtx, result)
                         }
                     }
