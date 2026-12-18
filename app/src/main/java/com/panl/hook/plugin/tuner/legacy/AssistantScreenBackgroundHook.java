@@ -27,6 +27,10 @@ import de.robv.android.xposed.XposedHelpers;
  *   - 跳过 rv.h 的壁纸订阅与动态下发交换，不再请求/绘制壁纸服务下发的模糊图；
  *   - 把 mv.h 的全屏背景 View 换成 StaticWallpaperDrawable，复用与通知/控制中心完全相同
  *     的当前桌面壁纸——压暗到69.3%、静态高斯、120×264缓存，直接双线性绘制；
+ *   - 隐藏 mv.h 的第三个加载遮罩 View f()：它由主题色设置背景、alpha=f*0.4，
+ *     亮色是黑色、暗色是白色；原逻辑由 rv.h.f() 调 mv.h.i() 淡出，但本 Hook 替换
+ *     rv.h.f() 时会跳过它。不隐藏会在暗色静态底上叠40%白色而发灰，亮色则叠黑色；
+ *     静态底已就绪无需这层动态壁纸加载遮罩；
  *   - 保留 rv.h/rv.k 之外的卡片、点击、列表、滚动和窗口进出透明度动画。
  * 默认关闭、键缺失、未开启时完全不介入，原速览动态背景保持原样。
  */
@@ -238,8 +242,40 @@ public final class AssistantScreenBackgroundHook {
             Object e = XposedHelpers.callMethod(mvH, "e");
             installDrawable(d);
             installDrawable(e);
+            hideLoadingOverlay(mvH);
         } catch (Throwable t) {
             log("applyStatic failed: " + t);
+        }
+    }
+
+    /**
+     * 静态接管时移除 mv.h 的第三张全屏加载遮罩 f()。
+     *
+     * Android 资源 setting_login_default_icon_color：日间 #ff000000、夜间 #ffffffff。
+     * 原构造把它当 background、alpha=0；mv.h.m(progress) 会把它调到 progress*0.4。
+     * 原 rv.h.f()（statement view 显示）会调 mv.h.i() 在250ms内把 alpha 淡到0并隐藏；
+     * 我们拦截 rv.h.f() 后这段不会执行，于是它永久以40%叠在静态背景上：
+     *   - 亮色叠40%黑，之前看起来较深只是因为遮罩恰好压暗；
+     *   - 暗色叠40%白，暗绿静态壁纸被抬到约RGB(110,115,107)，明显发灰、异常。
+     * 仅当该 View 已加入 mv.o（getParent()!=null）时隐藏，避免误碰未挂载对象；
+     * setVisibility(GONE) 后 mv.h.m() 的 "if (f.getVisibility()==0)" 不再改它。
+     */
+    private static void hideLoadingOverlay(Object mvH) {
+        try {
+            Object fObj = XposedHelpers.callMethod(mvH, "f");
+            if (!(fObj instanceof android.view.View)) return;
+            android.view.View loading = (android.view.View) fObj;
+            if (loading.getParent() == null) return;
+            int vis = loading.getVisibility();
+            float alpha = loading.getAlpha();
+            if (vis == android.view.View.GONE && alpha == 0.0f) return;
+            Object bg = loading.getBackground();
+            loading.setVisibility(android.view.View.GONE);
+            loading.setAlpha(0.0f);
+            log("loading overlay hidden visibility=" + vis + " alpha=" + alpha
+                    + " bg=" + (bg == null ? "null" : bg.getClass().getName()));
+        } catch (Throwable t) {
+            log("hideLoadingOverlay failed: " + t);
         }
     }
 
