@@ -27,6 +27,50 @@ public final class ControlCentreModule extends Module {
     private volatile boolean retiring;
 
     private static ControlCentreModule sInstance;
+    private static volatile Object sDeviceSpacePlugin;
+
+    static Object deviceSpacePlugin() {
+        return sDeviceSpacePlugin;
+    }
+
+    /**
+     * 独立通知/控制中心模式把「设备空间」作为 QsPanelPlugin 注入（innerFake_device），
+     * 它不在 personal/other 的 TileViewModel 列表里，所以旧自定义网格从未看见这张卡片。
+     * 捕获已经注入 hostAbility 的系统插件实例，让 TileGrid 里的设备空间源复用真正的原生面板。
+     */
+    private static void installDeviceSpacePluginCapture(ClassLoader loader) {
+        try {
+            Class<?> scanner = loader.loadClass("com.oplus.systemui.separate.OplusPanelPluginScanner");
+            Method connected = null;
+            for (Method candidate : scanner.getDeclaredMethods()) {
+                if (candidate.getName().equals("onPluginConnected")
+                        && candidate.getParameterTypes().length == 2) {
+                    connected = candidate;
+                    break;
+                }
+            }
+            if (connected == null) {
+                XposedBridge.log("[ControlCentreGrid] device-space plugin callback not found");
+                return;
+            }
+            XposedBridge.hookMethod(connected, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        Object plugin = param.args[0];
+                        Object spec = plugin.getClass().getMethod("getSpec").invoke(plugin);
+                        if ("innerFake_device".equals(spec)) {
+                            sDeviceSpacePlugin = plugin;
+                            XposedBridge.log("[ControlCentreGrid] device-space plugin captured: " + plugin);
+                        }
+                    } catch (Throwable error) {
+                        XposedBridge.log("[ControlCentreGrid] device-space plugin capture failed: " + error);
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            XposedBridge.log("[ControlCentreGrid] device-space plugin capture unavailable: " + error);
+        }
+    }
     /**
      * 系统二级页的 DetailAdapter.turnOnSwitchWhenAttach() 可能固定返回 true（实测蓝牙、WLAN），
      * 从关闭态打开页面时系统会顺手开启开关。自定义大磁贴的主体点击必须只开页、不改状态；
@@ -101,6 +145,7 @@ public final class ControlCentreModule extends Module {
         try {
             PanelSession.Api api = new PanelSession.Api(loader);
             installDetailAutoEnableGuard(loader);
+            installDeviceSpacePluginCapture(loader);
             Method attach = api.controller.getDeclaredMethod("onViewAttached");
             Method detach = api.controller.getDeclaredMethod("onViewDetached");
             Method expand = api.controller.getDeclaredMethod("updatePanelExpanded", boolean.class);

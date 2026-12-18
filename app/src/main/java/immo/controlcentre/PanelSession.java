@@ -448,6 +448,13 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
     }
 
     private void readEntries(Object state, Map<String, Entry> result) throws ReflectiveOperationException {
+        // 独立QS把设备空间作为原生 QsPanelPlugin(innerFake_device)提供，不在下面两个
+        // TileViewModel列表中。插件已连接时把真正的原生面板作为首个 widget 纳入网格；
+        // id沿用系统 spec，后续布局保存/位置恢复与其它widget一致。
+        Entry oldDevice = entries.get(DeviceSpaceSource.ID);
+        TileSource deviceSpace = oldDevice != null && oldDevice.source() instanceof DeviceSpaceSource
+                ? oldDevice.source() : new DeviceSpaceSource(other.getContext());
+        result.put(DeviceSpaceSource.ID, new Entry(deviceSpace, null, api.targetOther));
         addTiles(result, (List<?>) api.personalTiles.invoke(state), api.targetPersonal);
         addTiles(result, (List<?>) api.otherTiles.invoke(state), api.targetOther);
     }

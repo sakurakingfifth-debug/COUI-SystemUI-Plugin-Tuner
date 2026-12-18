@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`43.1`（`versionCode 510`）。源码包文件名中的 `43.1` 不是构建元数据里的版本号。
+当前工程版本：`44.1`（`versionCode 520`）。源码包文件名中的 `44.1` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -32,6 +32,14 @@
 - 开启后，模块在相机大师模式尝试在「大师效果」旁显示调色盘按钮。实现依赖相机 **7.013.72** 的混淆类名、私有方法与图标 ID，未做相机版本/机型门槛；其它版本可能不显示或出现界面异常。
 - 它不会修改相机拍摄算法或照片本身，但会接管返回键并临时隐藏/恢复相机控件。实验功能如遇问题请立即关闭并重启相机。
 - 设置保存失败会在界面提示并回滚开关，不会伪装为已开启。相机已在运行时，关闭后回到相机或下一次界面事件会隐藏入口；如遇到异常可强行停止相机后重开。
+
+### 控制中心设备空间恢复（44.1）
+
+ColorOS 独立通知/控制中心的「设备空间」是 `QsPanelPlugin(innerFake_device)`，由 `OplusPanelPluginScanner` 注入，并不在自定义网格读取的 `TileViewModel / MediaViewModel / BrightnessVolumeViewModel` 列表里，因此旧实现开启可调整磁贴后只能看到其他磁贴，原生设备空间的两张设备卡片在面板中丢失。
+
+- `ControlCentreModule` 安装原生插件捕获 Hook（`onPluginConnected`，spec=`innerFake_device`），只读取系统已经注入 `IHostAbility` 的同一个 `SysUiPluginService`，不自行伪造设备状态。
+- 新增 `DeviceSpaceSource`：作为网格首个原生 widget，id=`innerFake_device`，默认4×1全宽；按 ColorOS 独立 QS 的原生调用 `SpanSizeInPlugin(4,1)` + `device_mode_key=1` 调用插件的 `onCreateView`，把真正的设备空间面板挂到自定义 `TileView`，因此设备卡片、电量环、设备状态、原生点击/二级交互仍由官方插件负责；start/stop对应 `setListening`。系统可能在插件连接完成后再次重建自己的面板，源会短暂监测宿主并在被原生偷走后重新挂载；原生宿主始终保留，合成项不可删除。
+- 自定义网格的材质/焦点层仍由 `TileView`管理，原生面板通过既有 `nativeTouch` 路径接收触摸；不对其重画圆角或修改形状。插件晚于首帧连接时，`readEntries` 在系统状态更新后仍会重新按id复用该源。
 
 ### 控制中心带二级页面的大磁贴分区点击（42.8–43.1）
 
@@ -130,4 +138,4 @@ $env:TMP = $env:TEMP
 
 - Hook 深度绑定 ColorOS/OPPO 私有实现，系统升级/换机型后可能失效，严重时影响系统界面、窗口、相机或系统服务；请谨慎授权作用域，并先在可恢复设备验证。
 - 本工程是静态代码与构建层面的整改版；未在真机上完成全部 Hook、Root 授权、截图/安装与各机型回归。项目没有自动化设备测试。
-- Zygisk 入口是旧的 2.09 独立窄实现，RRO 是胶囊颜色实验片段，均不等同于当前 43.1 主 APK。旧脚本已停用。
+- Zygisk 入口是旧的 2.09 独立窄实现，RRO 是胶囊颜色实验片段，均不等同于当前 44.1 主 APK。旧脚本已停用。
