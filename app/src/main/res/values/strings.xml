@@ -133,7 +133,7 @@
     <string name="confirm">继续</string>
     <string name="cancel">取消</string>
     <string name="reoptimize_confirm_title">重新优化作用域？</string>
-    <string name="reoptimize_confirm_msg">会强制停止并重新编译作用域内的应用（系统界面、多窗口、桌面），期间界面会短暂闪烁，可能需要几分钟。</string>
+    <string name="reoptimize_confirm_msg">会强制停止并重新编译作用域内的应用（系统界面、多窗口、桌面、速览/负一屏），期间界面会短暂闪烁，可能需要几分钟。</string>
     <string name="reoptimizing">正在重新优化作用域…</string>
     <string name="reoptimized">已重新优化，建议重启手机</string>
     <string name="auto_color">原厂</string>

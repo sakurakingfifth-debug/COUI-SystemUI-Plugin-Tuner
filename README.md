@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`42.3`（`versionCode 502`）。源码包文件名中的 `42.7` 不是构建元数据里的版本号。
+当前工程版本：`42.4`（`versionCode 503`）。源码包文件名中的 `42.7` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -22,7 +22,7 @@
 | 振动 | 触摸/通知/铃声强度、触摸与最近任务堆叠滑动振动 |
 | 杂项/设置 | DPI、导航模式、重启/重新优化、在线更新、多语言等 |
 
-主 APK 包名 `com.panl.hook.plugin.tuner`，Xposed 入口是 `com.panl.hook.plugin.tuner.MainHook`。推荐作用域：系统界面、系统界面插件、相机、相册、系统框架、`com.oplus.pscanvas`、系统桌面；按实际需要勾选。
+主 APK 包名 `com.panl.hook.plugin.tuner`，Xposed 入口是 `com.panl.hook.plugin.tuner.MainHook`。LSPosed 推荐作用域（`res/values/arrays.xml` 的 `xposed_scope`）：系统界面 `com.android.systemui`、系统界面插件 `com.oplus.systemui.plugins`、相机 `com.oplus.camera`、相册 `com.coloros.gallery3d`、系统框架 `android`、多窗口 `com.oplus.pscanvas`、系统桌面 `com.android.launcher`、速览/负一屏 `com.coloros.assistantscreen`；按实际需要勾选。
 
 ### 相机大师模式调色盘（实验）
 
@@ -54,7 +54,7 @@
 - **锁屏壁纸隔离**：第三项不再在 SystemUI 启动时全局常驻修改 `NotificationFeatureOption.isGaussBlurDisabled`（锁屏 Scrim/壁纸路径也读取它，曾导致锁屏壁纸被纯色 Scrim 覆盖）；通知卡片逐卡片高斯改为仅在 `ViewBlurManager.decideBlurType` 返回值处降级为 `BlurTypeNon`。同时增加 `KeyguardManager.isKeyguardLocked()` 门禁与 `ScrimControllerExImp.handleGaussBlur` 锁屏复位：锁屏/AOD 期间不记录通知/控制中心展开态、不重绘锁屏 Scrim、不套用磁贴/滑块纯色替换，离开面板直接熄屏也会把高斯字段恢复系统原值。亮/暗主题下锁屏壁纸、锁屏通知和面板去模糊可同时正常。
 - **第四项锁屏控件具体实现**：在 `com.oplus.keyguard.style.widgets` 插件类加载器 Hook `InstantCardView.draw`，将其中的 HAPJS 卡片根 `org.hapjs.card.support.d` 的 `com.oplus.posteffect.BlurDrawable` 背景替换为不透明圆角 `GradientDrawable`；按四个可见槽位使用与原本暖棕/鼠尾草绿取色对应的纯色（`#6B5A48`、`#4F7F6F`、`#4B7C6B`、`#6B5A48`）。在 `com.oplus.keyguard.clock.base` 插件类加载器 Hook `OplusLaunchableImageView.onDraw`，仅对 `BottomAffordanceContainer` 的直属两个按钮（左/右手电筒、相机）将 `BlurDrawable` 圆形背景替换为纯色（左 `#3D4A48`、右 `#3F7767`），保留前景图标、点击、步数进度环等。只换控件背景，不碰锁屏壁纸、时钟、Scrim 或其它 `OplusLaunchableImageView`。
 - 第四项与第三项独立；开启后图标/文字/进度环保留且亮暗主题都有足够对比。首次开启前键缺失；关闭后需重启 SystemUI/手机恢复原 `BlurDrawable`（界面已提示第三、四项切换后重启）。壁纸继续正常显示。
-- **第五项负一屏（速览）具体实现**：实机速览是独立进程 `com.coloros.assistantscreen`（窗口内容 `mv.o`，已通过 LSPosed 管理器将本模块作用域加入该包）。其 `rv.h` 是 ColorOS 选择的 WallpaperBlur 背景实现，内部 `mv.h` 管理两张全屏背景 View，并由壁纸服务不断下发已模糊 `BitmapDrawable` 做切换。模块只在第五键为1时：跳过 `rv.h.b/f` 的原壁纸订阅/动态下发、拦截 `mv.h.a/k/b` 的替换，把 `mv.h.d()/e()` 的背景换成自有 `StaticWallpaperDrawable`；它直接调用 `StaticWallpaperBackground.draw`，即同一份「当前桌面壁纸→压暗69.3%→σ≈210px→120×264缓存→双线性静态绘制」逻辑，完全不再走 ColorOS 壁纸模糊服务/动态位图。卡片、文字、列表滑动、点击、Recycler 及进出动画不变。未开启/键缺失时完全不介入原速览。
+- **第五项负一屏（速览）具体实现**：实机速览是独立进程 `com.coloros.assistantscreen`（窗口内容 `mv.o`）。它现在已声明在模块的 LSPosed 推荐作用域 `xposed_scope` 中，安装 42.4 及以上版本后 LSPosed 作用域页会把「速览」列为推荐应用；实际仍需在 LSPosed 中勾选启用。其 `rv.h` 是 ColorOS 选择的 WallpaperBlur 背景实现，内部 `mv.h` 管理两张全屏背景 View，并由壁纸服务不断下发已模糊 `BitmapDrawable` 做切换。模块只在第五键为1时：跳过 `rv.h.b/f` 的原壁纸订阅/动态下发、拦截 `mv.h.a/k/b` 的替换，把 `mv.h.d()/e()` 的背景换成自有 `StaticWallpaperDrawable`；它直接调用 `StaticWallpaperBackground.draw`，即同一份「当前桌面壁纸→压暗69.3%→σ≈210px→120×264缓存→双线性静态绘制」逻辑，完全不再走 ColorOS 壁纸模糊服务/动态位图。卡片、文字、列表滑动、点击、Recycler 及进出动画不变。未开启/键缺失时完全不介入原速览。
 - 第五项资源：独立进程只在开关为1时后台预渲染一份约124KB缓存（实机冷生成约0.36秒；启用设置变化时进程内观察者会提前生成，实测约0.10秒）；关闭开关不使用额外CPU/缓存。设备已验证首次开启通过 UI 写1、关闭写0、重启持久。开启后重新打开负一屏即显示静态背景；关闭后当前已运行进程会保留静态背景（避免半初始化占位），需重启速览进程或手机后回到原动态背景，界面说明已写明。速览暗色主题会沿用其自身的半透明主题遮罩，因此背景看起来比通知中心偏灰，但底层仍是静态缓存位图，不走动态模糊。锁屏/通知/控制中心不受第五项影响。
 - **第六项系统桌面应用抽屉具体实现**：ColorOS 系统桌面进程是 `com.android.launcher`（本模块原本已在该进程作用域，原有 StackHaptic Hook 保留）。反编译并运行时探针确认抽屉背景实际由 View `ur7`（类 `defpackage.ur7`，日志名 `OplusStaticBlurView`，全屏 1440×3168）承载：它实现 `fs0`，从壁纸模糊服务接收动态生成的 `Bitmap` 对，再通过 `rr7`/`sr7` 异步设置 `BitmapDrawable` 和主题前景遮罩；展开时由过渡控制器调整它的 alpha。模块只在第六键为1时：Hook `ur7.onBlurBitmapChanged(Bitmap,Bitmap,boolean)` 直接跳过动态位图应用，清除 `ur7` 前景遮罩，把背景换成自有 `StaticWallpaperDrawable`（同样调用 `StaticWallpaperBackground.draw`，同一份读取 FLAG_SYSTEM→压暗69.3%→CPU可分离高斯σ≈210px→120×264/126,720字节缓存→双线性静态绘制）。不触碰应用列表、图标、搜索、排序、点击、滚动和 alpha 动画。
 - 第六项资源与恢复：桌面进程只在键为1时后台预渲染；先得到统一的124KB、120×264静态小缓存（实测冷生成约0.2–0.35秒），再把小缓存**一次性**放大成1440×3168的全屏显示位图（ARGB_8888、18,247,680字节≈17.4MiB，后台实测约0.09–0.13秒）并接管现有 `ur7`。设置观察者在 UI 开启后立即启动生成并接管；重启键1时在桌面进程启动阶段完成两张缓存，用户展开抽屉时已经可以直接1:1绘制。默认键0/缺失时不做任何预渲染或替换，原动态 `BitmapDrawable` 路径不变。开启后重新打开抽屉生效；运行中的桌面进程在键1→0后保留静态背景，重启桌面进程或手机后恢复系统原动态背景。亮/暗主题都验证，滚动应用列表背景保持静态。界面与提示已写明。与第五项/其它五项完全独立。
@@ -120,4 +120,4 @@ $env:TMP = $env:TEMP
 
 - Hook 深度绑定 ColorOS/OPPO 私有实现，系统升级/换机型后可能失效，严重时影响系统界面、窗口、相机或系统服务；请谨慎授权作用域，并先在可恢复设备验证。
 - 本工程是静态代码与构建层面的整改版；未在真机上完成全部 Hook、Root 授权、截图/安装与各机型回归。项目没有自动化设备测试。
-- Zygisk 入口是旧的 2.09 独立窄实现，RRO 是胶囊颜色实验片段，均不等同于当前 42.3 主 APK。旧脚本已停用。
+- Zygisk 入口是旧的 2.09 独立窄实现，RRO 是胶囊颜色实验片段，均不等同于当前 42.4 主 APK。旧脚本已停用。

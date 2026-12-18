@@ -1005,7 +1005,8 @@ internal fun reoptimizeScopes(ctx: android.content.Context) {
 private val SCOPED_PROCESSES = listOf(
     "com.android.systemui",
     "com.oplus.pscanvas",
-    "com.android.launcher"
+    "com.android.launcher",
+    "com.coloros.assistantscreen"
 )
 
 /** 停止作用域内所有应用的进程（system_server 不在列，避免软重启）。 */

@@ -16,5 +16,7 @@
         <item>com.oplus.pscanvas</item>
         <!-- 系统桌面：最近任务堆叠模式滑动振动 -->
         <item>com.android.launcher</item>
+        <!-- 速览（负一屏）：静态壁纸背景 -->
+        <item>com.coloros.assistantscreen</item>
     </string-array>
 </resources>
