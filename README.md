@@ -31,14 +31,15 @@
 
 ### 旧芯片专场（通知/控制中心/锁屏控件去模糊与材质优化）
 
-打开 **功能 → 旧芯片专场**（位于「振动」与「杂项」之间），有四个独立开关：
+打开 **功能 → 旧芯片专场**（位于「振动」与「杂项」之间），有五个独立开关：
 
 - **关闭通知界面模糊**
 - **关闭控制中心模糊**
 - **关闭卡片与磁贴材质着色**（关闭通知卡片、控制中心磁贴/媒体卡/滑块的半透明取色材质与逐卡片高斯，改为不透明中性灰底）
 - **关闭锁屏控件模糊**（锁屏时钟下方四个即时小组件、底部手电筒与相机快捷按钮的实时模糊底换成对应纯色）
+- **关闭负一屏背景模糊**（ColorOS 速览 / 负一屏的实时壁纸模糊背景改成与通知中心相同的预渲染压暗高斯静态壁纸，保留卡片、列表、滚动与窗口进出动画）
 
-- 四个开关**第一次使用默认关闭**；在用户第一次手动开启前，不写入对应设置键，也不会把默认关闭当成已记忆的选择。首次成功开启后才写入 1，之后正常记忆 0/1。写入失败仍由统一机制回滚并提示。
+- 五个开关**第一次使用默认关闭**；在用户第一次手动开启前，不写入对应设置键，也不会把默认关闭当成已记忆的选择。首次成功开启后才写入 1，之后正常记忆 0/1。写入失败仍由统一机制回滚并提示。
 - 开启「关闭通知界面模糊」时，只在下拉通知页展开期间关闭 NotificationShade 通知页的实时高斯模糊及相关材质模糊判定，并把该页整屏背景替换为静态预渲染壁纸（见下方）；控制中心仍保持原效果。开启「关闭控制中心模糊」时只在控制中心页做同样处理，通知页保持原效果。两项都开启则两页都替换；两项都关闭时系统原动态模糊不变。
 - **静态壁纸背景（`legacy/StaticWallpaperBackground.java`）**：读取 `WallpaperManager.FLAG_SYSTEM` 当前桌面壁纸（当前实机为 `wallpaper` 文件，解码抽样360×792），先线性压暗到69.3%，再在低分辨率缓存图上做真正的可分离高斯卷积（σ相对1440宽屏约210px，120宽缓存上σ=17.5、半径53），结果缓存为120×264、126,720字节的不透明 `Bitmap`。展开通知/控制中心时 `ScrimView` 的 `AutoBlurDrawable` 路径直接跳过原动态绘制，只把这张现成位图双线性放大铺满屏幕；每帧没有高斯、RenderEffect、BlurDrawable或动态取景。只画 `behind_scrim` 的底图，`front_scrim` 的重复动态覆层直接跳过，减少一次整屏采样/混合；`notifications_scrim` 的状态栏渐变原样保留。仅第一/第二项单独开启时，系统先走了普通回退 Scrim 的路径由 `ScrimView.onDraw` Hook 覆盖为同一静态图，未选页面与锁屏/AOD仍原样。
 - **预加载、缓存与失效性能**：`refreshFlags` 首次拿到可用 SystemUI Context 时就让后台 `HandlerThread`（后台优先级）异步生成，不等用户展开面板才计算。实测冷启动一次生成约0.3秒且发生在启动后台，非展开时；热重建（收到 `ACTION_WALLPAPER_CHANGED`）约56ms，缓存未就绪才短暂回退深灰并自动失效重绘。相比最初240×528缓存（约1秒生成、506,880字节），最终像素量降4倍、卷积抽头从211降到107，绘制只开双线性过滤、关闭每帧抖动与alpha混合，并复用目标矩形。缓存是静态低频渐变，实机截图与参考背景的平均绝对通道误差仅约0.65/255；壁纸变化会清空旧缓存并重新生成，不动态逐帧模糊。
@@ -47,9 +48,11 @@
 - **锁屏壁纸隔离**：第三项不再在 SystemUI 启动时全局常驻修改 `NotificationFeatureOption.isGaussBlurDisabled`（锁屏 Scrim/壁纸路径也读取它，曾导致锁屏壁纸被纯色 Scrim 覆盖）；通知卡片逐卡片高斯改为仅在 `ViewBlurManager.decideBlurType` 返回值处降级为 `BlurTypeNon`。同时增加 `KeyguardManager.isKeyguardLocked()` 门禁与 `ScrimControllerExImp.handleGaussBlur` 锁屏复位：锁屏/AOD 期间不记录通知/控制中心展开态、不重绘锁屏 Scrim、不套用磁贴/滑块纯色替换，离开面板直接熄屏也会把高斯字段恢复系统原值。亮/暗主题下锁屏壁纸、锁屏通知和面板去模糊可同时正常。
 - **第四项锁屏控件具体实现**：在 `com.oplus.keyguard.style.widgets` 插件类加载器 Hook `InstantCardView.draw`，将其中的 HAPJS 卡片根 `org.hapjs.card.support.d` 的 `com.oplus.posteffect.BlurDrawable` 背景替换为不透明圆角 `GradientDrawable`；按四个可见槽位使用与原本暖棕/鼠尾草绿取色对应的纯色（`#6B5A48`、`#4F7F6F`、`#4B7C6B`、`#6B5A48`）。在 `com.oplus.keyguard.clock.base` 插件类加载器 Hook `OplusLaunchableImageView.onDraw`，仅对 `BottomAffordanceContainer` 的直属两个按钮（左/右手电筒、相机）将 `BlurDrawable` 圆形背景替换为纯色（左 `#3D4A48`、右 `#3F7767`），保留前景图标、点击、步数进度环等。只换控件背景，不碰锁屏壁纸、时钟、Scrim 或其它 `OplusLaunchableImageView`。
 - 第四项与第三项独立；开启后图标/文字/进度环保留且亮暗主题都有足够对比。首次开启前键缺失；关闭后需重启 SystemUI/手机恢复原 `BlurDrawable`（界面已提示第三、四项切换后重启）。壁纸继续正常显示。
+- **第五项负一屏（速览）具体实现**：实机速览是独立进程 `com.coloros.assistantscreen`（窗口内容 `mv.o`，已通过 LSPosed 管理器将本模块作用域加入该包）。其 `rv.h` 是 ColorOS 选择的 WallpaperBlur 背景实现，内部 `mv.h` 管理两张全屏背景 View，并由壁纸服务不断下发已模糊 `BitmapDrawable` 做切换。模块只在第五键为1时：跳过 `rv.h.b/f` 的原壁纸订阅/动态下发、拦截 `mv.h.a/k/b` 的替换，把 `mv.h.d()/e()` 的背景换成自有 `StaticWallpaperDrawable`；它直接调用 `StaticWallpaperBackground.draw`，即同一份「当前桌面壁纸→压暗69.3%→σ≈210px→120×264缓存→双线性静态绘制」逻辑，完全不再走 ColorOS 壁纸模糊服务/动态位图。卡片、文字、列表滑动、点击、Recycler 及进出动画不变。未开启/键缺失时完全不介入原速览。
+- 第五项资源：独立进程只在开关为1时后台预渲染一份约124KB缓存（实机冷生成约0.36秒；启用设置变化时进程内观察者会提前生成，实测约0.10秒）；关闭开关不使用额外CPU/缓存。设备已验证首次开启通过 UI 写1、关闭写0、重启持久。开启后重新打开负一屏即显示静态背景；关闭后当前已运行进程会保留静态背景（避免半初始化占位），需重启速览进程或手机后回到原动态背景，界面说明已写明。速览暗色主题会沿用其自身的半透明主题遮罩，因此背景看起来比通知中心偏灰，但底层仍是静态缓存位图，不走动态模糊。锁屏/通知/控制中心不受第五项影响。
 - 离开对应页面后恢复系统原始模糊判定，不修改系统属性、壁纸或系统文件。该功能已在 **一加 8 Pro（IN2023，Android 17 / ColorOS V17.0.1，SystemUI 17.99.02）** 上通过实机通知页、控制中心、锁屏（亮/暗）与重启回归。
-- 实现依赖 ColorOS 17 的 `PlatformBlurManagerImpl`、`OplusSeparateNotificationAndQSManager`、`GaussBlurUtils`、`NotificationFeatureOption`、`NotificationMaterialColorModeController`、`MixColorTileDrawable`、`AutoBlurDrawable`、`KeyguardStyleWidget` 的 HAPJS `BlurDrawable`、`KeyguardClockBase` 的 `OplusLaunchableImageView` 私有实现，仅保证在该验证环境有效；其它 ColorOS 版本或其它一加机型可能因类名/资源 id/流程变化无效或配色不同。
-- 对应设置键：`fct_oldchip_disable_notification_blur`、`fct_oldchip_disable_control_center_blur`、`fct_oldchip_disable_material_tint`、`fct_oldchip_disable_lockscreen_widget_blur`。
+- 实现依赖 ColorOS 17 的 `PlatformBlurManagerImpl`、`OplusSeparateNotificationAndQSManager`、`GaussBlurUtils`、`NotificationFeatureOption`、`NotificationMaterialColorModeController`、`MixColorTileDrawable`、`AutoBlurDrawable`、`KeyguardStyleWidget` 的 HAPJS `BlurDrawable`、`KeyguardClockBase` 的 `OplusLaunchableImageView`、速览进程的 `rv.h`/`mv.h`/`mv.o`/`rv.k` 私有实现，仅保证在该验证环境有效；其它 ColorOS 版本或其它一加机型可能因类名/资源 id/流程变化无效或配色不同。
+- 对应设置键：`fct_oldchip_disable_notification_blur`、`fct_oldchip_disable_control_center_blur`、`fct_oldchip_disable_material_tint`、`fct_oldchip_disable_lockscreen_widget_blur`、`fct_oldchip_disable_assistant_blur`。
 
 ## 设置、权限与生效
 

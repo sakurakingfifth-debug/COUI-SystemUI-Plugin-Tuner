@@ -28,6 +28,9 @@ public final class Const {
     /** 旧芯片专场：关闭锁屏四个小组件与底部手电筒/相机快捷按钮的实时模糊底，换成纯色。 */
     public static final String K_OLDCHIP_LOCKSCREEN_WIDGET_BLUR_OFF =
             "fct_oldchip_disable_lockscreen_widget_blur";
+    /** 旧芯片专场第五项：关闭负一屏（速览）动态背景，改用预渲染的压暗模糊壁纸静态底。 */
+    public static final String K_OLDCHIP_ASSISTANT_SCREEN_BLUR_OFF =
+            "fct_oldchip_disable_assistant_blur";
 
     public static final int DEF_OPACITY = 100;
     public static final int DEF_BLUR = 100;

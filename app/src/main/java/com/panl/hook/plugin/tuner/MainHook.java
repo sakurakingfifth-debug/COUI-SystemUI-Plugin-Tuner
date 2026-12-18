@@ -128,6 +128,10 @@ public class MainHook implements IXposedHookLoadPackage {
             com.panl.hook.plugin.tuner.legacy.LegacyBlurHook.installKeyguardWidgets(lp.classLoader);
             return;
         }
+        if ("com.coloros.assistantscreen".equals(lp.packageName)) {
+            com.panl.hook.plugin.tuner.legacy.AssistantScreenBackgroundHook.install(lp.classLoader);
+            return;
+        }
         if ("com.oplus.keyguard.clock.base".equals(lp.packageName)) {
             com.panl.hook.plugin.tuner.legacy.LegacyBlurHook.installKeyguardBottomShortcuts(lp.classLoader);
             return;
