@@ -3,7 +3,11 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`42.2`（`versionCode 501`）。源码包文件名中的 `42.7` 不是构建元数据里的版本号。
+当前工程版本：`42.3`（`versionCode 502`）。源码包文件名中的 `42.7` 不是构建元数据里的版本号。
+
+**版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
+
+**测试约定：安装更新后的模块 APK 后，测试功能无需重启手机；直接强制停止对应作用域内的应用（如 `adb shell am force-stop com.android.systemui`、`com.android.launcher`、`com.coloros.assistantscreen`、对应插件包）后重新打开该应用即可重新加载模块并验证。只有功能本身明确要求重启重建系统材质时才重启相应进程/手机。**
 
 ## 功能
 
@@ -116,4 +120,4 @@ $env:TMP = $env:TEMP
 
 - Hook 深度绑定 ColorOS/OPPO 私有实现，系统升级/换机型后可能失效，严重时影响系统界面、窗口、相机或系统服务；请谨慎授权作用域，并先在可恢复设备验证。
 - 本工程是静态代码与构建层面的整改版；未在真机上完成全部 Hook、Root 授权、截图/安装与各机型回归。项目没有自动化设备测试。
-- Zygisk 入口是旧的 2.09 独立窄实现，RRO 是胶囊颜色实验片段，均不等同于当前 42.2 主 APK。旧脚本已停用。
+- Zygisk 入口是旧的 2.09 独立窄实现，RRO 是胶囊颜色实验片段，均不等同于当前 42.3 主 APK。旧脚本已停用。
