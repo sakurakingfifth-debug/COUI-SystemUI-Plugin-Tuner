@@ -186,7 +186,7 @@
     <string name="haptic_notify">通知强度</string>
     <string name="haptic_ring">铃声强度</string>
     <string name="entry_oldchip">旧芯片专场</string>
-    <string name="sub_entry_oldchip">按页关闭实时模糊并改用静态壁纸底，可选关闭材质着色、锁屏控件、负一屏、抽屉模糊与视频60Hz限帧</string>
+    <string name="sub_entry_oldchip">适用于非旗舰芯片</string>
     <string name="lbl_oldchip_notification_blur_off">关闭通知界面模糊</string>
     <string name="sub_oldchip_notification_blur_off">关闭通知下拉的实时模糊，改用预渲染的压暗模糊壁纸静态背景，减轻旧芯片 GPU 负担</string>
     <string name="lbl_oldchip_control_center_blur_off">关闭控制中心模糊</string>

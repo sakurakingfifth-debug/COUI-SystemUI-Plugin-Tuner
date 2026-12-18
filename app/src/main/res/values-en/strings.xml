@@ -145,7 +145,7 @@
     <string name="haptic_notify">Notification strength</string>
     <string name="haptic_ring">Ringtone strength</string>
     <string name="entry_oldchip">Legacy chip corner</string>
-    <string name="sub_entry_oldchip">Turn off live blur with static wallpaper backgrounds, card and tile tints, lockscreen, Shelf and app-drawer blur, and remove the video-app 60Hz limiter</string>
+    <string name="sub_entry_oldchip">For non-flagship chips</string>
     <string name="lbl_oldchip_notification_blur_off">Turn off notification shade blur</string>
     <string name="sub_oldchip_notification_blur_off">Disable live blur on the notification shade and use a pre-rendered, darkened blurred wallpaper bitmap to reduce GPU load on older chips</string>
     <string name="lbl_oldchip_control_center_blur_off">Turn off Control Center blur</string>
