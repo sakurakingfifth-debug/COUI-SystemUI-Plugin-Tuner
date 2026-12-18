@@ -18,6 +18,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -1442,6 +1443,9 @@ final class TileGrid extends ViewGroup {
         float morphGlyphX, morphGlyphY, morphGlyphSize;
         View nativeView;
         TileLayout.Span renderedSpan;
+        /** 本次按压抬起时的本地坐标；仅在真实触摸产生 click 时用于区分圆盘/主体。 */
+        float clickUpX, clickUpY;
+        boolean clickUpValid;
 
         TileView(TileSource source) {
             super(TileGrid.this.getContext());
@@ -1707,9 +1711,41 @@ final class TileGrid extends ViewGroup {
             }
         }
 
+        /**
+         * 有二级页面的原生磁贴放大到2×1/2×2后，整张卡片由本 TileView 统一命中：
+         * 只有原生白色圆形图标盘（OplusQSResizeableTileView.getLeftView()）的圆形范围
+         * 走主点击开/关；其余非圆形区域走 secondaryClick 打开系统二级页面。
+         * 1×1仍完全交给 ColorOS 原生触摸；编辑态/长按/拖动保持原行为。
+         */
+        boolean wantsSplitClick() {
+            return !editing && nativeView != null && source instanceof NativeTile
+                    && state != null && state.secondary() && renderedSpan != null
+                    && (renderedSpan.equals(TileLayout.Span.WIDE)
+                    || renderedSpan.equals(TileLayout.Span.LARGE));
+        }
+
         boolean usesNativeTouch() {
             return nativeView != null && source.nativeTouch(renderedSpan)
+                    && !wantsSplitClick()
                     && !(source instanceof NativeTile && renderedSpan.equals(TileLayout.Span.LARGE));
+        }
+
+        /** 用当前真实渲染出的 left_view 边界做圆形命中，适配不同密度/圆盘尺寸/布局偏移。 */
+        private boolean isInsideToggleCircle(float x, float y) {
+            if (!(source instanceof NativeTile tile) || nativeView == null) return false;
+            View circle = tile.toggleCircle(nativeView);
+            if (circle == null || circle.getVisibility() != VISIBLE) return false;
+            Rect bounds = new Rect();
+            circle.getDrawingRect(bounds);
+            try {
+                material.offsetDescendantRectToMyCoords(circle, bounds);
+            } catch (RuntimeException notAttached) {
+                return false;
+            }
+            if (bounds.width() <= 0 || bounds.height() <= 0) return false;
+            float dx = (x - bounds.exactCenterX()) / (bounds.width() * .5f);
+            float dy = (y - bounds.exactCenterY()) / (bounds.height() * .5f);
+            return dx * dx + dy * dy <= 1.0f;
         }
 
         void updateAccessibility() {
@@ -1815,8 +1851,22 @@ final class TileGrid extends ViewGroup {
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {
-            if (!editing && state != null && state.secondary() && cell.span().equals(TileLayout.Span.WIDE)
-                    && event.getActionMasked() == MotionEvent.ACTION_UP
+            boolean split = wantsSplitClick();
+            int action = event.getActionMasked();
+            if (split) {
+                if (action == MotionEvent.ACTION_DOWN) {
+                    clickUpValid = false;
+                } else if (action == MotionEvent.ACTION_UP) {
+                    clickUpX = event.getX();
+                    clickUpY = event.getY();
+                    clickUpValid = true;
+                } else if (action == MotionEvent.ACTION_CANCEL) {
+                    clickUpValid = false;
+                }
+            }
+            // 其它原生控件保留既有 2×1 右半区打开二级页的兜底；原生磁贴的大卡由 performClick 统一判定。
+            if (!split && !editing && state != null && state.secondary() && cell.span().equals(TileLayout.Span.WIDE)
+                    && action == MotionEvent.ACTION_UP
                     && event.getX() >= getWidth() * .52f && isPressed()) {
                 MotionEvent cancel = MotionEvent.obtain(event);
                 cancel.setAction(MotionEvent.ACTION_CANCEL);
@@ -1826,6 +1876,35 @@ final class TileGrid extends ViewGroup {
                 return true;
             }
             return super.onTouchEvent(event);
+        }
+
+        /**
+         * 在 View 已确认“这是一次有效点击”（非拖动、非长按、非编辑）后分流。
+         * 圆盘内调用 super.performClick()，沿用原 OnClickListener 的 source.click() 开/关；
+         * 圆盘外直接调用 source.secondaryClick()，不触发主 OnClick，所以不会顺带切换开关。
+         */
+        @Override public boolean performClick() {
+            if (clickUpValid) {
+                float x = clickUpX, y = clickUpY;
+                clickUpValid = false;
+                if (wantsSplitClick()) {
+                    boolean inside = isInsideToggleCircle(x, y);
+                    Log.d(ControlCentreModule.TAG, "tile split id=" + source.id()
+                            + " span=" + renderedSpan.columns() + "x" + renderedSpan.rows()
+                            + " secondary=" + (state != null && state.secondary())
+                            + " point=(" + Math.round(x) + "," + Math.round(y) + ")"
+                            + " circleHit=" + inside + " action=" + (inside ? "toggle" : "secondary"));
+                    if (!inside) {
+                        // 与原生 resizeable tile 的二级点击一致传 null；系统 inline detail 的
+                        // turnOnSwitchWhenAttach 还会在页面附着时自动开启蓝牙/WLAN，只对这一
+                        // 次主体开页做一次性抑制，确保非圆盘区域绝不改变开关状态。
+                        ControlCentreModule.armBodyDetailNoAutoEnable(source.id());
+                        source.secondaryClick(null);
+                        return true;
+                    }
+                }
+            }
+            return super.performClick();
         }
 
         @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {

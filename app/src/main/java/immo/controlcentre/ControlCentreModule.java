@@ -5,10 +5,12 @@ import android.util.Log;
 import de.robv.android.xposed.XposedBridge;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.widget.FrameLayout;
 import immo.compat.Module.HookHandle;
 import immo.compat.Module;
+import de.robv.android.xposed.XC_MethodHook;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -25,6 +27,46 @@ public final class ControlCentreModule extends Module {
     private volatile boolean retiring;
 
     private static ControlCentreModule sInstance;
+    /**
+     * 系统二级页的 DetailAdapter.turnOnSwitchWhenAttach() 可能固定返回 true（实测蓝牙、WLAN），
+     * 从关闭态打开页面时系统会顺手开启开关。自定义大磁贴的主体点击必须只开页、不改状态；
+     * 只对紧接着产生的一次页面附着做一次性抑制，圆盘主点击和原生小磁贴入口完全不变。
+     */
+    private static volatile long sSuppressDetailAutoEnableUntil;
+    private static final long DETAIL_BODY_AUTO_ENABLE_GUARD_MS = 3000L;
+
+    static void armBodyDetailNoAutoEnable(String tileId) {
+        sSuppressDetailAutoEnableUntil =
+                SystemClock.elapsedRealtime() + DETAIL_BODY_AUTO_ENABLE_GUARD_MS;
+    }
+
+    private static boolean consumeBodyDetailNoAutoEnable() {
+        long until = sSuppressDetailAutoEnableUntil;
+        if (until == 0L) return false;
+        sSuppressDetailAutoEnableUntil = 0L;
+        if (SystemClock.elapsedRealtime() > until) return false;
+        XposedBridge.log("[ControlCentreGrid] body click opened detail: skip turnOnSwitchWhenAttach");
+        return true;
+    }
+
+    private static void installDetailAutoEnableGuard(ClassLoader loader) {
+        try {
+            Class<?> header = loader.loadClass(
+                    "com.oplus.systemui.qs.detail.viewmodel.QSDetailHeaderViewModel");
+            Method turnOn = header.getMethod("turnOnSwitchWhenAttach");
+            XposedBridge.hookMethod(turnOn, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam param) {
+                    if (Boolean.TRUE.equals(param.getResult())
+                            && consumeBodyDetailNoAutoEnable()) {
+                        param.setResult(Boolean.FALSE);
+                    }
+                }
+            });
+            XposedBridge.log("[ControlCentreGrid] detail auto-enable guard installed");
+        } catch (Throwable error) {
+            XposedBridge.log("[ControlCentreGrid] detail auto-enable guard unavailable: " + error);
+        }
+    }
 
     /** 供主模块在 SystemUI 进程里调用。重复调用是安全的（只装一次）。 */
     public static synchronized void install(ClassLoader loader, android.content.Context context) {
@@ -58,6 +100,7 @@ public final class ControlCentreModule extends Module {
         String stage = "resolving ColorOS classes and members";
         try {
             PanelSession.Api api = new PanelSession.Api(loader);
+            installDetailAutoEnableGuard(loader);
             Method attach = api.controller.getDeclaredMethod("onViewAttached");
             Method detach = api.controller.getDeclaredMethod("onViewDetached");
             Method expand = api.controller.getDeclaredMethod("updatePanelExpanded", boolean.class);

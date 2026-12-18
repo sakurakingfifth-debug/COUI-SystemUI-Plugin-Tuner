@@ -24,7 +24,7 @@ final class NativeTile implements TileSource {
     static final class Api {
         final Class<?> callback, toggleState;
         final Method addCallback, removeCallback, getState, getLabel, listening;
-        final Method click, longClick, secondaryClick, fromView, iconDrawable;
+        final Method click, longClick, secondaryClick, fromView, iconDrawable, toggleCircle;
         final Constructor<?> iconView, compactView, wideView, largeView;
         private final RingerViews ringer;
         final Method spanSize, init, setStateImmediately, onStateChanged, onRecycle;
@@ -74,6 +74,8 @@ final class NativeTile implements TileSource {
             spans = spanCache.getField("INSTANCE").get(null);
             spanSize = spanCache.getMethod("spanSize", int.class, int.class);
             Class<?> base = loader.loadClass(ui + "OplusQSResizeableTileView");
+            // ColorOS 的白色图标圆盘：原生2×1/2×2里只有这个子View负责主点击（开/关）。
+            toggleCircle = base.getMethod("getLeftView");
             Class<?> iconType = loader.loadClass("com.android.systemui.plugins.qs.QSIconView");
             Class<?> labelType = loader.loadClass(ui + "QsLabelView");
             Class<?> iconClass = loader.loadClass(ui + "OplusQSIconView");
@@ -212,6 +214,13 @@ final class NativeTile implements TileSource {
     }
     @Override public boolean nativeTouch(TileLayout.Span span) { return true; }
     @Override public View resizeContent(View view) { return api.resizeContent(view); }
+    View toggleCircle(View renderer) {
+        try {
+            return (View) api.toggleCircle.invoke(renderer);
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            return null;
+        }
+    }
 
     boolean isThreeStageRinger() { return threeStageRinger; }
 
@@ -379,7 +388,20 @@ final class NativeTile implements TileSource {
 
     @Override public void click(View view) { invoke(api.click, view); }
     @Override public void longClick(View view) { invoke(api.longClick, view); }
-    @Override public void secondaryClick(View view) { invoke(api.secondaryClick, view); }
+    /**
+     * ColorOS 原生 OplusQSResizeableTileView 的二级点击固定调用 tile.secondaryClick(null)；
+     * 传非空 Expandable 给某些磁贴（如蓝牙 inline detail）会带上启动动画锚点并顺带触发
+     * 开关状态，违背“点主体只打开二级页、不切换磁贴”。保留 view==null 的原生调用语义。
+     */
+    @Override public void secondaryClick(View view) {
+        try {
+            Object expandable = view == null ? null
+                    : api.fromView.invoke(api.expandableFactory, view);
+            api.secondaryClick.invoke(tile, expandable);
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            Log.w(ControlCentreModule.TAG, "System tile secondary action failed", error);
+        }
+    }
 
     private void invoke(Method action, View view) {
         try {
