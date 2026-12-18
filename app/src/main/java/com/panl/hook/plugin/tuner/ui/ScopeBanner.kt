@@ -30,7 +30,13 @@ import com.panl.pui.rememberStatusBarHeight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** 顶部提示条：作用域未勾选 / 未优化 / 需要重启。 */
+/**
+ * 顶部提示条：仅在作用域明确未勾选、模块未启用或作用域未优化时提示。
+ *
+ * “无法确认作用域状态”（未取到 root/心跳）和“APP 未重启”（仅需重启）不再显示：
+ * 这两类提示对已经可正常使用的页面只是噪音，且各子页顶部反复出现会挤占内容空间。
+ * 保留的三种状态都是需要用户实际处理、否则功能无法生效的明确问题。
+ */
 @Composable
 fun ScopeBanner(page: String, inline: Boolean = false) {
     val ctx = LocalContext.current
@@ -41,7 +47,11 @@ fun ScopeBanner(page: String, inline: Boolean = false) {
         state = withContext(Dispatchers.IO) { ScopeGate.stateFor(ctx.applicationContext, page) }
     }
     val current = state
-    if (current == null || current == ScopeGate.State.READY) return
+    if (current == null
+        || current == ScopeGate.State.READY
+        || current == ScopeGate.State.UNKNOWN
+        || current == ScopeGate.State.NEED_REBOOT
+    ) return
 
     val (title, detail, tint) = when (current) {
         ScopeGate.State.NOT_SCOPED -> Triple(
@@ -59,16 +69,7 @@ fun ScopeBanner(page: String, inline: Boolean = false) {
             "在设置页点「重新优化作用域」，完成后重启/软重启手机",
             Color(0xFFA15C00)
         )
-        ScopeGate.State.UNKNOWN -> Triple(
-            "无法确认作用域状态",
-            "未取得 root 或心跳，仍可先配置功能；若开启后不生效，请在 LSPosed 中确认已勾选本模块并重启对应应用/手机",
-            Color(0xFFA15C00)
-        )
-        else -> Triple(
-            "APP 未重启",
-            "作用域已就绪，重启/软重启一次后本页功能才会真正生效",
-            Color(0xFFA15C00)
-        )
+        else -> return
     }
 
     Row(
