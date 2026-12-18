@@ -2,6 +2,7 @@ package com.panl.hook.plugin.tuner.legacy;
 
 import android.content.ContentResolver;
 import android.content.Context;
+import android.app.KeyguardManager;
 import android.graphics.Paint;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -85,9 +86,11 @@ public final class LegacyBlurHook {
         n += hookFeatureOption(cl);
         n += hookPanelFractions(cl);
         n += hookQsManagerState(cl);
+        n += hookLockscreenReset(cl);
         n += hookCarrierTextColor();
         n += hookGaussBlur(cl);
         n += hookMaterialColorSupport(cl);
+        n += hookNotificationBlurType(cl);
         n += hookMixColorTile(cl);
         n += hookAutoBlurDrawable(cl);
         n += hookPlatformBlur(cl);
@@ -145,6 +148,7 @@ public final class LegacyBlurHook {
     }
 
     private static void onNotifyFraction(float fraction) {
+        if (resetIfKeyguardLocked()) return;
         boolean showing = fraction > 0.01f;
         int old = sPanelMode;
         if (showing) {
@@ -161,6 +165,7 @@ public final class LegacyBlurHook {
     }
 
     private static void onQsFraction(float fraction) {
+        if (resetIfKeyguardLocked()) return;
         boolean showing = fraction > 0.01f;
         int old = sPanelMode;
         if (showing) {
@@ -221,6 +226,7 @@ public final class LegacyBlurHook {
     }
 
     private static void onQsVisibility(boolean visible) {
+        if (resetIfKeyguardLocked()) return;
         int old = sPanelMode;
         if (visible) {
             sPanelMode = MODE_CONTROL_CENTER;
@@ -231,6 +237,73 @@ public final class LegacyBlurHook {
             sCfgAt = -10000L;
             applyGaussField();
             log("qsVisible=" + visible + " panel " + modeName(old) + " -> " + modeName(sPanelMode));
+        }
+    }
+
+    private static volatile KeyguardManager sKeyguardManager;
+
+    /** 锁屏/AOD 是系统高斯与壁纸的主场，旧芯片开关只允许干预解锁后的通知页/控制中心。 */
+    private static boolean isKeyguardLocked(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            KeyguardManager km = sKeyguardManager;
+            if (km == null) {
+                km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+                sKeyguardManager = km;
+            }
+            return km != null && km.isKeyguardLocked();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * 面板展开后直接熄屏/锁屏时，动画比例回调可能不再归零。这里把页面状态复位，
+     * 恢复系统原始高斯字段；返回 true 表示当前是锁屏，调用方不得再记录页面状态。
+     */
+    private static boolean resetIfKeyguardLocked() {
+        Context ctx = applicationContext();
+        if (ctx == null || !isKeyguardLocked(ctx)) return false;
+        int old = sPanelMode;
+        sPanelMode = MODE_UNKNOWN;
+        sCfgAt = -10000L;
+        applyGaussField();
+        if (old != MODE_UNKNOWN) {
+            log("lockscreen: reset panel " + modeName(old) + " -> unknown");
+        }
+        return true;
+    }
+
+    /**
+     * 有些离开面板的路径（熄屏、锁屏、AOD）不会调用面板比例回调。ScrimController
+     * 每次进入锁屏/更新高斯状态都会走 handleGaussBlur；在它读取高斯字段前先复位，
+     * 确保前两项/第三项都不会把解锁后的面板状态带到锁屏壁纸。
+     */
+    private static int hookLockscreenReset(ClassLoader cl) {
+        try {
+            Class<?> sc = Class.forName(
+                    "com.oplus.systemui.statusbar.phone.ScrimControllerExImp", false, cl);
+            Class<?> state = Class.forName(
+                    "com.android.systemui.statusbar.phone.ScrimState", false, cl);
+            Method m = declared(sc, "handleGaussBlur", state, boolean.class, float.class);
+            if (m == null) {
+                log("handleGaussBlur not found for lockscreen guard");
+                return 0;
+            }
+            XposedBridge.hookMethod(m, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        resetIfKeyguardLocked();
+                    } catch (Throwable t) {
+                        log("lockscreen reset failed: " + t);
+                    }
+                }
+            });
+            return 1;
+        } catch (Throwable t) {
+            log("hookLockscreenReset failed: " + t);
+            return 0;
         }
     }
 
@@ -286,10 +359,11 @@ public final class LegacyBlurHook {
                     return;
                 }
                 refreshFlags(ctx);
-                if (sDisableMaterialTint) {
-                    // 材质样式（通知卡片取色/逐卡片模糊层）在 SystemUI 启动时就已创建并缓存；
-                    // 开启此开关后需重载 SystemUI 才按无材质样式重建。切换由 App 的材质开关负责。
-                    want = true;
+                // 第三项材质开关不再常驻修改这个全局字段：它也被锁屏/前景 Scrim 读取，
+                // 常驻 true 会把锁屏高斯与壁纸一起压掉。通知卡的逐卡片模糊改由
+                // hookNotificationBlurType 在 ViewBlurManager 处精确处理。
+                if (isKeyguardLocked(ctx)) {
+                    want = sOriginalGaussDisabled;
                 } else if (mode == MODE_NOTIFICATION) {
                     want = sDisableNotification;
                 } else if (mode == MODE_CONTROL_CENTER) {
@@ -341,6 +415,60 @@ public final class LegacyBlurHook {
         } catch (Throwable t) {
             log("hookGaussBlur failed: " + t);
             return 0;
+        }
+    }
+
+    private static volatile Object sBlurTypeNon;
+    private static volatile boolean sBlurTypeLookupFailed;
+    private static volatile ClassLoader sHostClassLoader;
+
+    /**
+     * 第三项不再常驻把全局 isGaussBlurDisabled 置 true（锁屏 Scrim/壁纸也读它）。
+     * 通知卡片自己的逐卡片高斯在 ViewBlurManager.decideBlurType 里单独关掉：
+     * 只把返回类型降为 BlurTypeNon，不碰锁屏 Scrim、壁纸或控制中心其它 drawable。
+     * 该开关本身要求重启 SystemUI，因此 Hook 安装后新建的卡片代理都会走此分支。
+     */
+    private static int hookNotificationBlurType(ClassLoader cl) {
+        try {
+            sHostClassLoader = cl;
+            Class<?> vm = Class.forName(
+                    "com.oplus.systemui.notification.blur.ViewBlurManager", false, cl);
+            Method decide = vm.getDeclaredMethod("decideBlurType");
+            XposedBridge.hookMethod(decide, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        if (!isMaterialTintOff(applicationContext())) return;
+                        Object non = blurTypeNon();
+                        if (non != null) param.setResult(non);
+                    } catch (Throwable t) {
+                        log("notification blur type guard failed: " + t);
+                    }
+                }
+            });
+            return 1;
+        } catch (Throwable t) {
+            log("hookNotificationBlurType failed: " + t);
+            return 0;
+        }
+    }
+
+    private static Object blurTypeNon() {
+        Object value = sBlurTypeNon;
+        if (value != null || sBlurTypeLookupFailed) return value;
+        try {
+            Class<?> c = Class.forName(
+                    "com.oplusos.systemui.common.blurability.ViewBlurProxy$BlurType$BlurTypeNon",
+                    false, sHostClassLoader);
+            Field f = c.getDeclaredField("INSTANCE");
+            f.setAccessible(true);
+            value = f.get(null);
+            sBlurTypeNon = value;
+            return value;
+        } catch (Throwable t) {
+            sBlurTypeLookupFailed = true;
+            log("BlurTypeNon unavailable: " + t);
+            return null;
         }
     }
 
@@ -453,9 +581,10 @@ public final class LegacyBlurHook {
                 protected void beforeHookedMethod(MethodHookParam param) {
                     try {
                         if (!isMaterialTintOff(applicationContext())
+                                || isKeyguardLocked(applicationContext())
                                 || param.args == null || param.args.length < 1
                                 || !(param.args[0] instanceof android.graphics.Canvas)) {
-                            return;
+            return;
                         }
                         android.graphics.Canvas canvas = (android.graphics.Canvas) param.args[0];
                         Object pathObj = XposedHelpers.callMethod(param.thisObject, "getPath");
@@ -607,6 +736,7 @@ public final class LegacyBlurHook {
                 protected void beforeHookedMethod(MethodHookParam param) {
                     try {
                         if (!isMaterialTintOff(applicationContext())
+                                || isKeyguardLocked(applicationContext())
                                 || param.args == null || param.args.length < 1
                                 || !(param.args[0] instanceof android.graphics.Canvas)
                                 || !(param.thisObject instanceof android.graphics.drawable.Drawable)) {
@@ -751,6 +881,9 @@ public final class LegacyBlurHook {
             return false;
         }
         refreshFlags(ctx);
+        if (isKeyguardLocked(ctx)) {
+            return false;
+        }
         boolean notif = sDisableNotification;
         boolean control = sDisableControlCenter;
         int mode = sPanelMode;

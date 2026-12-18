@@ -42,6 +42,7 @@
 - 开启「关闭控制中心模糊」时，只在控制中心页展开期间关闭同类实时背景模糊；通知页保持原效果。两项都开启则两页都关闭。
 - 第三项通过 `NotificationMaterialColorModeController` / `NotificationMaterialColorExImpl.isSupported` 让通知卡片使用普通颜色模式；同时 hook 控制中心的 `MixColorTileDrawable`、无 `MixColorTileDrawable` 的小磁贴以及亮度/音量滑块 `AutoBlurDrawable`，跳过各自逐组件实时高斯并按当前激活/未激活状态画不透明的中性灰底。未激活使用深灰、激活使用浅灰，避免白色图标/文字失去对比。亮色主题下系统原生无高斯回退会把面板底色退成浅灰，所以第三项还会把展开态的面板背景固定为高对比深灰，并将原本为深色的运营商标题改为次级浅灰；通知卡片在亮色主题下为浅色卡片 + 深色正文。
 - 材质/逐卡片高斯在 SystemUI 启动时就已创建并缓存，因此**第三项切换后需要重启 SystemUI 或手机**才生效，界面和说明均有提示；前两项仍即时生效。第三项关闭并重启后会恢复系统原材质。关闭后通知卡片/磁贴/滑块上的实时高斯、彩色半透明取色和模糊光斑均被替换为纯色底。
+- **锁屏壁纸隔离**：第三项不再在 SystemUI 启动时全局常驻修改 `NotificationFeatureOption.isGaussBlurDisabled`（锁屏 Scrim/壁纸路径也读取它，曾导致锁屏壁纸被纯色 Scrim 覆盖）；通知卡片逐卡片高斯改为仅在 `ViewBlurManager.decideBlurType` 返回值处降级为 `BlurTypeNon`。同时增加 `KeyguardManager.isKeyguardLocked()` 门禁与 `ScrimControllerExImp.handleGaussBlur` 锁屏复位：锁屏/AOD 期间不记录通知/控制中心展开态、不重绘锁屏 Scrim、不套用磁贴/滑块纯色替换，离开面板直接熄屏也会把高斯字段恢复系统原值。亮/暗主题下锁屏壁纸、锁屏通知和面板去模糊可同时正常。
 - 离开对应页面后恢复系统原始模糊判定，不修改系统属性、壁纸或系统文件。该功能已在 **一加 8 Pro（IN2023，Android 17 / ColorOS V17.0.1，SystemUI 17.99.02）** 上通过实机通知页、控制中心与重启 SystemUI 回归。
 - 实现依赖 ColorOS 17 的 `PlatformBlurManagerImpl`、`OplusSeparateNotificationAndQSManager`、`GaussBlurUtils`、`NotificationFeatureOption`、`NotificationMaterialColorModeController`、`MixColorTileDrawable`、`AutoBlurDrawable` 私有实现，仅保证在该验证环境有效；其它 ColorOS 版本或其它一加机型可能因类名/资源 id/流程变化无效或配色不同。
 - 对应设置键：`fct_oldchip_disable_notification_blur`、`fct_oldchip_disable_control_center_blur`、`fct_oldchip_disable_material_tint`。
