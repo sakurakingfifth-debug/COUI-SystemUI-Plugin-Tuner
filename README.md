@@ -31,7 +31,7 @@
 
 ### 旧芯片专场（通知/控制中心/锁屏控件去模糊与材质优化）
 
-打开 **功能 → 旧芯片专场**（位于「振动」与「杂项」之间），有六个独立开关：
+打开 **功能 → 旧芯片专场**（位于「振动」与「杂项」之间），有七个独立开关：
 
 - **关闭通知界面模糊**
 - **关闭控制中心模糊**
@@ -39,8 +39,9 @@
 - **关闭锁屏控件模糊**（锁屏时钟下方四个即时小组件、底部手电筒与相机快捷按钮的实时模糊底换成对应纯色）
 - **关闭负一屏背景模糊**（ColorOS 速览 / 负一屏的实时壁纸模糊背景改成与通知中心相同的预渲染压暗高斯静态壁纸，保留卡片、列表、滚动与窗口进出动画）
 - **关闭桌面抽屉背景模糊**（系统桌面上滑应用抽屉的实时壁纸模糊背景改成同一套预渲染压暗高斯静态壁纸，保留应用图标、搜索、列表滚动与进出动画）
+- **解除视频应用 60Hz 限帧**（关闭 ColorOS OSIE 动态插帧/SDR→HDR 视频增强，解除其在 B 站等视频应用内主动请求的 60Hz 策略，恢复应用请求的 120Hz）
 
-- 六个开关**第一次使用默认关闭**；在用户第一次手动开启前，不写入对应设置键，也不会把默认关闭当成已记忆的选择。首次成功开启后才写入 1，之后正常记忆 0/1。写入失败仍由统一机制回滚并提示。
+- 七个开关**第一次使用默认关闭**；在用户第一次手动开启前，不写入对应设置键，也不会把默认关闭当成已记忆的选择。首次成功开启后才写入 1，之后正常记忆 0/1。写入失败仍由统一机制回滚并提示。
 - 开启「关闭通知界面模糊」时，只在下拉通知页展开期间关闭 NotificationShade 通知页的实时高斯模糊及相关材质模糊判定，并把该页整屏背景替换为静态预渲染壁纸（见下方）；控制中心仍保持原效果。开启「关闭控制中心模糊」时只在控制中心页做同样处理，通知页保持原效果。两项都开启则两页都替换；两项都关闭时系统原动态模糊不变。
 - **静态壁纸背景（`legacy/StaticWallpaperBackground.java`）**：读取 `WallpaperManager.FLAG_SYSTEM` 当前桌面壁纸（当前实机为 `wallpaper` 文件，解码抽样360×792），先线性压暗到69.3%，再在低分辨率缓存图上做真正的可分离高斯卷积（σ相对1440宽屏约210px，120宽缓存上σ=17.5、半径53），结果缓存为120×264、126,720字节的不透明 `Bitmap`。展开通知/控制中心时 `ScrimView` 的 `AutoBlurDrawable` 路径直接跳过原动态绘制，只把这张现成位图双线性放大铺满屏幕；每帧没有高斯、RenderEffect、BlurDrawable或动态取景。只画 `behind_scrim` 的底图，`front_scrim` 的重复动态覆层直接跳过，减少一次整屏采样/混合；`notifications_scrim` 的状态栏渐变原样保留。仅第一/第二项单独开启时，系统先走了普通回退 Scrim 的路径由 `ScrimView.onDraw` Hook 覆盖为同一静态图，未选页面与锁屏/AOD仍原样。
 - **预加载、缓存与失效性能**：`refreshFlags` 首次拿到可用 SystemUI Context 时就让后台 `HandlerThread`（后台优先级）异步生成，不等用户展开面板才计算。实测冷启动一次生成约0.3秒且发生在启动后台，非展开时；热重建（收到 `ACTION_WALLPAPER_CHANGED`）约56ms，缓存未就绪才短暂回退深灰并自动失效重绘。相比最初240×528缓存（约1秒生成、506,880字节），最终像素量降4倍、卷积抽头从211降到107，绘制只开双线性过滤、关闭每帧抖动与alpha混合，并复用目标矩形。缓存是静态低频渐变，实机截图与参考背景的平均绝对通道误差仅约0.65/255；壁纸变化会清空旧缓存并重新生成，不动态逐帧模糊。
@@ -54,9 +55,11 @@
 - **第六项系统桌面应用抽屉具体实现**：ColorOS 系统桌面进程是 `com.android.launcher`（本模块原本已在该进程作用域，原有 StackHaptic Hook 保留）。反编译并运行时探针确认抽屉背景实际由 View `ur7`（类 `defpackage.ur7`，日志名 `OplusStaticBlurView`，全屏 1440×3168）承载：它实现 `fs0`，从壁纸模糊服务接收动态生成的 `Bitmap` 对，再通过 `rr7`/`sr7` 异步设置 `BitmapDrawable` 和主题前景遮罩；展开时由过渡控制器调整它的 alpha。模块只在第六键为1时：Hook `ur7.onBlurBitmapChanged(Bitmap,Bitmap,boolean)` 直接跳过动态位图应用，清除 `ur7` 前景遮罩，把背景换成自有 `StaticWallpaperDrawable`（同样调用 `StaticWallpaperBackground.draw`，同一份读取 FLAG_SYSTEM→压暗69.3%→CPU可分离高斯σ≈210px→120×264/126,720字节缓存→双线性静态绘制）。不触碰应用列表、图标、搜索、排序、点击、滚动和 alpha 动画。
 - 第六项资源与恢复：桌面进程只在键为1时后台预渲染；先得到统一的124KB、120×264静态小缓存（实测冷生成约0.2–0.35秒），再把小缓存**一次性**放大成1440×3168的全屏显示位图（ARGB_8888、18,247,680字节≈17.4MiB，后台实测约0.09–0.13秒）并接管现有 `ur7`。设置观察者在 UI 开启后立即启动生成并接管；重启键1时在桌面进程启动阶段完成两张缓存，用户展开抽屉时已经可以直接1:1绘制。默认键0/缺失时不做任何预渲染或替换，原动态 `BitmapDrawable` 路径不变。开启后重新打开抽屉生效；运行中的桌面进程在键1→0后保留静态背景，重启桌面进程或手机后恢复系统原动态背景。亮/暗主题都验证，滚动应用列表背景保持静态。界面与提示已写明。与第五项/其它五项完全独立。
 - **第六项滚动性能修复**：首版把120×264小缓存放到全屏 `ur7` 的自定义 Drawable 中，由launcher滚动重绘时每帧执行整屏双线性放大；同时 `Drawable.getBounds()` 每帧复制Rect、共享 `StaticWallpaperBackground.draw` 每帧 `new WeakReference(owner)`，还带save/clip/restore命令，导致明显滚动卡顿。修复后桌面进程在后台预派生与屏幕同尺寸的显示位图，热路径只做**零分配、无滤波、1:1不透明位图直绘**；不再调用getBounds/小图缩放/new对象。共享底层对sLastScrim也改为仅owner变化才替换（顺带减少通知/负一屏绘制分配）。壁纸变化时先继续显示旧显示缓存，待新小缓存发布后后台重建再替换，不阻塞界面。`onBlurBitmapChanged` 是壁纸服务后台线程回调，View替换已明确post到主线程，消除首版偶发 `CalledFromWrongThreadException`。显示位图只在第六项开启的launcher进程持有；通知/控制中心/负一屏小缓存仍各124KB，不使用这份显示位图。
+- **第七项为什么能解除 B 站 60Hz**：实机 ColorOS 17 日志证明 B 站窗口请求的其实是 120Hz，系统的用户峰值/最低刷新率设置也都是120；真正压过它的是 `OplusFeatureMEMC_PW`。当安全设置 `osie_motion_fluency_switch=1`（MEMC 动态插帧）或 `osie_video_display_switch=1`（视频显示增强/SDR2HDR）任一开启时，进入 B 站约400ms后 handler 仍发送1001，调用 `setEnterScreenFrameRate` → `requestMemcRefreshRate(true, rate=2)`；日志显示 `rate: 120; mMemcMode:0`，因当前是 QHD 1440p（`getScreenResolution()==3`）无法进入 fullspeed 120 分支，就固定请求面板60Hz，`PRIORITY_MEMC` 覆盖 `PRIORITY_WINDOW_REQUEST=120`。仅关动态插帧或仅关视频显示增强一项都不够，必须两项均为0；两项都关后系统 `x7p bypass PW` / `requestMemcRefreshRate(open=false)`，B 站在不重启应用、不强制设置 `min_refresh_rate` 的情况下立即回到物理120Hz，日志为 `mSdr2hdrEnable=false, mMemcEnable=false`。
+- 第七项实现：新记忆键 `fct_oldchip_bypass_video_refresh_limit` 仅在 UI 操作时写。开启时先在统一串行写线程把 `Settings.Secure` 的 `osie_motion_fluency_switch`、`osie_video_display_switch` 写0并回读，确认后才把记忆键写1；关闭时把两项恢复本次开启前的系统值（原厂/本机初始为1）回读，再写记忆键0。任一步失败会回滚两项系统值并让开关回弹，记忆键保持原状。首次键缺失/默认关闭不改写任何 OSIE 设置，B 站仍是系统原60Hz限帧；首次UI开启才写记忆键1。切换即时生效（B 站已在后台也立即解除；关闭后重新进入视频应用恢复原策略）。代价是这两项为全局视频增强，开启开关会全局关闭 MEMC 动态插帧与 SDR2HDR，不止影响 B 站；不改刷新率峰值/最低值、不改屏幕分辨率、不改系统APK/属性，也不涉及模块 Hook。设备实测默认缺键60Hz → UI开 key7=1/两项0后活动物理模式120Hz → UI关 key7=0/两项1后恢复60Hz → 再开并重启后 key7=1/两项0持续，B 站120Hz。
 - 离开对应页面后恢复系统原始模糊判定，不修改系统属性、壁纸或系统文件。该功能已在 **一加 8 Pro（IN2023，Android 17 / ColorOS V17.0.1，SystemUI 17.99.02）** 上通过实机通知页、控制中心、锁屏（亮/暗）与重启回归。
 - 实现依赖 ColorOS 17 的 `PlatformBlurManagerImpl`、`OplusSeparateNotificationAndQSManager`、`GaussBlurUtils`、`NotificationFeatureOption`、`NotificationMaterialColorModeController`、`MixColorTileDrawable`、`AutoBlurDrawable`、`KeyguardStyleWidget` 的 HAPJS `BlurDrawable`、`KeyguardClockBase` 的 `OplusLaunchableImageView`、速览进程的 `rv.h`/`mv.h`/`mv.o`/`rv.k` 以及 OplusLauncher 的混淆类 `ur7`/`rr7`/`sr7` 等私有实现，仅保证在该验证环境有效；其它 ColorOS 版本或其它一加机型可能因类名/资源 id/流程变化无效或配色不同。
-- 对应设置键：`fct_oldchip_disable_notification_blur`、`fct_oldchip_disable_control_center_blur`、`fct_oldchip_disable_material_tint`、`fct_oldchip_disable_lockscreen_widget_blur`、`fct_oldchip_disable_assistant_blur`、`fct_oldchip_disable_app_drawer_blur`。
+- 对应设置键：`fct_oldchip_disable_notification_blur`、`fct_oldchip_disable_control_center_blur`、`fct_oldchip_disable_material_tint`、`fct_oldchip_disable_lockscreen_widget_blur`、`fct_oldchip_disable_assistant_blur`、`fct_oldchip_disable_app_drawer_blur`、`fct_oldchip_bypass_video_refresh_limit`（第七项同时联动 Secure 的 `osie_motion_fluency_switch`、`osie_video_display_switch`）。
 
 ## 设置、权限与生效
 

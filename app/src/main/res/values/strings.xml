@@ -186,7 +186,7 @@
     <string name="haptic_notify">通知强度</string>
     <string name="haptic_ring">铃声强度</string>
     <string name="entry_oldchip">旧芯片专场</string>
-    <string name="sub_entry_oldchip">按页关闭实时模糊并改用静态壁纸底，可选关闭材质着色、锁屏控件、负一屏与桌面抽屉背景模糊</string>
+    <string name="sub_entry_oldchip">按页关闭实时模糊并改用静态壁纸底，可选关闭材质着色、锁屏控件、负一屏、抽屉模糊与视频60Hz限帧</string>
     <string name="lbl_oldchip_notification_blur_off">关闭通知界面模糊</string>
     <string name="sub_oldchip_notification_blur_off">关闭通知下拉的实时模糊，改用预渲染的压暗模糊壁纸静态背景，减轻旧芯片 GPU 负担</string>
     <string name="lbl_oldchip_control_center_blur_off">关闭控制中心模糊</string>
@@ -199,5 +199,7 @@
     <string name="sub_oldchip_assistant_screen_blur_off">把速览（负一屏）的实时壁纸模糊背景换成预渲染的压暗高斯静态壁纸，保留卡片与滚动；开启后重新打开负一屏生效，关闭后需重启速览进程或手机恢复原动态背景</string>
     <string name="lbl_oldchip_app_drawer_blur_off">关闭桌面抽屉背景模糊</string>
     <string name="sub_oldchip_app_drawer_blur_off">把系统桌面上滑应用抽屉的实时壁纸模糊背景换成预渲染的压暗高斯静态壁纸，保留应用图标、搜索与滚动；开启后重新打开抽屉生效，关闭后需重启桌面或手机恢复原动态背景</string>
-    <string name="hint_oldchip_blur_switches">六个开关默认关闭；首次手动开启后才会记住之后的开关状态。前两项在重新下拉通知或打开控制中心后生效；第三、四项切换后需重启系统界面或手机重建材质；第五项开启后重新打开负一屏生效，关闭后需重启速览进程或手机恢复原动态效果；第六项开启后重新打开抽屉生效，关闭后需重启桌面或手机恢复原动态效果。</string>
+    <string name="lbl_oldchip_video_refresh_bypass">解除视频应用 60Hz 限帧</string>
+    <string name="sub_oldchip_video_refresh_bypass">ColorOS 的 OSIE 视频动态插帧和 SDR→HDR 增强会在进入 B 站等视频应用后主动请求 60Hz，压过应用自身的高刷请求。开启后关闭这两项系统视频增强，恢复应用可用的最高 120Hz；代价是全局关闭动态插帧与视频显示增强，不止影响 B 站。关闭开关会恢复系统原视频增强设置。</string>
+    <string name="hint_oldchip_blur_switches">七个开关默认关闭；首次手动开启后才会记住之后的开关状态。前两项在重新下拉通知或打开控制中心后生效；第三、四项切换后需重启系统界面或手机重建材质；第五项开启后重新打开负一屏生效，关闭后需重启速览进程或手机恢复原动态效果；第六项开启后重新打开抽屉生效，关闭后需重启桌面或手机恢复原动态效果；第七项直接切换系统视频增强设置，开启或关闭都即时生效。</string>
 </resources>

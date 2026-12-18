@@ -34,6 +34,13 @@ public final class Const {
     /** 旧芯片专场第六项：关闭系统桌面上滑应用抽屉的动态壁纸模糊，改用静态压暗高斯壁纸。 */
     public static final String K_OLDCHIP_APP_DRAWER_BLUR_OFF =
             "fct_oldchip_disable_app_drawer_blur";
+    /** 旧芯片专场第七项：关闭 ColorOS OSIE 视频增强，解除其在视频应用内主动请求的60Hz限帧。 */
+    public static final String K_OLDCHIP_VIDEO_REFRESH_BYPASS =
+            "fct_oldchip_bypass_video_refresh_limit";
+    /** ColorOS OSIE 动态插帧（MEMC）开关；原厂默认1。 */
+    public static final String K_COLOROS_OSIE_MOTION_FLUENCY_SWITCH = "osie_motion_fluency_switch";
+    /** ColorOS OSIE 视频显示增强（内核日志中对应 SDR2HDR）；原厂默认1。 */
+    public static final String K_COLOROS_OSIE_VIDEO_DISPLAY_SWITCH = "osie_video_display_switch";
 
     public static final int DEF_OPACITY = 100;
     public static final int DEF_BLUR = 100;
