@@ -43,6 +43,9 @@ import java.util.function.Predicate;
 final class TileGrid extends ViewGroup {
     private static final int LANDSCAPE_COLUMNS = 8;
     private static final int LANDSCAPE_ROWS_PER_PAGE = 4;
+    /** 800dp 级大屏在横屏会进入更窄的居中面板，此时改用 6×3 避免 8×4 把单元压得过小。 */
+    private static final int CONSTRAINED_LANDSCAPE_COLUMNS = 6;
+    private static final int CONSTRAINED_LANDSCAPE_ROWS_PER_PAGE = 3;
     private static final Typeface LABEL_FONT = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private static final int RESIZE_ACTION = View.generateViewId();
     private static final int REMOVE_ACTION = View.generateViewId();
@@ -81,6 +84,8 @@ final class TileGrid extends ViewGroup {
     /** 横屏时用同一批磁贴重新排成8列，不改/不回写竖屏保存的4列坐标。 */
     private boolean orientationReady;
     private boolean landscapeMode;
+    private int landscapeColumns = LANDSCAPE_COLUMNS;
+    private int landscapeRowsPerPage = LANDSCAPE_ROWS_PER_PAGE;
     private final Map<String, TileLayout.Cell> portraitCells = new LinkedHashMap<>();
     /** 下一轮提交时忽略已存位置，按顺序重新紧凑排列（删磁贴后补位用） */
     private boolean compactNext;
@@ -248,7 +253,7 @@ final class TileGrid extends ViewGroup {
         showLabels = enabled;
         // 每页 8 行 ↔ 7 行：磁贴的 (列,行) 不动，只是分页边界变了，
         // 所以用户原来的排列不会被打乱，也不会写回 preferences
-        TileLayout.rowsPerPage = landscapeMode ? LANDSCAPE_ROWS_PER_PAGE : portraitRowsPerPage();
+        TileLayout.rowsPerPage = landscapeMode ? landscapeRowsPerPage : portraitRowsPerPage();
         for (TileView view : tiles.values()) {
             view.caption.invalidate();
         }
@@ -301,9 +306,18 @@ final class TileGrid extends ViewGroup {
         int width = MeasureSpec.getSize(widthSpec);
         int height = MeasureSpec.getSize(heightSpec);
         boolean landscape = width > height;
-        if (!orientationReady || landscape != landscapeMode) {
+        // 部分 800dp 宽的大屏机型（如 PLQ110，2800×1272/560dpi）在横屏仍由系统
+        // 给一个居中的窄 Panel；若按整屏宽度假定8列×4行，单元会从约200px缩到约118px，
+        // 原生磁贴内容和外框便相互挤压重叠。只对明显窄于根窗口的横屏容器改用6×3，
+        // 常规全面屏横屏（约2548×1055px）仍保持8×4。
+        int rootWidth = getRootView().getWidth();
+        boolean constrained = landscape && rootWidth > 0 && width * 4 < rootWidth * 3;
+        int wantedColumns = constrained ? CONSTRAINED_LANDSCAPE_COLUMNS : LANDSCAPE_COLUMNS;
+        int wantedRows = constrained ? CONSTRAINED_LANDSCAPE_ROWS_PER_PAGE : LANDSCAPE_ROWS_PER_PAGE;
+        if (!orientationReady || landscape != landscapeMode
+                || landscape && (TileLayout.COLUMNS != wantedColumns || TileLayout.rowsPerPage != wantedRows)) {
             orientationReady = true;
-            if (landscape) enterLandscape(); else enterPortrait();
+            if (landscape) enterLandscape(wantedColumns, wantedRows); else enterPortrait();
         }
         int panelWidth = getParent() instanceof Pager pager ? pager.panelWidth() : width;
         // Cover the full distance a trailing row can move into either outside gutter.
@@ -372,14 +386,16 @@ final class TileGrid extends ViewGroup {
      * 按竖屏视觉顺序（先行后列）重新紧凑排布；特别保留设备空间为4列，避免原生四卡
      * 被强行拉成8列。拖动/缩放后的横屏排布仅当前横屏会话有效，竖屏原排列不覆盖。
      */
-    private void enterLandscape() {
+    private void enterLandscape(int columns, int rows) {
         if (!landscapeMode) {
             portraitCells.clear();
             for (TileView view : views) portraitCells.put(view.source.id(), view.cell);
         }
         landscapeMode = true;
-        TileLayout.COLUMNS = LANDSCAPE_COLUMNS;
-        TileLayout.rowsPerPage = LANDSCAPE_ROWS_PER_PAGE;
+        landscapeColumns = columns;
+        landscapeRowsPerPage = rows;
+        TileLayout.COLUMNS = columns;
+        TileLayout.rowsPerPage = rows;
         cancelGesture();
         List<TileView> ordered = new ArrayList<>(views);
         ordered.sort(java.util.Comparator
