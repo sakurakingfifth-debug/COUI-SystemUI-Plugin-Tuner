@@ -86,6 +86,20 @@ final class TileGrid extends ViewGroup {
     private boolean landscapeMode;
     private int landscapeColumns = LANDSCAPE_COLUMNS;
     private int landscapeRowsPerPage = LANDSCAPE_ROWS_PER_PAGE;
+    /** 方向切换时先隐藏并等待窗口旋转稳定，避免把新方向网格画进旧旋转画布。 */
+    private boolean orientationSettlePending;
+    private boolean pendingLandscape;
+    private int pendingColumns = LANDSCAPE_COLUMNS;
+    private int pendingRows = LANDSCAPE_ROWS_PER_PAGE;
+    private final Runnable settleOrientationChange = () -> {
+        if (!orientationSettlePending) return;
+        orientationSettlePending = false;
+        if (pendingLandscape) enterLandscape(pendingColumns, pendingRows);
+        else enterPortrait();
+        setAlpha(1f);
+        requestLayout();
+        invalidate();
+    };
     private final Map<String, TileLayout.Cell> portraitCells = new LinkedHashMap<>();
     /** 下一轮提交时忽略已存位置，按顺序重新紧凑排列（删磁贴后补位用） */
     private boolean compactNext;
@@ -291,6 +305,8 @@ final class TileGrid extends ViewGroup {
     }
 
     void dispose() {
+        removeCallbacks(settleOrientationChange);
+        orientationSettlePending = false;
         setListening(false);
         if (labelsObserver != null) {
             getContext().getContentResolver().unregisterContentObserver(labelsObserver);
@@ -318,10 +334,24 @@ final class TileGrid extends ViewGroup {
         boolean constrained = landscape && rootWidth > 0 && width * 4 < rootWidth * 3;
         int wantedColumns = constrained ? CONSTRAINED_LANDSCAPE_COLUMNS : LANDSCAPE_COLUMNS;
         int wantedRows = constrained ? CONSTRAINED_LANDSCAPE_ROWS_PER_PAGE : LANDSCAPE_ROWS_PER_PAGE;
-        if (!orientationReady || landscape != landscapeMode
-                || landscape && (TileLayout.COLUMNS != wantedColumns || TileLayout.rowsPerPage != wantedRows)) {
+        if (!orientationReady) {
             orientationReady = true;
             if (landscape) enterLandscape(wantedColumns, wantedRows); else enterPortrait();
+        } else if (landscape != landscapeMode || orientationSettlePending) {
+            // 旋转动画期间 SystemUI 会先以新宽高测量旧窗口，随后才完成显示旋转。
+            // 若此时立刻重排，会看到一整块横屏网格侧着挤进旧画布的瞬间。先隐藏自定义层，
+            // 每次尺寸变化都重置260ms的稳定计时；窗口稳定后一次性重排并恢复显示。
+            if (!orientationSettlePending) {
+                orientationSettlePending = true;
+                setAlpha(0f);
+            }
+            pendingLandscape = landscape;
+            pendingColumns = wantedColumns;
+            pendingRows = wantedRows;
+            removeCallbacks(settleOrientationChange);
+            postDelayed(settleOrientationChange, 260L);
+        } else if (landscape && (TileLayout.COLUMNS != wantedColumns || TileLayout.rowsPerPage != wantedRows)) {
+            enterLandscape(wantedColumns, wantedRows);
         }
         int panelWidth = getParent() instanceof Pager pager ? pager.panelWidth() : width;
         // Cover the full distance a trailing row can move into either outside gutter.
