@@ -26,10 +26,14 @@ internal object UpdateInstaller {
 
     /** 安装包是否声明了 REQUEST_INSTALL_PACKAGES（未声明时打开“安装未知应用”页也无意义）。 */
     fun declaresInstallPermission(context: Context): Boolean = runCatching {
-        context.packageManager.checkPermission(
-            android.Manifest.permission.REQUEST_INSTALL_PACKAGES,
-            context.packageName
-        ) == PackageManager.PERMISSION_GRANTED
+        // REQUEST_INSTALL_PACKAGES 是 app-op 型特殊权限：允许“安装未知应用”之前
+        // checkPermission() 会返回 DENIED，即使已正确写入 Manifest。这里检查清单声明，
+        // 是否已获用户授权则由 canRequestPackageInstalls() 单独判断并引导到系统设置。
+        val info = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS
+        )
+        info.requestedPermissions?.contains(android.Manifest.permission.REQUEST_INSTALL_PACKAGES) == true
     }.getOrDefault(false)
 
     /** 用户是否已允许本应用“安装未知应用”。 */
