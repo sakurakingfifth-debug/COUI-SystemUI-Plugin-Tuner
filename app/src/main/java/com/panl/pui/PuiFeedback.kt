@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import kotlin.math.roundToInt
 
 /*
  * 反馈层：对话框 + 轻提示。
@@ -146,6 +148,57 @@ fun PuiToast(text: String, modifier: Modifier = Modifier) {
             color = if (scheme.onSurface.luminanceSafe() > 0.5f) Color.White else scheme.surface,
             fontWeight = FontWeight.Medium
         )
+    }
+}
+
+/**
+ * 不可误触关闭的进度对话框：用于作用域重新优化这类可能需要数十秒到数分钟的操作。
+ * progress 为 0f..1f 的确定进度；显示实际百分比、当前编译/重启的进程和进度条。
+ */
+@Composable
+fun PuiProgressDialog(title: String, text: String, progress: Float) {
+    val scheme = MaterialTheme.colorScheme
+    val safeProgress = progress.coerceIn(0f, 1f)
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        PuiDialogBlurState.open = true
+        onDispose { PuiDialogBlurState.open = false }
+    }
+    Dialog(
+        onDismissRequest = { },
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        PuiDialogBlur()
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier
+                    .widthIn(max = 320.dp)
+                    .clip(MaterialTheme.shapes.extraLarge)
+                    .background(scheme.surfaceContainerLowest)
+                    .padding(22.dp)
+            ) {
+                Text(title, style = MaterialTheme.typography.headlineSmall, color = scheme.onSurface)
+                Spacer(Modifier.height(8.dp))
+                Text(text, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                Spacer(Modifier.height(18.dp))
+                LinearProgressIndicator(
+                    progress = { safeProgress },
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(MaterialTheme.shapes.small),
+                    color = scheme.primary,
+                    trackColor = scheme.surfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "${(safeProgress * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
     }
 }
 

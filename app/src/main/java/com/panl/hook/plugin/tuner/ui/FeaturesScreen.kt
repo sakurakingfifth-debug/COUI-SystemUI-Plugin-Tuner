@@ -57,6 +57,7 @@ import com.panl.pui.PuiGroup
 import com.panl.pui.PuiIcon
 import com.panl.pui.PuiNavContentPadding
 import com.panl.pui.PuiPageTitle
+import com.panl.pui.PuiProgressDialog
 import com.panl.pui.PuiSearchBar
 import com.panl.pui.PuiSegmentedControl
 import com.panl.pui.PuiSliderRow
@@ -856,6 +857,9 @@ fun SettingsScreen() {
         item {
             Spacer(Modifier.height(20.dp))
             var confirmReopt by remember { mutableStateOf(false) }
+            var reoptRunning by remember { mutableStateOf(false) }
+            var reoptProgress by remember { mutableStateOf(0f) }
+            var reoptStage by remember { mutableStateOf("") }
             var confirmReset by remember { mutableStateOf(false) }
             var confirmSoft by remember { mutableStateOf(false) }
             var confirmReboot by remember { mutableStateOf(false) }
@@ -886,7 +890,26 @@ fun SettingsScreen() {
                     onDismiss = { confirmReopt = false },
                     confirmText = stringResource(R.string.confirm),
                     dismissText = stringResource(R.string.cancel),
-                    onConfirm = { reoptimizeScopes(ctx) }
+                    onConfirm = {
+                        reoptProgress = 0f
+                        reoptStage = "准备重新优化…"
+                        reoptRunning = true
+                        reoptimizeScopes(
+                            ctx,
+                            onProgress = { progress, stage ->
+                                reoptProgress = progress
+                                reoptStage = stage
+                            },
+                            onFinished = { reoptRunning = false }
+                        )
+                    }
+                )
+            }
+            if (reoptRunning) {
+                PuiProgressDialog(
+                    title = stringResource(R.string.reoptimizing),
+                    text = reoptStage,
+                    progress = reoptProgress
                 )
             }
             if (confirmReset) {
@@ -969,13 +992,34 @@ internal fun suExec(cmd: String) {
     }.start()
 }
 
-internal fun reoptimizeScopes(ctx: android.content.Context) {
-    android.widget.Toast.makeText(ctx, R.string.reoptimizing, android.widget.Toast.LENGTH_SHORT).show()
+internal fun reoptimizeScopes(
+    ctx: android.content.Context,
+    onProgress: (Float, String) -> Unit,
+    onFinished: () -> Unit
+) {
+    val main = android.os.Handler(android.os.Looper.getMainLooper())
     Thread {
         var ok = false
+        val compilePackages = listOf("android") + SCOPED_PROCESSES
+        val totalSteps = compilePackages.size + SCOPED_PROCESSES.size
+        var step = 0
+        fun report(stage: String) {
+            val progress = step.toFloat() / totalSteps
+            main.post { onProgress(progress, stage) }
+        }
+        fun friendly(pkg: String) = when (pkg) {
+            "android" -> "系统框架"
+            "com.android.systemui" -> "系统界面"
+            "com.oplus.pscanvas" -> "多窗口"
+            "com.android.launcher" -> "桌面"
+            "com.coloros.assistantscreen" -> "速览/负一屏"
+            else -> pkg
+        }
+        report("准备重新优化…")
         // 「android」= system_server，全景虚拟屏的 hook 就装在这里；
         // 不重新编译它，LSPosed 不会把模块织进去，功能表现为完全没效果
-        for (pkg in listOf("android") + SCOPED_PROCESSES) {
+        for ((index, pkg) in compilePackages.withIndex()) {
+            report("正在编译 ${friendly(pkg)}（${index + 1}/${compilePackages.size}）…")
             try {
                 Runtime.getRuntime()
                     .exec(arrayOf("su", "-c", "cmd package compile -m speed -f $pkg"))
@@ -983,22 +1027,31 @@ internal fun reoptimizeScopes(ctx: android.content.Context) {
                 ok = true
             } catch (_: Throwable) {
             }
+            step++
+            report("已完成 ${friendly(pkg)}（${index + 1}/${compilePackages.size}）")
         }
         if (ok) {
-            for (pkg in SCOPED_PROCESSES) {
+            for ((index, pkg) in SCOPED_PROCESSES.withIndex()) {
+                report("正在重启 ${friendly(pkg)}（${index + 1}/${SCOPED_PROCESSES.size}）…")
                 try {
                     Runtime.getRuntime().exec(arrayOf("su", "-c", "killall $pkg")).waitFor()
                 } catch (_: Throwable) {
                 }
+                step++
+                report("已重启 ${friendly(pkg)}（${index + 1}/${SCOPED_PROCESSES.size}）")
             }
         }
         val done = ok
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
+        main.post {
+            onProgress(1f, if (done) "重新优化完成" else "未获得 root 权限，优化失败")
+        }
+        main.postDelayed({
             android.widget.Toast.makeText(
                 ctx, if (done) R.string.reoptimized else R.string.no_root,
                 android.widget.Toast.LENGTH_SHORT
             ).show()
-        }
+            onFinished()
+        }, 450L)
     }.start()
 }
 
