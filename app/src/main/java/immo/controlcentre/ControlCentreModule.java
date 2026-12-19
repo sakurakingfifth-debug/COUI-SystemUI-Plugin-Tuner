@@ -141,6 +141,7 @@ public final class ControlCentreModule extends Module {
                         Object self = param.thisObject;
                         Object frameValue = frameField.get(self);
                         if (!(frameValue instanceof View frame)) return;
+                        if (!adjustableTilesEnabled(frame)) return;
                         android.view.ViewGroup.LayoutParams raw = frame.getLayoutParams();
                         if (!(raw instanceof android.widget.LinearLayout.LayoutParams lp)) return;
                         int[] target = detailSizeTarget(frame);
@@ -180,6 +181,10 @@ public final class ControlCentreModule extends Module {
 
     private static void resizeViewDialogDetail(View frame) {
         if (frame == null || !frame.isShown()) return;
+        // 二级面板尺寸优化只服务于可调整磁贴网格。关闭该功能时必须让ColorOS走原生
+        // ViewDialog 尺寸/内容；否则原版面板被强制拉到1104×1988（横屏2030×1104），
+        // 原生头尾和列表会超出自身容器，出现空白半透明大卡、标题/按钮消失或内容被裁。
+        if (!adjustableTilesEnabled(frame)) return;
         android.view.ViewGroup.LayoutParams raw = frame.getLayoutParams();
         if (!(raw instanceof android.view.ViewGroup.MarginLayoutParams)) return;
         int[] target = detailSizeTarget(frame);
@@ -190,6 +195,15 @@ public final class ControlCentreModule extends Module {
         XposedBridge.log("[ControlCentreGrid] ViewDialog detail resized "
                 + (target[2] == 1 ? "landscape " : "portrait ") + target[0] + "x" + target[1]
                 + " id=0x" + Integer.toHexString(frame.getId()));
+    }
+
+    private static boolean adjustableTilesEnabled(View anyView) {
+        try {
+            return android.provider.Settings.Global.getInt(anyView.getContext().getContentResolver(),
+                    "fct_cc_enabled", 0) != 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static final WeakHashMap<View, Boolean> sDetailSizeWatchers = new WeakHashMap<>();

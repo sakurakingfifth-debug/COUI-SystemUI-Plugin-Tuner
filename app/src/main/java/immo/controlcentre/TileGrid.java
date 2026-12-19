@@ -206,7 +206,11 @@ final class TileGrid extends ViewGroup {
         compactNext = false;
         lastCount = views.size();
         for (TileView view : views) {
-            sizes.add(view.cell == null ? view.initialSize : view.cell.span());
+            TileLayout.Span requestedSpan = view.cell == null ? view.initialSize : view.cell.span();
+            // 每次都经来源约束校正。设备空间只允许4×1；即使旧会话缓存/布局恢复给了它
+            // 别的尺寸，也会被拉回单行整宽，避免原生四张设备卡塞进小格后互相挤压裁切。
+            TileLayout.Span normalizedSpan = view.source.allowedSize(requestedSpan);
+            sizes.add(normalizedSpan);
             // compact 时全部置空：restore 会按顺序从左上角依次排，空位自然被补上
             positions.add(compact ? null
                     : (view.cell == null ? preferences.position(view.source.id()) : view.cell.position()));
@@ -404,7 +408,8 @@ final class TileGrid extends ViewGroup {
         List<TileLayout.Span> spans = new ArrayList<>();
         List<TileLayout.Position> none = new ArrayList<>();
         for (TileView view : ordered) {
-            TileLayout.Span original = view.cell == null ? view.initialSize : view.cell.span();
+            TileLayout.Span original = view.source.allowedSize(
+                    view.cell == null ? view.initialSize : view.cell.span());
             spans.add(original);
             none.add(null);
         }
