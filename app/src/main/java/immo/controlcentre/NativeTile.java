@@ -292,6 +292,19 @@ final class NativeTile implements TileSource {
             if (state != null) api.onStateChanged.invoke(view, state);
         } catch (ReflectiveOperationException error) {
             Log.w(ControlCentreModule.TAG, "Unable to update the stock tile view", error);
+        } finally {
+            // 大磁贴状态更新（如蓝牙从“已连接”变为仅“开”）会重算原生背景轮廓，偶尔把
+            // 已铺成 2×2/2×1 方卡的 MixColorTileDrawable 还原成 1×1 圆形路径，界面上表现为
+            // 蓝牙大卡变成大圆。只对已由 TileView.onLayout 登记为方卡的 renderer 重新应用
+            // 媒体大卡同一圆角轮廓；小圆磁贴不在此集合里，不受影响。
+            if (squareMaterials.containsKey(view)) {
+                updateSquareMaterial(view, 0f);
+                view.post(() -> {
+                    if (!squareMaterials.containsKey(view)) return;
+                    updateSquareMaterial(view, 0f);
+                    view.invalidate();
+                });
+            }
         }
     }
 
