@@ -185,6 +185,7 @@ public final class ControlCentreModule extends Module {
         // ViewDialog 尺寸/内容；否则原版面板被强制拉到1104×1988（横屏2030×1104），
         // 原生头尾和列表会超出自身容器，出现空白半透明大卡、标题/按钮消失或内容被裁。
         if (!adjustableTilesEnabled(frame)) return;
+        if (isInterconnectDetail(frame)) return;
         android.view.ViewGroup.LayoutParams raw = frame.getLayoutParams();
         if (!(raw instanceof android.view.ViewGroup.MarginLayoutParams)) return;
         int[] target = detailSizeTarget(frame);
@@ -195,6 +196,55 @@ public final class ControlCentreModule extends Module {
         XposedBridge.log("[ControlCentreGrid] ViewDialog detail resized "
                 + (target[2] == 1 ? "landscape " : "portrait ") + target[0] + "x" + target[1]
                 + " id=0x" + Integer.toHexString(frame.getId()));
+    }
+
+    /** OPPO互传详情使用独立的内容/动画，保持系统默认尺寸，其余详情继续用放大布局。 */
+    private static boolean isInterconnectDetail(View frame) {
+        // 互传把原生内容放在 SurfaceView(RemoteViews/内嵌Surface)里；蓝牙、WLAN、
+        // 热点等普通详情是本地TextView/列表，没有SurfaceView。标题文本不在View树中，
+        // 所以必须按内容载体区分，不能等文本扫描。
+        int inlineId = frame.getResources().getIdentifier(
+                "sysui_inline_surfaceview", "id", "com.android.systemui");
+        boolean bySurface = inlineId != 0 && containsViewId(frame, inlineId);
+        // 两类详情底层都用内嵌Surface；区别是互传把整页交给Surface承载，View树里
+        // 除底栏“更多设置”外没有本地文字；蓝牙/WLAN等有标题、设备名、状态等多项本地TextView。
+        return bySurface && countTextViews(frame) <= 3;
+    }
+
+    private static int countTextViews(View view) {
+        int n = view instanceof android.widget.TextView ? 1 : 0;
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) view;
+            for (int i = 0; i < g.getChildCount(); i++) n += countTextViews(g.getChildAt(i));
+        }
+        return n;
+    }
+
+    private static boolean containsViewId(View view, int id) {
+        if (view instanceof android.view.SurfaceView && view.getId() == id) return true;
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++)
+                if (containsViewId(group.getChildAt(i), id)) return true;
+        }
+        return false;
+    }
+
+    private static boolean containsText(View view, String first, String second) {
+        if (view instanceof android.widget.TextView) {
+            CharSequence text = ((android.widget.TextView) view).getText();
+            if (text != null) {
+                String value = text.toString();
+                if (value.contains(first) || second != null && value.contains(second)) return true;
+            }
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (containsText(group.getChildAt(i), first, second)) return true;
+            }
+        }
+        return false;
     }
 
     private static boolean adjustableTilesEnabled(View anyView) {
