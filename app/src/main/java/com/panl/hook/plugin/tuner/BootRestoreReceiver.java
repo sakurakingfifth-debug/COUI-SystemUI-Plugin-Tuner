@@ -28,6 +28,11 @@ public class BootRestoreReceiver extends BroadcastReceiver {
                 } catch (Throwable ignored) {
                 }
             }
+            // 只在用户曾手动开启过对应增强时恢复系统属性；未触碰过的项保持系统原值。
+            try {
+                com.panl.hook.plugin.tuner.feature.FeatureProperties.restore(app);
+            } catch (Throwable ignored) {
+            }
         }, "fct-boot-restore").start();
     }
 }
