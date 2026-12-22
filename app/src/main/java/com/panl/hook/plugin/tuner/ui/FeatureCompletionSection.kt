@@ -72,7 +72,7 @@ internal fun FeatureCompletionSection() {
             )
         }
         Spacer(Modifier.height(12.dp))
-        PuiGroup(title = "系统显示参数（动态生效）") {
+        PuiGroup(title = "系统显示参数") {
             PuiSwitchRow(
                 icon = null,
                 title = stringResource(R.string.lbl_feature_volume_blur),
@@ -153,13 +153,6 @@ internal fun FeatureCompletionSection() {
         Spacer(Modifier.height(12.dp))
         Text(
             stringResource(R.string.feature_restart_tip),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            stringResource(R.string.feature_prop_tip),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp)
