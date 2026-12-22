@@ -25,8 +25,8 @@ public final class FeatureRestore {
     private static void log(String s) { XposedBridge.log(TAG + s); }
     private static boolean enabled(Context c, String key) {
         if (c == null) return true;
-        try { return Settings.Global.getInt(c.getContentResolver(), key, 1) != 0; }
-        catch (Throwable t) { return true; }
+        try { return Settings.Global.getInt(c.getContentResolver(), key, 0) != 0; }
+        catch (Throwable t) { return false; }
     }
     private static Context app() {
         try { return com.panl.hook.plugin.tuner.AppCtx.current(); } catch (Throwable t) { return null; }

@@ -19,13 +19,13 @@ import com.panl.hook.plugin.tuner.R
 import com.panl.pui.PuiGroup
 import com.panl.pui.PuiSwitchRow
 
-/** 从 AodRestore 1.3 合并的特性恢复开关；默认开启，便于升级后直接恢复。 */
+/** 从 AodRestore 合并的特性恢复开关；首次默认关闭，只有用户手动点开后才写入并记忆。 */
 @Composable
 internal fun FeatureCompletionSection() {
     val ctx = LocalContext.current
     val appCtx = ctx.applicationContext
-    val aod = remember { PrefToggleState(Prefs.getInt(ctx, "fct_feature_aod", 1) != 0) }
-    val texture = remember { PrefToggleState(Prefs.getInt(ctx, "fct_feature_texture", 1) != 0) }
+    val aod = remember { PrefToggleState(Prefs.getInt(ctx, "fct_feature_aod", 0) != 0) }
+    val texture = remember { PrefToggleState(Prefs.getInt(ctx, "fct_feature_texture", 0) != 0) }
     Column {
         PuiGroup(title = null) {
             PuiSwitchRow(
