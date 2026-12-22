@@ -193,7 +193,6 @@
     <string name="sub_feature_aod">恢复全景、灵感息屏与全天显示</string>
     <string name="lbl_feature_texture">质感视效</string>
     <string name="sub_feature_texture">恢复完整材质动画效果</string>
-    <string name="feature_restart_tip">修改后需重启对应作用域；系统属性即时生效。</string>
     <string name="lbl_feature_volume_blur">音量条模糊</string>
     <string name="sub_feature_volume_blur">控制音量条模糊：0关闭，1开启</string>
     <string name="lbl_feature_anim_custom">自定义系统动画等级</string>

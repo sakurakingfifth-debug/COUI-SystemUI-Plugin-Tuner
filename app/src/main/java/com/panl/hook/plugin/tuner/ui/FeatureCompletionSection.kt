@@ -44,7 +44,7 @@ internal fun FeatureCompletionSection() {
         PuiGroup(title = null) {
             PuiSwitchRow(
                 icon = null,
-                vector = ImageVector.vectorResource(R.drawable.ic_oldchip_cpu_charge),
+                vector = ImageVector.vectorResource(R.drawable.ic_feature_award),
                 title = stringResource(R.string.lbl_feature_aod),
                 subtitle = stringResource(R.string.sub_feature_aod),
                 checked = aod.checked,
@@ -58,7 +58,7 @@ internal fun FeatureCompletionSection() {
             )
             PuiSwitchRow(
                 icon = null,
-                vector = ImageVector.vectorResource(R.drawable.ic_oldchip_cpu_charge),
+                vector = ImageVector.vectorResource(R.drawable.ic_feature_award),
                 title = stringResource(R.string.lbl_feature_texture),
                 subtitle = stringResource(R.string.sub_feature_texture),
                 checked = texture.checked,
@@ -150,12 +150,5 @@ internal fun FeatureCompletionSection() {
                 }
             }
         }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            stringResource(R.string.feature_restart_tip),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
     }
 }

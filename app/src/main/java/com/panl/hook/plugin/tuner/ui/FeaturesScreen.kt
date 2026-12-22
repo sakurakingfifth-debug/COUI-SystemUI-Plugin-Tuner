@@ -314,7 +314,7 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
                     )
                     com.panl.pui.PuiListRow(
                         icon = null,
-                        vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_oldchip_cpu_charge),
+                        vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_feature_award),
                         title = stringResource(R.string.entry_feature_completion),
                         subtitle = stringResource(R.string.sub_entry_feature_completion),
                         showDivider = true,
