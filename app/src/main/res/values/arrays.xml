@@ -18,5 +18,9 @@
         <item>com.android.launcher</item>
         <!-- 速览（负一屏）：静态壁纸背景 -->
         <item>com.coloros.assistantscreen</item>
+        <!-- 特性补全：全景/灵感息屏与质感视效 -->
+        <item>com.oplus.aod</item>
+        <item>com.oplus.wallpapers</item>
+        <item>com.oplus.uxdesign</item>
     </string-array>
 </resources>

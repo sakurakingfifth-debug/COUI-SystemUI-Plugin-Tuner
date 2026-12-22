@@ -25,6 +25,7 @@ import com.itgsa.animation.sharedview.ViewAnimationConfig
 import com.itgsa.animation.sharedview.ViewAnimationManager
 import com.itgsa.animation.sharedview.ViewAnimationType
 import com.panl.hook.plugin.tuner.ui.ControlCentreSection
+import com.panl.hook.plugin.tuner.ui.FeatureCompletionSection
 import com.panl.hook.plugin.tuner.ui.GallerySection
 import com.panl.hook.plugin.tuner.ui.HapticSection
 import com.panl.hook.plugin.tuner.ui.HomeSection
@@ -105,7 +106,8 @@ class SubPageActivity : ComponentActivity() {
         const val PAGE_MISC = "misc"
         const val PAGE_LANG = "lang"
         const val PAGE_HAPTIC = "haptic"
-        const val PAGE_LEGACY = "legacy"
+    const val PAGE_LEGACY = "legacy"
+    const val PAGE_FEATURE = "feature"
     }
 }
 
@@ -126,7 +128,8 @@ private fun SubPageBody(
         SubPageActivity.PAGE_MISC -> stringResource(R.string.entry_misc)
         SubPageActivity.PAGE_LANG -> stringResource(R.string.entry_lang)
         SubPageActivity.PAGE_HAPTIC -> stringResource(R.string.entry_haptic)
-        SubPageActivity.PAGE_LEGACY -> stringResource(R.string.entry_oldchip)
+            SubPageActivity.PAGE_LEGACY -> stringResource(R.string.entry_oldchip)
+            SubPageActivity.PAGE_FEATURE -> stringResource(R.string.entry_feature_completion)
         else -> stringResource(R.string.entry_sysui)
     }
     BackHandler { onBack() }
@@ -189,6 +192,10 @@ private fun SubPageBody(
             SubPageActivity.PAGE_LEGACY -> item {
                 Spacer(Modifier.height(6.dp))
                 LegacyChipSection()
+            }
+            SubPageActivity.PAGE_FEATURE -> item {
+                Spacer(Modifier.height(6.dp))
+                FeatureCompletionSection()
             }
             else -> item {
                 Spacer(Modifier.height(4.dp))

@@ -187,6 +187,13 @@
     <string name="haptic_ring">铃声强度</string>
     <string name="entry_oldchip">旧芯片专场</string>
     <string name="sub_entry_oldchip">按页去模糊、关闭材质着色</string>
+    <string name="entry_feature_completion">特性补全</string>
+    <string name="sub_entry_feature_completion">息屏与质感视效增强</string>
+    <string name="lbl_feature_aod">全景息屏与灵感接续</string>
+    <string name="sub_feature_aod">恢复全景息屏、灵感接续及全天显示能力</string>
+    <string name="lbl_feature_texture">质感视效</string>
+    <string name="sub_feature_texture">恢复视觉模糊、流光轮廓与动画模糊完整页面</string>
+    <string name="feature_restart_tip">开启或关闭后，请重启对应应用；修改生效可能需要重启手机。能力相关系统键在停用后可能保持原状态。</string>
     <string name="lbl_oldchip_notification_blur_off">关闭通知界面模糊</string>
     <string name="lbl_oldchip_control_center_blur_off">关闭控制中心模糊</string>
     <string name="lbl_oldchip_material_tint_off">关闭卡片与磁贴材质着色</string>

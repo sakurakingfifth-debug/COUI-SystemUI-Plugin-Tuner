@@ -73,6 +73,19 @@ public class MainHook implements IXposedHookLoadPackage {
         if (lp == null || lp.packageName == null) {
             return;
         }
+        // 特性补全（从 AodRestore 1.3 合并）：息屏、主题壁纸与质感视效宿主。
+        if ("com.oplus.aod".equals(lp.packageName)) {
+            com.panl.hook.plugin.tuner.feature.FeatureRestore.hookAod(lp.classLoader);
+            return;
+        }
+        if ("com.oplus.wallpapers".equals(lp.packageName)) {
+            com.panl.hook.plugin.tuner.feature.FeatureRestore.hookWallpapers(lp.classLoader);
+            return;
+        }
+        if ("com.oplus.uxdesign".equals(lp.packageName)) {
+            com.panl.hook.plugin.tuner.feature.FeatureRestore.hookUxDesign(lp.classLoader);
+            return;
+        }
         // POP 实况照片（来自 X10PM-POP）：相机 / 相册两个进程
         if (com.revo.livephoto6s.hook.HookConfig.PKG_CAMERA.equals(lp.packageName)
                 || com.revo.livephoto6s.hook.HookConfig.PKG_GALLERY.equals(lp.packageName)) {
@@ -167,6 +180,7 @@ public class MainHook implements IXposedHookLoadPackage {
             // 旧芯片专场：仅在 SystemUI 主进程按页关闭通知/控制中心的平台高斯模糊。
             if (PKG.equals(lp.packageName)) {
                 com.panl.hook.plugin.tuner.legacy.LegacyBlurHook.install(cl);
+                com.panl.hook.plugin.tuner.feature.FeatureRestore.hookSystemUi(cl);
             }
             int ccFlag = -1;
             try {
