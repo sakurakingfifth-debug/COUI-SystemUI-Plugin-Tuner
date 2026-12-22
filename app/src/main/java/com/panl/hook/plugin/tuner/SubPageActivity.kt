@@ -148,8 +148,10 @@ private fun SubPageBody(
         item { SubPageHeader(title, onBack) }
 
         // 状态提示放在标题下方，跟着内容一起滚。
-        // 多语言这类页面跟 hook 无关，不显示。
-        if (page != SubPageActivity.PAGE_LANG) {
+        // 多语言这类页面跟 hook 无关；旧芯片专场与特性补全保持简洁，不显示作用域横幅。
+        if (page != SubPageActivity.PAGE_LANG
+            && page != SubPageActivity.PAGE_LEGACY
+            && page != SubPageActivity.PAGE_FEATURE) {
             item { com.panl.hook.plugin.tuner.ui.ScopeBanner(page, inline = true) }
         }
         when (page) {
