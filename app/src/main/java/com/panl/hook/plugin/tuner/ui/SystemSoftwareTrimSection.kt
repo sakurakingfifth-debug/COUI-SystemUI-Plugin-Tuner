@@ -58,6 +58,9 @@ internal fun SoftwareStoreSection() {
     val hideDownload = remember {
         PrefToggleState(Prefs.getInt(ctx, MarketHooks.K_HIDE_DOWNLOAD, 0) != 0)
     }
+    val allowRegion = remember {
+        PrefToggleState(Prefs.getInt(ctx, MarketHooks.K_ALLOW_REGION, 0) != 0)
+    }
     val icon = ImageVector.vectorResource(R.drawable.ic_oldchip_grid_eraser)
     Column {
         PuiGroup(title = null) {
@@ -107,6 +110,23 @@ internal fun SoftwareStoreSection() {
                         ctx, MarketHooks.K_HIDE_DOWNLOAD, if (want) 1 else 0
                     ) { result ->
                         if (hideDownload.settle(token, want, result)) showSaveFailure(appCtx, result)
+                        else if (result == Prefs.OK) MarketHooks.reloadHostAsync()
+                    }
+                },
+                showDivider = true
+            )
+            PuiSwitchRow(
+                icon = null,
+                vector = icon,
+                title = stringResource(R.string.lbl_market_allow_region),
+                subtitle = stringResource(R.string.sub_market_allow_region),
+                checked = allowRegion.checked,
+                onChange = { want ->
+                    val token = allowRegion.request(want)
+                    Prefs.putGlobalAsync(
+                        ctx, MarketHooks.K_ALLOW_REGION, if (want) 1 else 0
+                    ) { result ->
+                        if (allowRegion.settle(token, want, result)) showSaveFailure(appCtx, result)
                         else if (result == Prefs.OK) MarketHooks.reloadHostAsync()
                     }
                 },

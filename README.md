@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`48.9`（`versionCode 568`）。源码包文件名中的 `48.9` 不是构建元数据里的版本号。
+当前工程版本：`49.1`（`versionCode 570`）。源码包文件名中的 `49.1` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -20,25 +20,27 @@
 | 相册 | 导出实况照片时长 |
 | 系统桌面 | 全景虚拟屏、多分屏/浮窗数量、密度保持 |
 | 振动 | 触摸/通知/铃声强度、触摸与最近任务堆叠滑动振动 |
-| 系统软件精简 → 软件商店 | “我的”“应用更新”“下载管理”三处推荐区独立隐藏；隐藏后同步阻断对应推荐/广告联网 |
+| 系统软件精简 → 软件商店 | “我的”“应用更新”“下载管理”三处推荐区独立隐藏并阻断对应推荐/广告联网；可选解除国家/地区切换限制 |
 | 杂项/设置 | DPI、导航模式、重启/重新优化、在线更新、多语言等 |
 
 主 APK 包名 `com.panl.hook.plugin.tuner`，Xposed 入口是 `com.panl.hook.plugin.tuner.MainHook`。LSPosed 推荐作用域（`res/values/arrays.xml` 的 `xposed_scope`）：系统界面 `com.android.systemui`、系统界面插件 `com.oplus.systemui.plugins`、相机 `com.oplus.camera`、相册 `com.coloros.gallery3d`、系统框架 `android`、多窗口 `com.oplus.pscanvas`、系统桌面 `com.android.launcher`、速览/负一屏 `com.coloros.assistantscreen`、软件商店 `com.heytap.market`；按实际需要勾选。
 
 ### 系统软件精简 → 软件商店
 
-打开 **功能 → 系统软件精简 → 软件商店**，有三个互不影响的独立开关，均**首次默认关闭**，只有手动点击后才写入；保存成功后模块会通过 root 强制停止软件商店以清掉旧连接，重新打开即按新状态生效。
+打开 **功能 → 系统软件精简 → 软件商店**，有四个互不影响的独立开关，均**首次默认关闭**，只有手动点击后才写入；保存成功后模块会通过 root 强制停止软件商店以清掉旧连接，重新打开即按新状态生效。
 
-| 开关 | 隐藏的界面内容 | 设置键 |
+| 开关 | 作用 | 设置键 |
 |---|---|---|
 | 隐藏“在这里，继续探索” | “我的”页底部应用推荐区 | `fct_market_hide_explore` |
 | 隐藏“新的应用，新的心情” | “应用更新”页底部推荐应用与广告 | `fct_market_hide_update_recommend` |
 | 隐藏“下载更多美好” | “下载管理”页应用推荐与广告 | `fct_market_hide_download_recommend` |
+| 允许自由切换国家/地区 | 解除“到达当地后才可切换”的限制，可选择并实际切换到其它服务国家/地区 | `fct_market_allow_region` |
 
 - 界面通过原生列表项的 `OnPreDraw` 在首帧提交前同步隐藏整段连续卡片，首次变化取消该帧并重排；只隐藏目标推荐区，保留顶部服务入口、更新列表/全部更新按钮、已安装列表和下载任务等原生视图。
-- 任意一个开关开启时，同时拦截观测到的广告/跟踪域名（包括 `ads.heytapmobi.com`、`ads.oppomobile.com`、`aiclk.com`、`bohaiadx.com`、`gdt.qq.com`、`yybaddsp.3g.qq.com`、百度联盟与 UC 跟踪、`adanxing.com`、`byteurl.cn` 等）及其子域。覆盖主应用 OkHttp、NearMe OkHttp，以及 OPPO 广告 SDK 实际使用的系统 `HttpURLConnection`；后者在实际 `Socket.connect` 前跳过建连。此过滤随开关实时门控，作用于软件商店进程，不改系统 hosts、iptables 或其它应用。
+- 三个隐藏开关中任意一个开启时，同时拦截观测到的广告/跟踪域名（包括 `ads.heytapmobi.com`、`ads.oppomobile.com`、`aiclk.com`、`bohaiadx.com`、`gdt.qq.com`、`yybaddsp.3g.qq.com`、百度联盟与 UC 跟踪、`adanxing.com`、`byteurl.cn` 等）及其子域。覆盖主应用 OkHttp、NearMe OkHttp，以及 OPPO 广告 SDK 实际使用的系统 `HttpURLConnection`；后者在实际 `Socket.connect` 前跳过建连。此过滤随开关实时门控，作用于软件商店进程，不改系统 hosts、iptables 或其它应用。国家/地区开关不参与广告过滤门控。
 - 推荐内容本身通过商店核心 API 下发，因此还按开关分别阻断专用请求：“我的”开关阻断 `.../card/store/v4/user/related/display`；“应用更新”开关阻断 `.../card/store/v4/recommend/hot` 的 `type=2`；“下载管理”开关阻断同接口 `type=1` 与 `.../card/store/v1/installed/ad`。正常首页、更新检查、详情/搜索、图片与下载任务等核心请求放行；实测全开后搜索仍正常联网返回结果。
 - 实现依赖实测的软件商店 **26.13.2_CN** 混淆类/方法与接口路径（并保留 26.10 的备份映射）；软件商店升级后若混淆名或下发接口变化，需要重新核对映射。关闭全部开关后不再拦截推荐接口、广告和跟踪网络。
+- **允许自由切换国家/地区**只在 `fct_market_allow_region=1` 时生效。第一层 Hook `com.heytap.mspsdk.regionv3.impl.g` 的目标地区资格检查：原逻辑只有“账号/SIM/LBS/IP/系统地区”推导出的推荐列表包含目标才成功，现在开启时直接返回内存中的允许结果；第二层 Hook `com.heytap.market.overseastravel.RegionRiskRepo` 的风险结果解析，开启时若风险控制未返回允许则改为允许。不伪造账号、SIM、定位或运营商数据，也不改商店服务器；协议确认、地区落盘、海外内容/服务切换及软件商店自动重启仍由原流程完成。实机已验证开启后可切到阿尔及利亚、自动重启并加载海外商店，冷启动后设置页仍显示“阿尔及利亚”；关闭后再次选择阿尔及利亚会恢复原“请到达当地后再尝试”限制。该开关依赖 26.13.2_CN 的 MSP SDK/商店内部类，切换服务地区会改变商店可见内容与联网服务。
 
 ### 相机大师模式调色盘（实验）
 
@@ -166,4 +168,4 @@ $env:TMP = $env:TEMP
 
 - Hook 深度绑定 ColorOS/OPPO 私有实现，系统升级/换机型后可能失效，严重时影响系统界面、窗口、相机或系统服务；请谨慎授权作用域，并先在可恢复设备验证。
 - 本工程是静态代码与构建层面的整改版；未在真机上完成全部 Hook、Root 授权、截图/安装与各机型回归。项目没有自动化设备测试。
-- Zygisk 入口是旧的 2.09 独立窄实现，RRO 是胶囊颜色实验片段，均不等同于当前 48.9 主 APK。旧脚本已停用。
+- Zygisk 入口是旧的 2.09 独立窄实现，RRO 是胶囊颜色实验片段，均不等同于当前 49.1 主 APK。旧脚本已停用。

@@ -199,6 +199,8 @@
     <string name="sub_market_hide_update">关闭“应用更新”页底部的应用推荐与广告</string>
     <string name="lbl_market_hide_download">隐藏“下载更多美好”</string>
     <string name="sub_market_hide_download">关闭“下载管理”页的应用推荐与广告</string>
+    <string name="lbl_market_allow_region">允许自由切换国家/地区</string>
+    <string name="sub_market_allow_region">解除“到达当地后才可切换”的限制，仅开启时生效</string>
     <string name="market_hide_tip">首次点击后才记忆；返回软件商店即时生效。</string>
     <string name="lbl_feature_aod">全景息屏与灵感接续</string>
     <string name="sub_feature_aod">恢复全景、灵感息屏与全天显示</string>

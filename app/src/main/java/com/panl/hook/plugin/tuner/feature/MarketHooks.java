@@ -34,6 +34,7 @@ public final class MarketHooks {
     public static final String K_HIDE_EXPLORE = "fct_market_hide_explore";
     public static final String K_HIDE_UPDATE = "fct_market_hide_update_recommend";
     public static final String K_HIDE_DOWNLOAD = "fct_market_hide_download_recommend";
+    public static final String K_ALLOW_REGION = "fct_market_allow_region";
     private static final int ID_MINE_LIST = 0x7f0907e8;
     private static final int ID_CARD_CONTAINER = 0x7f090227;
     private static final int ID_APP_ITEM = 0x7f090e66;
@@ -72,10 +73,98 @@ public final class MarketHooks {
                 }
             });
             hookNetwork(cl);
+            hookRegionSwitch(cl);
             XposedBridge.log(TAG + "hooks installed");
         } catch (Throwable t) {
             XposedBridge.log(TAG + "install failed: " + t);
         }
+    }
+
+    /**
+     * 解除软件商店的国家/地区切换限制（仅 K_ALLOW_REGION=1 时生效）。
+     *
+     * 第一层在 MSP SDK 的目标地区资格检查：原逻辑只在“账号/SIM/LBS/IP/系统地区”
+     * 推导出的推荐列表包含目标时才返回 code=0，否则选择页直接跳失败提示。
+     * 第二层在软件商店 RegionRiskRepo 的风险控制判定：服务端 riskPass!=1 时阻止切换。
+     * 两层都只替换内存中的判定结果，不伪造账号、定位或运营商数据；地区落盘、刷新与
+     * 重启仍走软件商店原始流程。
+     */
+    private static void hookRegionSwitch(final ClassLoader cl) {
+        try {
+            Class<?> eligibility = Class.forName("com.heytap.mspsdk.regionv3.impl.g", false, cl);
+            java.lang.reflect.Method checkTarget = null;
+            for (java.lang.reflect.Method m : eligibility.getDeclaredMethods()) {
+                if (java.lang.reflect.Modifier.isStatic(m.getModifiers())
+                        && m.getParameterCount() == 1 && m.getParameterTypes()[0] == String.class
+                        && m.getReturnType().getName().equals("com.heytap.mspsdk.regionv3.c")) {
+                    checkTarget = m;
+                    break;
+                }
+            }
+            if (checkTarget == null) throw new NoSuchMethodException("region eligibility method");
+            final java.lang.reflect.Constructor<?> resultCtor =
+                    Class.forName("com.heytap.mspsdk.regionv3.c", false, cl)
+                            .getDeclaredConstructor(int.class, String.class, java.util.HashMap.class);
+            resultCtor.setAccessible(true);
+            XposedBridge.hookMethod(checkTarget, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    Context c = ensureContext();
+                    if (c == null || !enabled(c, K_ALLOW_REGION)) return;
+                    try {
+                        p.setResult(resultCtor.newInstance(0, "allowed by COUI region switch",
+                                new java.util.HashMap<String, String>()));
+                        logRegionUnlockOnce("eligibility", String.valueOf(p.args[0]));
+                    } catch (Throwable t) {
+                        XposedBridge.log(TAG + "region eligibility override failed: " + t);
+                    }
+                }
+            });
+
+            Class<?> riskRepo = Class.forName("com.heytap.market.overseastravel.RegionRiskRepo", false, cl);
+            java.lang.reflect.Method parseRisk = null;
+            for (java.lang.reflect.Method m : riskRepo.getDeclaredMethods()) {
+                if (!java.lang.reflect.Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 1
+                        && m.getReturnType().getName().equals("a.a.a.rie")) {
+                    parseRisk = m;
+                    break;
+                }
+            }
+            if (parseRisk == null) throw new NoSuchMethodException("region risk verdict method");
+            Class<?> allowedClass = Class.forName("a.a.a.rie$c", false, cl);
+            java.lang.reflect.Field allowedField = null;
+            for (java.lang.reflect.Field f : allowedClass.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())
+                        && f.getType().getName().equals("a.a.a.rie$c")) {
+                    allowedField = f;
+                    break;
+                }
+            }
+            if (allowedField == null) throw new NoSuchFieldException("region risk allowed singleton");
+            allowedField.setAccessible(true);
+            final Object riskAllowed = allowedField.get(null);
+            XposedBridge.hookMethod(parseRisk, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    Context c = ensureContext();
+                    if (c == null || !enabled(c, K_ALLOW_REGION)) return;
+                    Object verdict = p.getResult();
+                    if (verdict == null || !verdict.getClass().getName().equals("a.a.a.rie$c")) {
+                        p.setResult(riskAllowed);
+                        logRegionUnlockOnce("risk", "");
+                    }
+                }
+            });
+            XposedBridge.log(TAG + "region switch hooks installed");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "region switch hooks failed: " + t);
+        }
+    }
+
+    private static final Set<String> REGION_UNLOCK_LOGGED =
+            Collections.synchronizedSet(new java.util.HashSet<>());
+    private static void logRegionUnlockOnce(String layer, String detail) {
+        if (!REGION_UNLOCK_LOGGED.add(layer)) return;
+        XposedBridge.log(TAG + "region switch restriction bypassed layer=" + layer
+                + (detail.length() > 0 ? " target=" + detail : ""));
     }
 
     private static void hookNetwork(ClassLoader cl) {
