@@ -1,11 +1,6 @@
 package com.panl.hook.plugin.tuner.ui
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -16,7 +11,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.unit.dp
 import com.panl.hook.plugin.tuner.Prefs
 import com.panl.hook.plugin.tuner.R
 import com.panl.hook.plugin.tuner.feature.MarketHooks
@@ -153,12 +147,5 @@ internal fun SoftwareStoreSection() {
                 showDivider = false
             )
         }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            stringResource(R.string.market_hide_tip),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
     }
 }
