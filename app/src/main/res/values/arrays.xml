@@ -22,5 +22,7 @@
         <item>com.oplus.aod</item>
         <item>com.oplus.wallpapers</item>
         <item>com.oplus.uxdesign</item>
+        <!-- 系统软件精简：软件商店 -->
+        <item>com.heytap.market</item>
     </string-array>
 </resources>

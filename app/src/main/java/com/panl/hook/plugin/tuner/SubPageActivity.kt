@@ -34,6 +34,8 @@ import com.panl.hook.plugin.tuner.ui.LegacyChipSection
 import com.panl.hook.plugin.tuner.ui.NavSection
 import com.panl.hook.plugin.tuner.ui.PopSection
 import com.panl.hook.plugin.tuner.ui.SubPageHeader
+import com.panl.hook.plugin.tuner.ui.SystemSoftwareTrimSection
+import com.panl.hook.plugin.tuner.ui.SoftwareStoreSection
 import com.panl.hook.plugin.tuner.ui.captureBounds
 import com.panl.hook.plugin.tuner.ui.DesktopSection
 import com.panl.pui.PuiGroup
@@ -108,6 +110,8 @@ class SubPageActivity : ComponentActivity() {
         const val PAGE_HAPTIC = "haptic"
     const val PAGE_LEGACY = "legacy"
     const val PAGE_FEATURE = "feature"
+    const val PAGE_SYSTEM_TRIM = "system_trim"
+    const val PAGE_MARKET_CLEAN = "market_clean"
     }
 }
 
@@ -130,6 +134,8 @@ private fun SubPageBody(
         SubPageActivity.PAGE_HAPTIC -> stringResource(R.string.entry_haptic)
             SubPageActivity.PAGE_LEGACY -> stringResource(R.string.entry_oldchip)
             SubPageActivity.PAGE_FEATURE -> stringResource(R.string.entry_feature_completion)
+            SubPageActivity.PAGE_SYSTEM_TRIM -> stringResource(R.string.entry_system_software_trim)
+            SubPageActivity.PAGE_MARKET_CLEAN -> stringResource(R.string.entry_software_store)
         else -> stringResource(R.string.entry_sysui)
     }
     BackHandler { onBack() }
@@ -151,7 +157,9 @@ private fun SubPageBody(
         // 多语言这类页面跟 hook 无关；旧芯片专场与特性补全保持简洁，不显示作用域横幅。
         if (page != SubPageActivity.PAGE_LANG
             && page != SubPageActivity.PAGE_LEGACY
-            && page != SubPageActivity.PAGE_FEATURE) {
+            && page != SubPageActivity.PAGE_FEATURE
+            && page != SubPageActivity.PAGE_SYSTEM_TRIM
+            && page != SubPageActivity.PAGE_MARKET_CLEAN) {
             item { com.panl.hook.plugin.tuner.ui.ScopeBanner(page, inline = true) }
         }
         when (page) {
@@ -198,6 +206,14 @@ private fun SubPageBody(
             SubPageActivity.PAGE_FEATURE -> item {
                 Spacer(Modifier.height(6.dp))
                 FeatureCompletionSection()
+            }
+            SubPageActivity.PAGE_SYSTEM_TRIM -> item {
+                Spacer(Modifier.height(6.dp))
+                SystemSoftwareTrimSection(onOpen)
+            }
+            SubPageActivity.PAGE_MARKET_CLEAN -> item {
+                Spacer(Modifier.height(6.dp))
+                SoftwareStoreSection()
             }
             else -> item {
                 Spacer(Modifier.height(4.dp))

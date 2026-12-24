@@ -162,6 +162,8 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
             Entry("haptic", ctx.getString(R.string.entry_haptic), "vibration haptic motor 振感 振动 强度"),
             Entry("legacy", ctx.getString(R.string.entry_oldchip), "oldchip legacy performance blur 旧芯片 专场 模糊 性能"),
             Entry("feature", ctx.getString(R.string.entry_feature_completion), "feature aod texture 特性补全 全景 息屏 灵感 质感 视效 模糊"),
+            Entry("system_trim", ctx.getString(R.string.entry_system_software_trim), "system app trim clean 系统软件精简 精简 系统应用 软件商店"),
+            Entry("market_clean", ctx.getString(R.string.entry_software_store), "market store software 软件商店 推荐 广告 探索"),
             Entry("legacy", ctx.getString(R.string.lbl_oldchip_notification_blur_off), "blur notification oldchip 旧芯片 通知界面 模糊"),
             Entry("legacy", ctx.getString(R.string.lbl_oldchip_control_center_blur_off), "blur control center oldchip 旧芯片 控制中心 模糊")
         )
@@ -182,6 +184,7 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
     var hapticRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var legacyRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var featureRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    var trimRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var miscRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     val sysuiLabel = stringResource(R.string.entry_sysui)
     val cameraLabel = stringResource(R.string.entry_camera)
@@ -192,6 +195,8 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
     val featuresLabel = stringResource(R.string.nav_features)
     val legacyLabel = stringResource(R.string.entry_oldchip)
     val featureLabel = stringResource(R.string.entry_feature_completion)
+    val trimLabel = stringResource(R.string.entry_system_software_trim)
+    val storeLabel = stringResource(R.string.entry_software_store)
     fun groupOf(route: String): String = when (route) {
         "fluid", "gesture" -> sysuiLabel
         "gallery" -> galleryLabel
@@ -199,6 +204,8 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
         "haptic" -> featuresLabel
         "legacy" -> legacyLabel
         "feature" -> featureLabel
+        "system_trim" -> trimLabel
+        "market_clean" -> storeLabel
         else -> cameraLabel
     }
 
@@ -321,6 +328,16 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
                         showChevron = true,
                         modifier = Modifier.captureBounds { featureRect = it },
                         onClick = { onOpen("feature", featureRect) }
+                    )
+                    com.panl.pui.PuiListRow(
+                        icon = null,
+                        vector = com.panl.pui.PuiBrush4,
+                        title = stringResource(R.string.entry_system_software_trim),
+                        subtitle = stringResource(R.string.sub_entry_system_software_trim),
+                        showDivider = true,
+                        showChevron = true,
+                        modifier = Modifier.captureBounds { trimRect = it },
+                        onClick = { onOpen("system_trim", trimRect) }
                     )
                     com.panl.pui.PuiListRow(
                         icon = null,
