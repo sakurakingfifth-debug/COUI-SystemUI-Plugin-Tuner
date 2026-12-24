@@ -91,9 +91,12 @@ public final class MarketHooks {
 
     private static void apply(Activity activity, View decor) {
         boolean on = enabled(activity);
-        ViewGroup rv = findMineList(decor, ID_MINE_LIST);
+        int mineId = resolveId(activity, "mine_list_view", ID_MINE_LIST);
+        int cardId = resolveId(activity, "card_container", ID_CARD_CONTAINER);
+        int itemId = resolveId(activity, "v_app_item", ID_APP_ITEM);
+        ViewGroup rv = findMineList(decor, mineId);
         Set<View> targets = Collections.newSetFromMap(new IdentityHashMap<>());
-        if (on && rv != null) collectTargets(rv, targets);
+        if (on && rv != null) collectTargets(rv, targets, cardId, itemId);
 
         boolean changed = false;
         // 恢复不再属于推荐区的视图（关闭开关、列表回收复用、离开“我的”页）。
@@ -123,6 +126,13 @@ public final class MarketHooks {
         }
     }
 
+    private static int resolveId(Context c, String name, int fallback) {
+        try {
+            int id = c.getResources().getIdentifier(name, "id", c.getPackageName());
+            return id != 0 ? id : fallback;
+        } catch (Throwable t) { return fallback; }
+    }
+
     private static ViewGroup findMineList(View v, int id) {
         if (v.getId() == id && v instanceof ViewGroup) return (ViewGroup) v;
         if (v instanceof ViewGroup) {
@@ -135,7 +145,7 @@ public final class MarketHooks {
         return null;
     }
 
-    private static void collectTargets(ViewGroup rv, Set<View> out) {
+    private static void collectTargets(ViewGroup rv, Set<View> out, int cardId, int itemId) {
         int start = -1;
         for (int i = 0; i < rv.getChildCount(); i++) {
             if (hasText(rv.getChildAt(i), "在这里，继续探索")) { start = i; break; }
@@ -144,7 +154,7 @@ public final class MarketHooks {
         for (int i = start; i < rv.getChildCount(); i++) {
             View child = rv.getChildAt(i);
             if (i == start) { out.add(child); continue; }
-            if (child.findViewById(ID_CARD_CONTAINER) != null && child.findViewById(ID_APP_ITEM) != null) {
+            if (child.findViewById(cardId) != null && child.findViewById(itemId) != null) {
                 out.add(child);
             } else {
                 break;
