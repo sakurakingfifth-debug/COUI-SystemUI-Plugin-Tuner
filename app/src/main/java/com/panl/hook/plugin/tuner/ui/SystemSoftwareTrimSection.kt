@@ -24,7 +24,7 @@ import com.panl.pui.PuiGroup
 import com.panl.pui.PuiListRow
 import com.panl.pui.PuiSwitchRow
 
-/** 系统软件精简：目前提供软件商店推荐区清理。 */
+/** 系统软件精简：软件商店推荐区清理、首页精简及国家地区切换解锁。 */
 @Composable
 internal fun SystemSoftwareTrimSection(onOpen: (String, Rect?) -> Unit) {
     var storeRect by remember { androidx.compose.runtime.mutableStateOf<Rect?>(null) }
@@ -57,6 +57,9 @@ internal fun SoftwareStoreSection() {
     }
     val hideDownload = remember {
         PrefToggleState(Prefs.getInt(ctx, MarketHooks.K_HIDE_DOWNLOAD, 0) != 0)
+    }
+    val hideHome = remember {
+        PrefToggleState(Prefs.getInt(ctx, MarketHooks.K_HIDE_HOME, 0) != 0)
     }
     val allowRegion = remember {
         PrefToggleState(Prefs.getInt(ctx, MarketHooks.K_ALLOW_REGION, 0) != 0)
@@ -110,6 +113,23 @@ internal fun SoftwareStoreSection() {
                         ctx, MarketHooks.K_HIDE_DOWNLOAD, if (want) 1 else 0
                     ) { result ->
                         if (hideDownload.settle(token, want, result)) showSaveFailure(appCtx, result)
+                        else if (result == Prefs.OK) MarketHooks.reloadHostAsync()
+                    }
+                },
+                showDivider = true
+            )
+            PuiSwitchRow(
+                icon = null,
+                vector = icon,
+                title = stringResource(R.string.lbl_market_hide_home),
+                subtitle = stringResource(R.string.sub_market_hide_home),
+                checked = hideHome.checked,
+                onChange = { want ->
+                    val token = hideHome.request(want)
+                    Prefs.putGlobalAsync(
+                        ctx, MarketHooks.K_HIDE_HOME, if (want) 1 else 0
+                    ) { result ->
+                        if (hideHome.settle(token, want, result)) showSaveFailure(appCtx, result)
                         else if (result == Prefs.OK) MarketHooks.reloadHostAsync()
                     }
                 },

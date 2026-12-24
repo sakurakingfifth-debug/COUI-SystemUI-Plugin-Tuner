@@ -12,8 +12,10 @@ import android.widget.TextView;
 
 import com.panl.hook.plugin.tuner.AppCtx;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -25,15 +27,16 @@ import de.robv.android.xposed.XposedBridge;
 /**
  * 软件商店（com.heytap.market）推荐区精简。
  *
- * 三个独立开关分别对应“我的”“应用更新”“下载管理”的推荐区：绘制前同步隐藏卡片，
- * 同时阻断推荐/广告专用接口及第三方广告回传网络；正常商店 API、更新检查与下载
- * 等请求放行。关闭开关后恢复原页面并允许联网。
+ * 四个独立隐藏开关分别对应“我的”“应用更新”“下载管理”和首页“精品随心选”：
+ * 绘制前同步隐藏卡片，同时阻断推荐/广告专用接口及第三方广告回传网络；正常商店
+ * API、更新检查、后续首页栏目与下载等请求放行。关闭开关后恢复原页面并允许联网。
  */
 public final class MarketHooks {
     private static final String TAG = "[FCT-Market] ";
     public static final String K_HIDE_EXPLORE = "fct_market_hide_explore";
     public static final String K_HIDE_UPDATE = "fct_market_hide_update_recommend";
     public static final String K_HIDE_DOWNLOAD = "fct_market_hide_download_recommend";
+    public static final String K_HIDE_HOME = "fct_market_hide_home_picks";
     public static final String K_ALLOW_REGION = "fct_market_allow_region";
     private static final int ID_MINE_LIST = 0x7f0907e8;
     private static final int ID_CARD_CONTAINER = 0x7f090227;
@@ -42,6 +45,7 @@ public final class MarketHooks {
     private static final Map<Activity, Boolean> ATTACHED = Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<View, Boolean> PENDING = Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<View, Hidden> HIDDEN = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<ViewGroup, HomeSection> HOME_SECTIONS = new WeakHashMap<>();
     private static final Set<String> BLOCKED_LOGGED = Collections.synchronizedSet(new java.util.HashSet<>());
     private static final java.util.concurrent.atomic.AtomicBoolean ABORT_FALLBACK_LOGGED =
             new java.util.concurrent.atomic.AtomicBoolean();
@@ -57,7 +61,16 @@ public final class MarketHooks {
     };
     private static final class Hidden {
         final int visibility; final ViewGroup owner;
+        boolean collapsed;
+        int height, topMargin, bottomMargin;
         Hidden(int visibility, ViewGroup owner) { this.visibility = visibility; this.owner = owner; }
+    }
+    /** 首页第一段“精品随心选”的适配器位置范围：[next, end)，end=-1 表示边界尚未滚入视野。 */
+    private static final class HomeSection {
+        int start = -1, next = -1, end = -1;
+        boolean kicked;
+        boolean pinnedTop;
+        long kickAt;
     }
 
     private MarketHooks() {}
@@ -337,6 +350,8 @@ public final class MarketHooks {
         }
         if ("/card/store/v1/installed/ad".equals(t.path))
             return enabled(c, K_HIDE_DOWNLOAD);
+        if ("/card/store/v5/floor".equals(t.path))
+            return enabled(c, K_HIDE_HOME);
         return false;
     }
 
@@ -387,7 +402,8 @@ public final class MarketHooks {
     private static boolean shouldBlockHost(String host) {
         Context c = sAppContext;
         if (c == null) return false;
-        if (!enabled(c, K_HIDE_EXPLORE) && !enabled(c, K_HIDE_UPDATE) && !enabled(c, K_HIDE_DOWNLOAD))
+        if (!enabled(c, K_HIDE_EXPLORE) && !enabled(c, K_HIDE_UPDATE)
+                && !enabled(c, K_HIDE_DOWNLOAD) && !enabled(c, K_HIDE_HOME))
             return false;
         for (String suffix : AD_SUFFIXES) {
             if (host.equals(suffix) || host.endsWith("." + suffix)) return true;
@@ -457,6 +473,7 @@ public final class MarketHooks {
         boolean exploreOn = enabled(activity, K_HIDE_EXPLORE);
         boolean updateOn = enabled(activity, K_HIDE_UPDATE);
         boolean downloadOn = enabled(activity, K_HIDE_DOWNLOAD);
+        boolean homeOn = enabled(activity, K_HIDE_HOME);
         boolean isDownloadPage = activity.getClass().getName()
                 .endsWith("appmanage.core.download.downloadmgr.DownloadManageActivity");
         int mineId = resolveId(activity, "mine_list_view", ID_MINE_LIST);
@@ -464,14 +481,26 @@ public final class MarketHooks {
         int cardId = resolveId(activity, "card_container", ID_CARD_CONTAINER);
         int itemId = resolveId(activity, "v_app_item", ID_APP_ITEM);
         int cardContentId = resolveId(activity, "ll_card_content", 0);
+        int homeListId = resolveId(activity, "stage_inner_listview", 0);
         ViewGroup mineRv = findMineList(decor, mineId);
         ViewGroup updateRv = updateId == 0 ? null : findMineList(decor, updateId);
+        List<ViewGroup> homeRvs = new ArrayList<>();
+        collectHomeLists(decor, homeListId, homeRvs);
         IdentityHashMap<View, ViewGroup> targets = new IdentityHashMap<>();
         if (exploreOn && mineRv != null) collectMineTargets(mineRv, targets, cardId, itemId);
         if (updateOn && updateRv != null && !isDownloadPage)
             collectUpdateTargets(updateRv, targets, cardId, itemId, cardContentId);
         if (downloadOn && updateRv != null && isDownloadPage)
             collectDownloadTargets(updateRv, targets, cardId, itemId);
+        if (homeOn) {
+            for (ViewGroup homeRv : homeRvs) {
+                if (homeRv.getChildCount() > 0) collectHomeTargets(homeRv, targets, cardId, itemId);
+            }
+        } else {
+            synchronized (HOME_SECTIONS) {
+                for (ViewGroup homeRv : homeRvs) HOME_SECTIONS.remove(homeRv);
+            }
+        }
 
         boolean changed = false;
         // 恢复不再属于推荐区的视图（关闭开关、列表回收复用、离开“我的”页）。
@@ -481,16 +510,20 @@ public final class MarketHooks {
                 Map.Entry<View, Hidden> e = it.next();
                 View v = e.getKey();
                 Hidden h = e.getValue();
-                if ((h.owner == mineRv || h.owner == updateRv) && !targets.containsKey(v)) {
-                    try { v.setVisibility(h.visibility); } catch (Throwable ignored) {}
+                if ((h.owner == mineRv || h.owner == updateRv || homeRvs.contains(h.owner))
+                        && !targets.containsKey(v)) {
+                    try { restoreHidden(v, h); } catch (Throwable ignored) {}
                     it.remove();
                     changed = true;
                 }
             }
             for (Map.Entry<View, ViewGroup> t : targets.entrySet()) {
                 if (!HIDDEN.containsKey(t.getKey())) {
-                    HIDDEN.put(t.getKey(), new Hidden(t.getKey().getVisibility(), t.getValue()));
-                    t.getKey().setVisibility(View.GONE);
+                    View v = t.getKey();
+                    Hidden h = new Hidden(v.getVisibility(), t.getValue());
+                    if (homeRvs.contains(t.getValue())) collapseHidden(v, h);
+                    HIDDEN.put(v, h);
+                    v.setVisibility(View.GONE);
                     changed = true;
                 }
             }
@@ -498,11 +531,45 @@ public final class MarketHooks {
         if (changed) {
             if (mineRv != null) mineRv.requestLayout();
             if (updateRv != null) updateRv.requestLayout();
+            for (ViewGroup homeRv : homeRvs) homeRv.requestLayout();
             XposedBridge.log(TAG + "recommend region " + (!targets.isEmpty() ? "hidden" : "restored")
                     + " explore=" + exploreOn + " update=" + updateOn + " download=" + downloadOn
+                    + " homePicks=" + homeOn
                     + " targets=" + targets.size());
         }
         return changed;
+    }
+
+    private static void collapseHidden(View v, Hidden h) {
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        if (lp == null) return;
+        h.collapsed = true;
+        h.height = lp.height;
+        if (lp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+            h.topMargin = mlp.topMargin;
+            h.bottomMargin = mlp.bottomMargin;
+            mlp.topMargin = 0;
+            mlp.bottomMargin = 0;
+        }
+        lp.height = 0;
+        v.setLayoutParams(lp);
+    }
+
+    private static void restoreHidden(View v, Hidden h) {
+        if (h.collapsed) {
+            ViewGroup.LayoutParams lp = v.getLayoutParams();
+            if (lp != null) {
+                lp.height = h.height;
+                if (lp instanceof ViewGroup.MarginLayoutParams) {
+                    ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+                    mlp.topMargin = h.topMargin;
+                    mlp.bottomMargin = h.bottomMargin;
+                }
+                v.setLayoutParams(lp);
+            }
+        }
+        v.setVisibility(h.visibility);
     }
 
     private static int resolveId(Context c, String name, int fallback) {
@@ -522,6 +589,14 @@ public final class MarketHooks {
             }
         }
         return null;
+    }
+
+    private static void collectHomeLists(View v, int id, List<ViewGroup> out) {
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            if (g.getId() == id || g.getClass().getName().contains("RecyclerView")) out.add(g);
+            for (int i = 0; i < g.getChildCount(); i++) collectHomeLists(g.getChildAt(i), id, out);
+        }
     }
 
     private static void collectMineTargets(ViewGroup rv, IdentityHashMap<View, ViewGroup> out, int cardId, int itemId) {
@@ -574,6 +649,115 @@ public final class MarketHooks {
                 out.put(child, rv);
             else break;
         }
+    }
+
+    /**
+     * 首页首屏只有前一段“精品随心选”：标题带在第一个普通应用卡片上，随后连续普通
+     * 应用卡片直至第一条非普通卡片（“为你精选”等运营卡）为止。RecyclerView 会回收
+     * 不可见项，因此按适配器位置学习并记住本段范围；之后即使标题已滚出屏幕，该范围
+     * 内的回收项仍隐藏，范围外复用的旧 View 会由 HIDDEN 恢复循环还原。
+     */
+    private static void collectHomeTargets(ViewGroup rv, IdentityHashMap<View, ViewGroup> out,
+                                           int cardId, int itemId) {
+        synchronized (HOME_SECTIONS) {
+            HomeSection section = HOME_SECTIONS.get(rv);
+            if (section == null) {
+                if (!hasText(rv, "精品随心选")) return;
+                section = new HomeSection();
+                HOME_SECTIONS.put(rv, section);
+            }
+            int titlePosition = -1;
+            for (int i = 0; i < rv.getChildCount(); i++) {
+                View child = rv.getChildAt(i);
+                if (hasText(child, "精品随心选")) {
+                    titlePosition = adapterPosition(child);
+                    if (titlePosition >= 0) break;
+                }
+            }
+            if (titlePosition >= 0 && section.start != titlePosition) {
+                section.start = titlePosition;
+                section.next = titlePosition;
+                section.end = -1;
+            }
+            if (section.start < 0) return;
+
+            if (section.end < 0) {
+                while (section.next >= 0) {
+                    View child = homeChildAtPosition(rv, section.next);
+                    if (child == null) break;
+                    if (!isPlainHomeAppCard(child, cardId, itemId)) {
+                        section.end = section.next;
+                        break;
+                    }
+                    section.next++;
+                }
+            }
+            int end = section.end >= 0 ? section.end : section.next;
+            boolean added = false;
+            boolean afterAttached = false;
+            for (int i = 0; i < rv.getChildCount(); i++) {
+                View child = rv.getChildAt(i);
+                int position = adapterPosition(child);
+                if (position >= section.start && position < end) {
+                    out.put(child, rv);
+                    added = true;
+                }
+                if (section.end >= 0 && position >= section.end) afterAttached = true;
+            }
+            if (added && !section.kicked) {
+                section.kicked = true;
+                section.kickAt = android.os.SystemClock.uptimeMillis();
+                final ViewGroup list = rv;
+                rv.postDelayed(() -> kickHomeLoad(list), 120L);
+            }
+            if (section.end >= 0 && section.kicked && !section.pinnedTop && afterAttached
+                    && android.os.SystemClock.uptimeMillis() - section.kickAt > 150L) {
+                section.pinnedTop = true;
+                scrollHomeToPosition(rv, 0);
+            }
+        }
+    }
+
+    /** 首屏被拦截后主动滚动一次，触发商店按原分页流程加载 start=10 之后的首页内容。 */
+    private static void kickHomeLoad(ViewGroup rv) {
+        try {
+            rv.scrollBy(0, Math.max(600, rv.getHeight() / 2));
+        } catch (Throwable ignored) {}
+    }
+
+    private static void scrollHomeToPosition(ViewGroup rv, int position) {
+        try {
+            rv.getClass().getMethod("scrollToPosition", int.class)
+                    .invoke(rv, Math.max(0, position));
+        } catch (Throwable ignored) {}
+    }
+
+    private static int adapterPosition(View child) {
+        try {
+            Object parent = child.getParent();
+            if (parent == null) return -1;
+            java.lang.reflect.Method method = Class
+                    .forName("androidx.recyclerview.widget.RecyclerView", false,
+                            parent.getClass().getClassLoader())
+                    .getMethod("getChildAdapterPosition", View.class);
+            return (Integer) method.invoke(parent, child);
+        } catch (Throwable ignored) { return -1; }
+    }
+
+    private static View homeChildAtPosition(ViewGroup rv, int position) {
+        for (int i = 0; i < rv.getChildCount(); i++) {
+            View child = rv.getChildAt(i);
+            if (adapterPosition(child) == position) return child;
+        }
+        return null;
+    }
+
+    private static boolean isPlainHomeAppCard(View child, int cardId, int itemId) {
+        if (!(child instanceof ViewGroup) || cardId == 0 || itemId == 0) return false;
+        ViewGroup wrapper = (ViewGroup) child;
+        if (wrapper.getChildCount() != 1) return false;
+        View card = wrapper.getChildAt(0);
+        return card.getId() == cardId && card.findViewById(itemId) != null;
     }
 
     private static boolean hasText(View v, String text) {
