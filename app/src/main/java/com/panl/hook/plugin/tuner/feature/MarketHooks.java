@@ -14,6 +14,7 @@ import com.panl.hook.plugin.tuner.AppCtx;
 
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -22,11 +23,11 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
 /**
- * 软件商店（com.heytap.market）原生“我的”页推荐区开关。
+ * 软件商店（com.heytap.market）推荐区精简。
  *
- * 页面由 CardApiRecycleViewAdapter 动态下发，标题“在这里，继续探索”及下面的推荐应用
- * 都在同一个 mine_list_view 中。这里不篡改服务器数据/登录/下载逻辑，只在视图挂载后
- * 隐藏该推荐区的连续卡片；关闭开关会恢复原来的可见性并重新布局。
+ * 三个独立开关分别对应“我的”“应用更新”“下载管理”的推荐区：绘制前同步隐藏卡片，
+ * 同时阻断推荐/广告专用接口及第三方广告回传网络；正常商店 API、更新检查与下载
+ * 等请求放行。关闭开关后恢复原页面并允许联网。
  */
 public final class MarketHooks {
     private static final String TAG = "[FCT-Market] ";
@@ -40,6 +41,19 @@ public final class MarketHooks {
     private static final Map<Activity, Boolean> ATTACHED = Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<View, Boolean> PENDING = Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<View, Hidden> HIDDEN = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Set<String> BLOCKED_LOGGED = Collections.synchronizedSet(new java.util.HashSet<>());
+    private static final java.util.concurrent.atomic.AtomicBoolean ABORT_FALLBACK_LOGGED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    /** 当前线程系统 HttpURLConnection 调用链上的广告目标；由实际发包前的 Socket 守卫拒绝。 */
+    private static final ThreadLocal<String> SYSTEM_AD_TARGET = new ThreadLocal<>();
+    private static volatile Context sAppContext;
+    /** 推荐/广告 SDK 域名；只在这些隐藏开关生效时拦截，不影响商店 API、更新与下载。 */
+    private static final String[] AD_SUFFIXES = {
+            "ads.heytapmobi.com", "ads.oppomobile.com", "aiclk.com", "bohaiadx.com",
+            "gdt.qq.com", "yybaddsp.3g.qq.com", "wn.pos.baidu.com", "als.baidu.com",
+            "uc-track-gl.heytapmobi.com", "client-uc.heytapmobi.com",
+            "adanxing.com", "byteurl.cn"
+    };
     private static final class Hidden {
         final int visibility; final ViewGroup owner;
         Hidden(int visibility, ViewGroup owner) { this.visibility = visibility; this.owner = owner; }
@@ -49,6 +63,7 @@ public final class MarketHooks {
 
     public static void install(ClassLoader cl) {
         try {
+            sAppContext = AppCtx.current();
             XposedBridge.hookAllMethods(Activity.class, "onResume", new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam p) {
                     if (!(p.thisObject instanceof Activity)) return;
@@ -56,17 +71,271 @@ public final class MarketHooks {
                     if (a.getClass().getName().startsWith("com.heytap.market")) attach(a);
                 }
             });
+            hookNetwork(cl);
             XposedBridge.log(TAG + "hooks installed");
         } catch (Throwable t) {
             XposedBridge.log(TAG + "install failed: " + t);
         }
     }
 
+    private static void hookNetwork(ClassLoader cl) {
+        try {
+            hookSystemHttpConnection();
+            hookSocketConnect();
+            // OkHttp 可能使用自带 DNS/连接池，绕过 Java InetAddress。直接在最终发起
+            // HTTP 请求的真实 OkHttp Call 上检查 URL。OkHttp 被 R8 混淆，类名随软件
+            // 商店版本变化：26.10 为 e8e，26.13.2 为 hvd；内部方法名是不可打印字符，
+            // 因此通过无参且返回 okhttp3.p（Response）的方法签名定位。
+            hookOkHttpCall(cl, "主应用 OkHttp", "a.a.a.hvd", "okhttp3.p",
+                    "okhttp3.n", "okhttp3.j");
+            hookOkHttpCall(cl, "主应用 OkHttp 旧版", "a.a.a.e8e", "okhttp3.o",
+                    "okhttp3.m", "okhttp3.j");
+            // OPPO 广告/浏览器 SDK 内置了另一套 NearMe OkHttp，UI 的遥测钩子看不到它。
+            hookOkHttpCall(cl, "NearMe OkHttp", "com.nearme.okhttp3.p",
+                    "com.nearme.okhttp3.r", "com.nearme.okhttp3.q", "com.nearme.okhttp3.l");
+            XposedBridge.log(TAG + "ad network filter installed");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "network hook failed: " + t);
+        }
+    }
+
+    private static void hookOkHttpCall(ClassLoader cl, final String label, String className,
+                                       final String responseType, final String requestType,
+                                       final String urlType) {
+        try {
+            Class<?> realCall = Class.forName(className, false, cl);
+            java.lang.reflect.Method target = null;
+            for (java.lang.reflect.Method m : realCall.getDeclaredMethods()) {
+                // execute() 也返回 Response，但异步 enqueue 直接走内部 response 方法，
+                // 因此跳过 execute / 编译器桥接方法，只挂钩真正发请求的共用内部方法。
+                if (m.getParameterCount() == 0 && m.getReturnType().getName().equals(responseType)
+                        && !m.getName().equals("execute") && !m.isSynthetic()) {
+                    target = m;
+                    break;
+                }
+            }
+            if (target == null) {
+                XposedBridge.log(TAG + "http stack " + label + " has no response method");
+                return;
+            }
+            XposedBridge.hookMethod(target, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    RequestTarget target = requestTarget(p.thisObject, requestType, urlType);
+                    if (target == null) return;
+                    Context c = ensureContext();
+                    if (c == null) return;
+                    boolean block = shouldBlockHost(target.host) || shouldBlockApi(c, target);
+                    if (!block) return;
+                    if (BLOCKED_LOGGED.add(target.url))
+                        XposedBridge.log(TAG + "blocked ad HTTP host=" + target.host
+                                + " url=" + target.url);
+                    abortWith(p, new java.io.IOException(
+                            "Blocked by COUI Market ad cleaner: " + target.host));
+                }
+            });
+            XposedBridge.log(TAG + "http hook installed [" + label + "] " + className);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "http stack " + label + " unavailable: " + t);
+        }
+    }
+
+    /**
+     * 让原方法以指定异常结束。不能直接在 beforeHookedMethod 里 throw：LSPosed 会
+     * 将其视为 hooker 异常并继续执行原方法。运行时 MethodHookParam 若有 setThrowable
+     * 就设置；没有时退回 setResult(null)，两套 OkHttp 的内部 response 方法收到 null
+     * 后都会按请求失败结束。
+     */
+    private static void abortWith(XC_MethodHook.MethodHookParam p, Throwable t) {
+        try {
+            java.lang.reflect.Method setter = p.getClass().getMethod("setThrowable", Throwable.class);
+            setter.setAccessible(true);
+            setter.invoke(p, t);
+            return;
+        } catch (Throwable ignored) {}
+        p.setResult(null);
+        if (ABORT_FALLBACK_LOGGED.compareAndSet(false, true))
+            XposedBridge.log(TAG + "MethodHookParam.setThrowable unavailable; using null response");
+    }
+
+    private static Context ensureContext() {
+        Context c = sAppContext;
+        if (c == null) {
+            c = AppCtx.current();
+            if (c != null) sAppContext = c;
+        }
+        return c;
+    }
+
+    /**
+     * 广告 SDK（com.opos.cmn.func.mixnet / com.opos.acs.fuxi）实际使用 Android 系统内置
+     * 的 HttpURLConnection 实现；它不经过应用内 OkHttp，而且会直接 connect。这里在
+     * execute/connect 入口把广告目标记到当前线程，由下方 Socket 守卫跳过真正的建连。
+     */
+    private static void hookSystemHttpConnection() {
+        try {
+            Class<?> impl = Class.forName("com.android.okhttp.internal.huc.HttpURLConnectionImpl");
+            XC_MethodHook guard = new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    if (!(p.thisObject instanceof java.net.HttpURLConnection)) return;
+                    java.net.HttpURLConnection conn = (java.net.HttpURLConnection) p.thisObject;
+                    java.net.URL url = conn.getURL();
+                    if (url == null) return;
+                    Context c = ensureContext();
+                    if (c == null) return;
+                    String host = url.getHost().toLowerCase(Locale.ROOT);
+                    boolean block = shouldBlockHost(host);
+                    if (block) {
+                        SYSTEM_AD_TARGET.set(host);
+                        if (BLOCKED_LOGGED.add("system:" + host))
+                            XposedBridge.log(TAG + "blocked ad system HTTP host=" + host);
+                    } else {
+                        SYSTEM_AD_TARGET.remove();
+                    }
+                }
+
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    SYSTEM_AD_TARGET.remove();
+                }
+            };
+            // execute(boolean) 是 getInputStream/getOutputStream/connect 的共同入口；
+            // connect 同时挂钩，防止任何实现路径或版本差异漏过。
+            XposedBridge.hookAllMethods(impl, "execute", guard);
+            XposedBridge.hookAllMethods(impl, "connect", guard);
+            XposedBridge.log(TAG + "system HttpURLConnection filter installed");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "system HTTP hook failed: " + t);
+        }
+    }
+
+    /** 实际发包前拒绝系统 HttpURLConnection 调用链上的广告目标。 */
+    private static void hookSocketConnect() {
+        try {
+            XposedBridge.hookAllMethods(java.net.Socket.class, "connect", new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) throws Throwable {
+                    String adTarget = SYSTEM_AD_TARGET.get();
+                    if (adTarget != null && shouldBlockHost(adTarget)) {
+                        if (BLOCKED_LOGGED.add("socket:" + adTarget))
+                            XposedBridge.log(TAG + "blocked ad socket host=" + adTarget);
+                        // setResult 跳过原方法，避免真正进入 native connect；不能直接抛异常，
+                        // LSPosed 会将其视为 hooker 异常并继续执行原方法。
+                        p.setResult(null);
+                        return;
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "socket diagnostic failed: " + t);
+        }
+    }
+
+    private static final class RequestTarget {
+        final String host, path, query, url;
+        RequestTarget(String host, String path, String query, String url) {
+            this.host = host; this.path = path; this.query = query; this.url = url;
+        }
+    }
+
+    /** 推荐内容专用接口；只在该内容对应的隐藏开关开启时停止请求，正常商店接口放行。 */
+    private static boolean shouldBlockApi(Context c, RequestTarget t) {
+        if (!t.host.startsWith("api-") || !t.host.endsWith(".store.heytapmobi.com")) return false;
+        if ("/card/store/v4/user/related/display".equals(t.path))
+            return enabled(c, K_HIDE_EXPLORE);
+        if ("/card/store/v4/recommend/hot".equals(t.path)) {
+            // 实测：应用更新页 source=1&type=2；下载管理页（及原下载更多美好）type=1。
+            String type = queryParam(t.query, "type");
+            if ("2".equals(type)) return enabled(c, K_HIDE_UPDATE);
+            return enabled(c, K_HIDE_DOWNLOAD);
+        }
+        if ("/card/store/v1/installed/ad".equals(t.path))
+            return enabled(c, K_HIDE_DOWNLOAD);
+        return false;
+    }
+
+    private static String queryParam(String query, String name) {
+        if (query == null || query.length() == 0) return null;
+        for (String part : query.split("&")) {
+            int eq = part.indexOf('=');
+            if (eq > 0 && part.substring(0, eq).equals(name)) return part.substring(eq + 1);
+        }
+        return null;
+    }
+
+    /** 从当前版本 OkHttp 的 RealCall / Request / HttpUrl 读取目标，不依赖请求体内容。 */
+    private static RequestTarget requestTarget(Object call, String requestType, String urlType) {
+        try {
+            Object request = null;
+            for (Class<?> c = call.getClass(); c != null && request == null; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                    if (f.getType().getName().equals(requestType)) {
+                        f.setAccessible(true);
+                        request = f.get(call);
+                        if (request != null) break;
+                    }
+                }
+            }
+            if (request == null) return null;
+            Object httpUrl = null;
+            for (java.lang.reflect.Field f : request.getClass().getDeclaredFields()) {
+                if (f.getType().getName().equals(urlType)) {
+                    f.setAccessible(true);
+                    httpUrl = f.get(request);
+                    if (httpUrl != null) break;
+                }
+            }
+            if (httpUrl == null) return null;
+            String full = String.valueOf(httpUrl);
+            java.net.URI uri = new java.net.URI(full);
+            String host = uri.getHost();
+            if (host == null) return null;
+            String path = uri.getRawPath();
+            // 只记录协议、主机和路径；不记录可能携带会话参数的查询串。
+            String safe = uri.getScheme() + "://" + host + (path == null ? "" : path);
+            return new RequestTarget(host.toLowerCase(Locale.ROOT),
+                    path == null ? "" : path, uri.getRawQuery(), safe);
+        } catch (Throwable ignored) { return null; }
+    }
+
+    private static boolean shouldBlockHost(String host) {
+        Context c = sAppContext;
+        if (c == null) return false;
+        if (!enabled(c, K_HIDE_EXPLORE) && !enabled(c, K_HIDE_UPDATE) && !enabled(c, K_HIDE_DOWNLOAD))
+            return false;
+        for (String suffix : AD_SUFFIXES) {
+            if (host.equals(suffix) || host.endsWith("." + suffix)) return true;
+        }
+        return false;
+    }
+
+    /** 设置切换后清掉软件商店旧连接；由模块 UI 在保存成功后调用，避免复用已建立的广告长连接。 */
+    public static void reloadHostAsync() {
+        new Thread(() -> {
+            for (String su : new String[]{"/product/bin/su", "/debug_ramdisk/su", "/system/bin/su"}) {
+                try {
+                    Process p = Runtime.getRuntime().exec(new String[]{su, "-c", "am force-stop com.heytap.market"});
+                    if (p.waitFor() == 0) return;
+                } catch (Throwable ignored) {}
+            }
+        }, "FCT-Market-Reload").start();
+    }
+
     private static void attach(final Activity activity) {
         try {
+            sAppContext = activity.getApplicationContext();
             if (ATTACHED.containsKey(activity)) { schedule(activity); return; }
             ATTACHED.put(activity, Boolean.TRUE);
             final View decor = activity.getWindow().getDecorView();
+            // 必须在第一帧提交前隐藏，不能等 OnGlobalLayout 后再 postDelayed：
+            // 那时原始推荐区已经画出一帧，用户会看到“先闪出再消失”。
+            decor.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() {
+                    try {
+                        return !apply(activity, decor);
+                    } catch (Throwable t) {
+                        XposedBridge.log(TAG + "preDraw apply failed: " + t);
+                        return true;
+                    }
+                }
+            });
             decor.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
                 @Override public void onGlobalLayout() { schedule(activity); }
             });
@@ -95,7 +364,7 @@ public final class MarketHooks {
         catch (Throwable t) { return false; }
     }
 
-    private static void apply(Activity activity, View decor) {
+    private static boolean apply(Activity activity, View decor) {
         boolean exploreOn = enabled(activity, K_HIDE_EXPLORE);
         boolean updateOn = enabled(activity, K_HIDE_UPDATE);
         boolean downloadOn = enabled(activity, K_HIDE_DOWNLOAD);
@@ -144,6 +413,7 @@ public final class MarketHooks {
                     + " explore=" + exploreOn + " update=" + updateOn + " download=" + downloadOn
                     + " targets=" + targets.size());
         }
+        return changed;
     }
 
     private static int resolveId(Context c, String name, int fallback) {

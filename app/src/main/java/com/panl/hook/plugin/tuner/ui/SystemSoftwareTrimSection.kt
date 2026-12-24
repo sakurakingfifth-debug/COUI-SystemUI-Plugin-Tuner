@@ -73,6 +73,7 @@ internal fun SoftwareStoreSection() {
                         ctx, MarketHooks.K_HIDE_EXPLORE, if (want) 1 else 0
                     ) { result ->
                         if (hideExplore.settle(token, want, result)) showSaveFailure(appCtx, result)
+                        else if (result == Prefs.OK) MarketHooks.reloadHostAsync()
                     }
                 },
                 showDivider = true
@@ -89,6 +90,7 @@ internal fun SoftwareStoreSection() {
                         ctx, MarketHooks.K_HIDE_UPDATE, if (want) 1 else 0
                     ) { result ->
                         if (hideUpdate.settle(token, want, result)) showSaveFailure(appCtx, result)
+                        else if (result == Prefs.OK) MarketHooks.reloadHostAsync()
                     }
                 },
                 showDivider = true
@@ -105,6 +107,7 @@ internal fun SoftwareStoreSection() {
                         ctx, MarketHooks.K_HIDE_DOWNLOAD, if (want) 1 else 0
                     ) { result ->
                         if (hideDownload.settle(token, want, result)) showSaveFailure(appCtx, result)
+                        else if (result == Prefs.OK) MarketHooks.reloadHostAsync()
                     }
                 },
                 showDivider = false
