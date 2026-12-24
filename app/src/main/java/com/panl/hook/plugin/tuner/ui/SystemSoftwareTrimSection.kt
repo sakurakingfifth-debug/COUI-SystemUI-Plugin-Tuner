@@ -52,6 +52,12 @@ internal fun SoftwareStoreSection() {
     val hideExplore = remember {
         PrefToggleState(Prefs.getInt(ctx, MarketHooks.K_HIDE_EXPLORE, 0) != 0)
     }
+    val hideUpdate = remember {
+        PrefToggleState(Prefs.getInt(ctx, MarketHooks.K_HIDE_UPDATE, 0) != 0)
+    }
+    val hideDownload = remember {
+        PrefToggleState(Prefs.getInt(ctx, MarketHooks.K_HIDE_DOWNLOAD, 0) != 0)
+    }
     val icon = ImageVector.vectorResource(R.drawable.ic_oldchip_grid_eraser)
     Column {
         PuiGroup(title = null) {
@@ -67,6 +73,38 @@ internal fun SoftwareStoreSection() {
                         ctx, MarketHooks.K_HIDE_EXPLORE, if (want) 1 else 0
                     ) { result ->
                         if (hideExplore.settle(token, want, result)) showSaveFailure(appCtx, result)
+                    }
+                },
+                showDivider = true
+            )
+            PuiSwitchRow(
+                icon = null,
+                vector = icon,
+                title = stringResource(R.string.lbl_market_hide_update),
+                subtitle = stringResource(R.string.sub_market_hide_update),
+                checked = hideUpdate.checked,
+                onChange = { want ->
+                    val token = hideUpdate.request(want)
+                    Prefs.putGlobalAsync(
+                        ctx, MarketHooks.K_HIDE_UPDATE, if (want) 1 else 0
+                    ) { result ->
+                        if (hideUpdate.settle(token, want, result)) showSaveFailure(appCtx, result)
+                    }
+                },
+                showDivider = true
+            )
+            PuiSwitchRow(
+                icon = null,
+                vector = icon,
+                title = stringResource(R.string.lbl_market_hide_download),
+                subtitle = stringResource(R.string.sub_market_hide_download),
+                checked = hideDownload.checked,
+                onChange = { want ->
+                    val token = hideDownload.request(want)
+                    Prefs.putGlobalAsync(
+                        ctx, MarketHooks.K_HIDE_DOWNLOAD, if (want) 1 else 0
+                    ) { result ->
+                        if (hideDownload.settle(token, want, result)) showSaveFailure(appCtx, result)
                     }
                 },
                 showDivider = false

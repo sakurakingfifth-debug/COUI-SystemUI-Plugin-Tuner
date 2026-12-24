@@ -195,6 +195,10 @@
     <string name="sub_entry_software_store">管理软件商店推荐内容</string>
     <string name="lbl_market_hide_explore">隐藏“在这里，继续探索”</string>
     <string name="sub_market_hide_explore">关闭软件商店“我的”页底部的应用推荐区</string>
+    <string name="lbl_market_hide_update">隐藏“新的应用，新的心情”</string>
+    <string name="sub_market_hide_update">关闭“应用更新”页底部的应用推荐与广告</string>
+    <string name="lbl_market_hide_download">隐藏“下载更多美好”</string>
+    <string name="sub_market_hide_download">关闭“下载管理”页的应用推荐与广告</string>
     <string name="market_hide_tip">首次点击后才记忆；返回软件商店即时生效。</string>
     <string name="lbl_feature_aod">全景息屏与灵感接续</string>
     <string name="sub_feature_aod">恢复全景、灵感息屏与全天显示</string>
