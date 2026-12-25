@@ -34,7 +34,7 @@ import de.robv.android.xposed.XposedBridge;
  * {@code View.setBackdropRenderEffect} 让 RenderThread 在节点身后直接取得实时合成
  * 画面；GPU Kawase 模糊后作为玻璃的 u_LiveBackdrop。可见时每次绘制预约显示帧，
  * 因而颜色随背景在呈现帧更新，而不是由 CPU 定时截图。节点只保存当前时刻的灰度字形
- * 模板；分钟变化或横向切页的缩放变化时才重生成。</p>
+ * 模板；分钟变化或入场/退场/横滑的缩放变化时才重建。</p>
  */
 public final class GlassClockView extends FrameLayout {
     private static final String TAG = "[FCT-GlassClock] ";
@@ -71,7 +71,7 @@ public final class GlassClockView extends FrameLayout {
     private Bitmap mGlyphMask;
     private boolean mGlyphMasksDirty = true;
     /**
-     * 横向切页时只改变字形模板内的缩放，不缩放这个带实时 backdrop RenderEffect 的 View。
+     * 纵向入场/退场及横向切页时只改变字形模板内的缩放，不缩放带实时 backdrop RenderEffect 的 View。
      * 实测直接 setScaleX/Y 会让 RenderEffect 仍按原尺寸输出并被较小的图层裁掉下半截，
      * 只剩局部笔画；模板内缩放则保持节点尺寸不变，整组数字的真实玻璃效果一起等比收缩。
      */
@@ -121,7 +121,7 @@ public final class GlassClockView extends FrameLayout {
         scale = Math.max(0f, Math.min(1f, scale));
         if (Math.abs(scale - mGlyphScale) < 0.0005f) return;
         mGlyphScale = scale;
-        if (mBackdropActive && getWidth() > 0) rebuildGlyphMasks("horizontal");
+        if (mBackdropActive && getWidth() > 0) rebuildGlyphMasks("motion");
     }
 
     /** 同步原生分钟文本；五个真实 TextView 同时充当字形模板。 */
@@ -226,9 +226,9 @@ public final class GlassClockView extends FrameLayout {
     }
 
     /**
-     * 把五个真实 TextView 当前时刻的字形按原坐标（或横向切换时的等比缩放坐标）录制为
+     * 把五个真实 TextView 当前时刻的字形按原坐标（或手势过渡时的等比缩放坐标）录制为
      * 灰度/覆盖率位图，绑定到实时着色器的 u_ClockTex / u_BlurClockTex 静态输入。只在挂载、
-     * 分钟变化或横向缩放变化时生成，不参与逐帧背景采样。
+     * 分钟变化或过渡缩放变化时生成，不参与逐帧背景采样。
      */
     private void rebuildGlyphMasks(String reason) {
         if (!mBackdropActive || sLiveShader == null) return;
