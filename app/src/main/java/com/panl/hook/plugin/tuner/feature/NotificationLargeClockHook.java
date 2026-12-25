@@ -38,8 +38,9 @@ import de.robv.android.xposed.XposedBridge;
  * <p>51.68：竖屏下拉时不再先显示原生小号页脚时间，而是把实时玻璃大钟放在 SystemUI 根层直接
  * 接替桌面大钟的位置（实测同尺寸、仅低56px），随后随手势缓缓上提56px到位，行程中只有轻微
  * 呼吸收缩并保持不透明；布局让位/日期归中采用独立的平滑曲线，形成克制分层动效。退出沿原路
- * 落回桌面钟位置才淡出。叠层不跟随拖动容器的缩放/裁剪，横向切页时跟随通知页位移并保留同一
- * 实例。横屏、锁屏、息屏和控制中心独占页面时恢复系统原生时钟与布局。</p>
+ * 落回桌面钟位置才淡出。叠层不跟随拖动容器的缩放/裁剪；横向切页时像通知卡片一样相对
+ * 屏幕固定原位，由滑入的控制中心页面自然遮盖并保留同一实例。横屏、锁屏、息屏和控制中心
+ * 独占页面时恢复系统原生时钟与布局。</p>
  *
  * <p>日期移到屏幕中轴并下放到时钟上方；运营商/状态图标行通过它未被系统动画的父容器
  * 下移；通知栈使用自己的 ConstraintLayout 参数改高度和 topMargin，让完整视口位于时钟
@@ -323,7 +324,7 @@ public final class NotificationLargeClockHook {
         if (ensureOverlay(source, s) == null) return;
         syncOverlay(source, s);
         // 控制中心已真正遮住通知页时冻结通知页版式，不能把它的头部/列表偏移误用于磁贴页；
-        // 但在横向分页手势中两页同时可见，叠层仍需保留并跟随通知页位移，绝不能退回小钟。
+        // 但在横向分页手势中两页同时可见，叠层仍需保留在原位由滑入页自然遮盖，绝不能退回小钟。
         boolean controlCenterMasking = ControlCentreModule.isControlCenterVisible()
                 && ControlCentreModule.isControlCenterMaskingNotification();
         if (!controlCenterMasking) {
@@ -532,14 +533,14 @@ public final class NotificationLargeClockHook {
         float arc = (float) Math.sin(Math.PI * liftWeight);
         float scale = 1f - GLASS_LIFT_BREATH * arc;
         float lift = DESKTOP_CLOCK_OFFSET_Y * (1f - liftWeight);
-        boolean controlCenterVisible = ControlCentreModule.isControlCenterVisible();
-        boolean controlCenterMasking = controlCenterVisible
+        boolean controlCenterMasking = ControlCentreModule.isControlCenterVisible()
                 && ControlCentreModule.isControlCenterMaskingNotification();
-        float pageTx = controlCenterVisible ? ControlCentreModule.notificationPageTranslationX() : 0f;
         float visibleWeight = controlCenterMasking ? 0f : overlayWeight;
         if (big.getScaleX() != scale) big.setScaleX(scale);
         if (big.getScaleY() != scale) big.setScaleY(scale);
-        if (big.getTranslationX() != pageTx) big.setTranslationX(pageTx);
+        // 与下方通知卡片一样保持屏幕上的相对固定位置：不额外叠加通知页 translationX。
+        // 横向切页时控制中心页面从右侧滑入并自然遮住大钟右缘，避免整个钟被左移后提前裁切。
+        if (big.getTranslationX() != 0f) big.setTranslationX(0f);
         if (big.getTranslationY() != lift) big.setTranslationY(lift);
         // 收起时保留极小预热透明度，backdrop 在手势前就已完成首帧采样；实际可见度由曲线控制。
         float drawAlpha = Math.max(visibleWeight, GLASS_WARM_ALPHA);
@@ -733,12 +734,6 @@ public final class NotificationLargeClockHook {
         float tx = d.baseTranslationX + (d.targetTx - d.baseTranslationX) * mix;
         float ty = d.baseTranslationY + (d.targetTy - d.baseTranslationY) * mix;
         ty -= footerSpring(source) * weight;
-        if (ControlCentreModule.isControlCenterVisible()) {
-            // 日期是独立定位层，不像大时钟那样天然位于通知页里。横向切页时通知页只是平移，
-            // 这里叠加同一个通知页 translationX，让日期与大时钟共用同一段页面位移：返回时
-            // 一起从左侧滑入，进入控制中心时一起向左滑出，落地后偏移归零、自然回到居中位置。
-            tx += ControlCentreModule.notificationPageTranslationX() * weight;
-        }
         if (date.getTranslationX() != tx) date.setTranslationX(tx);
         if (date.getTranslationY() != ty) date.setTranslationY(ty);
     }
