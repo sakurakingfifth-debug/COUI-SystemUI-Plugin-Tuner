@@ -36,6 +36,7 @@ import com.panl.hook.plugin.tuner.ui.PopSection
 import com.panl.hook.plugin.tuner.ui.SubPageHeader
 import com.panl.hook.plugin.tuner.ui.SystemSoftwareTrimSection
 import com.panl.hook.plugin.tuner.ui.SoftwareStoreSection
+import com.panl.hook.plugin.tuner.ui.XiaobuAssistantSection
 import com.panl.hook.plugin.tuner.ui.captureBounds
 import com.panl.hook.plugin.tuner.ui.DesktopSection
 import com.panl.pui.PuiGroup
@@ -112,6 +113,7 @@ class SubPageActivity : ComponentActivity() {
     const val PAGE_FEATURE = "feature"
     const val PAGE_SYSTEM_TRIM = "system_trim"
     const val PAGE_MARKET_CLEAN = "market_clean"
+    const val PAGE_XIAOBU_CLEAN = "xiaobu_clean"
     }
 }
 
@@ -136,6 +138,7 @@ private fun SubPageBody(
             SubPageActivity.PAGE_FEATURE -> stringResource(R.string.entry_feature_completion)
             SubPageActivity.PAGE_SYSTEM_TRIM -> stringResource(R.string.entry_system_software_trim)
             SubPageActivity.PAGE_MARKET_CLEAN -> stringResource(R.string.entry_software_store)
+            SubPageActivity.PAGE_XIAOBU_CLEAN -> stringResource(R.string.entry_xiaobu_assistant)
         else -> stringResource(R.string.entry_sysui)
     }
     BackHandler { onBack() }
@@ -214,6 +217,10 @@ private fun SubPageBody(
             SubPageActivity.PAGE_MARKET_CLEAN -> item {
                 Spacer(Modifier.height(6.dp))
                 SoftwareStoreSection()
+            }
+            SubPageActivity.PAGE_XIAOBU_CLEAN -> item {
+                Spacer(Modifier.height(6.dp))
+                XiaobuAssistantSection()
             }
             else -> item {
                 Spacer(Modifier.height(4.dp))

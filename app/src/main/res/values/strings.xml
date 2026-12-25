@@ -193,6 +193,10 @@
     <string name="sub_entry_system_software_trim">精简系统应用冗余内容</string>
     <string name="entry_software_store">软件商店</string>
     <string name="sub_entry_software_store">管理软件商店推荐内容</string>
+    <string name="entry_xiaobu_assistant">小布助手</string>
+    <string name="sub_entry_xiaobu_assistant">隐藏小布助手的年度报告推荐</string>
+    <string name="lbl_xiaobu_hide_annual_report">隐藏“小布年度报告”</string>
+    <string name="sub_xiaobu_hide_annual_report">关闭小布助手首页与语音唤醒浮层中的年度报告推荐卡片</string>
     <string name="lbl_market_hide_explore">隐藏“在这里，继续探索”</string>
     <string name="sub_market_hide_explore">关闭软件商店“我的”页底部的应用推荐区</string>
     <string name="lbl_market_hide_update">隐藏“新的应用，新的心情”</string>

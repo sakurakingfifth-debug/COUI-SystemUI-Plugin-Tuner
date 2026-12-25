@@ -22,6 +22,7 @@ import com.panl.pui.PuiSwitchRow
 @Composable
 internal fun SystemSoftwareTrimSection(onOpen: (String, Rect?) -> Unit) {
     var storeRect by remember { androidx.compose.runtime.mutableStateOf<Rect?>(null) }
+    var xiaobuRect by remember { androidx.compose.runtime.mutableStateOf<Rect?>(null) }
     val icon = ImageVector.vectorResource(R.drawable.ic_oldchip_grid_eraser)
     Column {
         PuiGroup(title = null) {
@@ -30,10 +31,20 @@ internal fun SystemSoftwareTrimSection(onOpen: (String, Rect?) -> Unit) {
                 vector = icon,
                 title = stringResource(R.string.entry_software_store),
                 subtitle = stringResource(R.string.sub_entry_software_store),
-                showDivider = false,
+                showDivider = true,
                 showChevron = true,
                 modifier = Modifier.captureBounds { storeRect = it },
                 onClick = { onOpen("market_clean", storeRect) }
+            )
+            PuiListRow(
+                icon = null,
+                vector = icon,
+                title = stringResource(R.string.entry_xiaobu_assistant),
+                subtitle = stringResource(R.string.sub_entry_xiaobu_assistant),
+                showDivider = false,
+                showChevron = true,
+                modifier = Modifier.captureBounds { xiaobuRect = it },
+                onClick = { onOpen("xiaobu_clean", xiaobuRect) }
             )
         }
     }

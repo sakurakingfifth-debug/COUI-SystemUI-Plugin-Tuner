@@ -24,5 +24,7 @@
         <item>com.oplus.uxdesign</item>
         <!-- 系统软件精简：软件商店 -->
         <item>com.heytap.market</item>
+        <!-- 系统软件精简：小布助手年度报告推荐卡片 -->
+        <item>com.heytap.speechassist</item>
     </string-array>
 </resources>

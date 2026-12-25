@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`50.7`（`versionCode 586`）。源码包文件名中的 `50.7` 不是构建元数据里的版本号。
+当前工程版本：`51.1`（`versionCode 591`）。源码包文件名中的 `51.1` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -21,9 +21,10 @@
 | 系统桌面 | 全景虚拟屏、多分屏/浮窗数量、密度保持 |
 | 振动 | 触摸/通知/铃声强度、触摸与最近任务堆叠滑动振动 |
 | 系统软件精简 → 软件商店 | “我的”“应用更新”“下载管理”三处推荐区独立隐藏并阻断对应推荐/广告联网；可选解除国家/地区切换限制 |
+| 系统软件精简 → 小布助手 | 隐藏“2026 小布年度报告”运营推荐卡片，保留其它建议、待办与资讯日报 |
 | 杂项/设置 | DPI、导航模式、重启/重新优化、在线更新、多语言等 |
 
-主 APK 包名 `com.panl.hook.plugin.tuner`，Xposed 入口是 `com.panl.hook.plugin.tuner.MainHook`。LSPosed 推荐作用域（`res/values/arrays.xml` 的 `xposed_scope`）：系统界面 `com.android.systemui`、系统界面插件 `com.oplus.systemui.plugins`、相机 `com.oplus.camera`、相册 `com.coloros.gallery3d`、系统框架 `android`、多窗口 `com.oplus.pscanvas`、系统桌面 `com.android.launcher`、速览/负一屏 `com.coloros.assistantscreen`、软件商店 `com.heytap.market`；按实际需要勾选。
+主 APK 包名 `com.panl.hook.plugin.tuner`，Xposed 入口是 `com.panl.hook.plugin.tuner.MainHook`。LSPosed 推荐作用域（`res/values/arrays.xml` 的 `xposed_scope`）：系统界面 `com.android.systemui`、系统界面插件 `com.oplus.systemui.plugins`、相机 `com.oplus.camera`、相册 `com.coloros.gallery3d`、系统框架 `android`、多窗口 `com.oplus.pscanvas`、系统桌面 `com.android.launcher`、速览/负一屏 `com.coloros.assistantscreen`、软件商店 `com.heytap.market`、小布助手 `com.heytap.speechassist`；按实际需要勾选。
 
 ### 系统软件精简 → 软件商店
 
@@ -43,6 +44,16 @@
 - 实现依赖实测的软件商店 **26.13.2_CN** 混淆类/方法与接口路径（并保留 26.10 的备份映射）；软件商店升级后若混淆名或下发接口变化，需要重新核对映射。关闭全部开关后不再拦截推荐接口、广告和跟踪网络。
 - **首页“精品随心选”**：首页是混合卡片的分页流，首段标题带在第一张普通应用卡上，随后连续普通应用卡直至第一条运营卡（“为你精选”等）。开启后在 `OnPreDraw` 按适配器位置学习并记住首段范围，隐藏该段所有子项，并将隐藏项临时折叠为 0 高和 0 上下边距，滚出屏幕后的回收项仍按范围处理；随后主动触发商店原生加载更多并把列表定位回顶部，使后续首页卡片直接补上且底部按钮仍为“首页”。实测接口拦截首屏后自动请求 `.../home/compress?size=10&start=0&times=1` 及后续分页，页面从“为你精选/本周热门app”等卡片开始，上下滚动不出现“精品随心选”；关闭开关后首屏原样恢复。此段识别依赖 26.13.2_CN 首页卡片结构。
 - **允许自由切换国家/地区**只在 `fct_market_allow_region=1` 时生效。第一层 Hook `com.heytap.mspsdk.regionv3.impl.g` 的目标地区资格检查：原逻辑只有“账号/SIM/LBS/IP/系统地区”推导出的推荐列表包含目标才成功，现在开启时直接返回内存中的允许结果；第二层 Hook `com.heytap.market.overseastravel.RegionRiskRepo` 的风险结果解析，开启时若风险控制未返回允许则改为允许。不伪造账号、SIM、定位或运营商数据，也不改商店服务器；协议确认、地区落盘、海外内容/服务切换及软件商店自动重启仍由原流程完成。实机已验证开启后可切到阿尔及利亚、自动重启并加载海外商店，冷启动后设置页仍显示“阿尔及利亚”；关闭后再次选择阿尔及利亚会恢复原“请到达当地后再尝试”限制。该开关依赖 26.13.2_CN 的 MSP SDK/商店内部类，切换服务地区会改变商店可见内容与联网服务。
+
+### 系统软件精简 → 小布助手
+
+打开 **功能 → 系统软件精简 → 小布助手**（位于“软件商店”下方），只有一个独立开关 **隐藏“小布年度报告”**，首次默认关闭；设置键为 `fct_xiaobu_hide_annual_report`。保存成功后通过 root 强制停止 `com.heytap.speechassist`，重新打开小布助手即按新状态加载。
+
+- 只匹配“小布年度报告 / 默契‘布’止一点”这一类运营卡片，忽略空格、换行、引号和末尾箭头；其它 NowCard、普通问小布建议、“待办”“资讯日报”和聊天内容不受影响。
+- **小布助手首页**：在 `NowCardIconTextView.setContent` 渲染实际文案前匹配“小布年度报告 / 默契‘布’止一点”。命中时把当前卡片根视图以及外层 `now_card_container` 临时设为 `GONE`，其它 Now 卡片不受影响；之后非目标文案到来或开关关闭时恢复此前记录的可见性。因为拦截发生在原始文本渲染之前，不依赖首帧后延时隐藏。
+- **桌面“问小布”/长按电源的语音浮层**：该窗口属于同一进程的 `com.heytap.speechassist`，类型为 `APPLICATION_OVERLAY`。其底部推荐由 `NewCuiStartRecommendView.setData(List<QueryItem>)` 下发；开启时在消费列表前过滤 `query/subTitle` 命中年度报告的 `QueryItem`，其它提问建议照常保留。若全部条目均被过滤则隐藏推荐容器，避免空高。
+- 只作用于小布助手进程的显示数据，不删数据库、不修改账号/服务器数据、不伪造或改写小布回复，也不影响语音识别、聊天与其它卡片。关闭后不替换数据、不隐藏视图，强停重开恢复原推荐。
+- 实机基线为 **小布助手 13.5.2**（`com.heytap.speechassist`）；实现依赖该版本的 `NewCuiStartRecommendView`、`QueryItem` 与 NowNext `NowCardIconTextView`，小布助手大版本升级后需重新核对。LSPosed 推荐作用域已加入 `com.heytap.speechassist`，实际启用仍需在 LSPosed 中勾选。
 
 ### 相机大师模式调色盘（实验）
 
