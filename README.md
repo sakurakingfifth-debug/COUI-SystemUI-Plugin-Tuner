@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`51.66`（`versionCode 656`）。源码包文件名中的 `51.66` 不是构建元数据里的版本号。
+当前工程版本：`51.67`（`versionCode 657`）。源码包文件名中的 `51.67` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -108,12 +108,13 @@
 ColorOS 独立通知/控制中心的「设备空间」是 `QsPanelPlugin(innerFake_device)`，由 `OplusPanelPluginScanner` 注入，并不在自定义网格读取的 `TileViewModel / MediaViewModel / BrightnessVolumeViewModel` 列表里，因此旧实现开启可调整磁贴后只能看到其他磁贴，原生设备空间的两张设备卡片在面板中丢失。
 
 - `ControlCentreModule` 安装原生插件捕获 Hook（`onPluginConnected`，spec=`innerFake_device`），只读取系统已经注入 `IHostAbility` 的同一个 `SysUiPluginService`，不自行伪造设备状态。
-- 新增 `DeviceSpaceSource`：作为网格首个原生 widget，id=`innerFake_device`，默认4×1全宽；按 ColorOS 独立 QS 的原生调用 `SpanSizeInPlugin(4,1)` + `device_mode_key=1` 调用插件的 `onCreateView`，把真正的设备空间面板挂到自定义 `TileView`，因此设备卡片、电量环、设备状态、原生点击/二级交互仍由官方插件负责；start/stop对应 `setListening`。系统可能在插件连接完成后再次重建自己的面板，源会短暂监测宿主并在被原生偷走后重新挂载；原生宿主始终保留，合成项不可删除。
+- 新增 `DeviceSpaceSource`：作为网格首个原生 widget，id=`innerFake_device`，原生挂载固定4×1；按 ColorOS 独立 QS 的原生调用 `SpanSizeInPlugin(4,1)` + `device_mode_key=1` 调用插件的 `onCreateView`，把真正的设备空间面板挂到自定义 `TileView`，因此设备卡片、电量环、设备状态、原生点击/二级交互仍由官方插件负责；start/stop对应 `setListening`。系统可能在插件连接完成后再次重建自己的面板，源会短暂监测宿主并在被原生偷走后重新挂载；原生宿主始终保留，合成项不可删除。
 - 自定义网格的材质/焦点层仍由 `TileView`管理，原生面板通过既有 `nativeTouch` 路径接收触摸；不对其重画圆角或修改形状。插件晚于首帧连接时，`readEntries` 在系统状态更新后仍会重新按id复用该源。
 - **44.3 对齐**：原生插件四个Square卡片在本机自然布局为宽217px、步长266px（整行1015px），自定义网格内容宽度只有990px（四列216px、列距42px、步长258px），导致第四张越界25px被父容器裁切。`DeviceSpaceSource.alignNativeRow()`在官方`COUIRecyclerView→row_layout`的直接子卡上做横向对齐：左缘依次贴合四列起点0/258/516/774px，宽度217→216px（只缩0.5%，高度保持216px，仍是正圆且与其它1×1磁贴同大）；原生面板重建、卡片状态变化后每400ms复核并重新贴合，不重画也不改官方插件内部代码。
 - **51.37 原生零宽卡片修复**：实机发现插件已连接并挂载原生面板，但部分启动路径下四个可见子卡（3 个 `SquareDeviceCardView`、1 个 `SquareEntranceCardView`）的已有高度为186px、布局宽度却为0px，父容器只剩空白描边，旧对齐逻辑因只收集 `width>0` 的卡片而全部跳过。`alignNativeRow()`现对可见且 `width<=0、height>0` 的原生子卡，把它的 `LayoutParams.width` 恢复为当前自然高度（186px，保持方形），累计修复数量后请求 `row_layout → COUIRecyclerView → host` 重新布局；下一轮400ms复核时四张卡恢复为自然的186×186，再交给44.3的既有四列对齐缩放到216×216并贴合步长258/起点0、258、516、774px。该自愈只修正原生错误宽度，不重画、不修改官方插件内部实现；日志保留 `DeviceSpace repaired zero-width native cards` 与 `DeviceSpace aligned` 可供验证。
 - **51.65 设备卡统一锁为1×1并修正矩形卡偏移**：取消51.64短暂引入的“未发现就隐藏”，未连接、未发现的设备继续显示，模块不再读取状态文字或隐藏任何设备卡。所有可见设备卡仍由 `DeviceSpaceSource.alignNativeRow()` 按原生四列网格（竖屏单元216px、间距42px、步长258px；横屏200px）严格等比缩放为1×1并居中，同一行同轴。新发现 ColorOS 对平板等设备使用 `RectangleDeviceCardView`：它原生面向宽矩形，电量环约束水平重心 `horizontalBias=0.1` 放在左侧，右边留给设备文字；在自定义网格锁成1×1后文字被裁掉，环形图标仍偏在左侧，看起来就“歪了”。51.65 对该原生电量环把纵横约束重心设为 `(0.5,0.5)`，让它在方形卡内居中；不改电量、设备名、连接状态、颜色、点击，也不影响旁边的 `SquareDeviceCardView`/入口卡。
-- **44.5 横屏**：`PanelSession`移除仅竖屏启用门禁。`TileGrid.onMeasure`根据可用宽高自动切响应式布局：竖屏仍为4列×7/8行、整机原排列和触摸/形状完全保留；横屏（本机可用2548×1055px）改为8列×4行，单元由宽度约束改为高度约束，实测200×200px，行距242px、整组1894px居中（左右各439px）。按竖屏视觉顺序紧凑重排，横屏自动重排仅当前会话内存有效，不回写竖屏保存的4列坐标；转回竖屏恢复原布局。`MediaTileLayout`仍把原生4列宽媒体识别为宽布局。设备空间仍占4列，在横屏从自然217×217等比缩到200×200并对齐四列（起点0/242/484/726px相对host，宿主宽926px），与其它圆磁贴一致，原生点击不偏移。
+- **51.67 设备空间外框随可见卡数自适应为1×4/1×3/1×2，不压缩不变形**：ColorOS 插件只上报4×1有效尺寸，所以仍以原生 `SpanSizeInPlugin(4,1)` 挂载，不向 `setNewSize` 盲传3×1/2×1；原生面板内部继续按自己的四列测量（实机方形卡自然186×186px），外层则由 `TileLayout` 新增的3列 `Span.WIDE3` 与 `TileSource.preferredSize()` 控制。`DeviceSpaceSource.alignNativeRow()` 读取实际可见的原生卡片数（包括当前“未发现”的 OPPO Pad 5，不按连接状态筛选），连续两次看门狗读数一致后，把所需列数限制在2–4列并通知外层 `TileView` 自动收紧或展开：4张卡→1×4（990px）、3张→1×3（732px）、2张→1×2（474px）。卡片不再按容器宽度二次压缩：始终以当前方向标准1×1单元的216×216px（竖屏，列为42px间距、258px步长）或200×200px（横屏）等比缩放并居中，所有真实可见卡都必须放进窗口，因此缩窄不裁剪圆形卡、不隐藏卡、不拉伸电量环；多出的列立即由其它普通磁贴紧凑补位。外框关闭 `clipChildren`，原生卡底部的圆弧不会被测量高度186px的中间层裁掉。编辑态仍可选中设备空间、点按右侧缩放手柄从贴合宽度逐级拉长到1×4，但可选尺寸绝不会小于可见卡数量（3张卡仅1×3/1×4，2张卡为1×2/1×3/1×4），不会为了缩窄而隐藏或压扁设备卡。
+- **44.5 横屏**：`PanelSession`移除仅竖屏启用门禁。`TileGrid.onMeasure`根据可用宽高自动切响应式布局：竖屏仍为4列×7/8行、整机原排列和触摸/形状完全保留；横屏（本机可用2548×1055px）改为8列×4行，单元由宽度约束改为高度约束，实测200×200px，行距242px、整组1894px居中（左右各439px）。按竖屏视觉顺序紧凑重排，横屏自动重排仅当前会话内存有效，不回写竖屏保存的4列坐标；转回竖屏恢复原布局。`MediaTileLayout`仍把原生4列宽媒体识别为宽布局。设备空间自51.67起也按可见卡数缩减列宽，不再固定占4列；卡片仍映射到横屏标准200×200单元、列步长242px。该横屏分支沿用既有单元度量规则，本轮实机只验证了竖屏的1×3与1×2。
 
 ### 蓝牙/WLAN/个人热点二级面板尺寸（44.6）
 

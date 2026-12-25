@@ -14,6 +14,8 @@ interface TileSource {
     default TileLayout.Span allowedSize(TileLayout.Span proposed) {
         return proposed.columns() <= 2 ? proposed : new TileLayout.Span(2, proposed.rows());
     }
+    /** Optional content-driven preferred span (for example a row that fits its visible cards). */
+    default TileLayout.Span preferredSize(TileLayout.Span current) { return current; }
     default List<TileLayout.Span> resizeSizes() { return TileLayout.SIZES.subList(0, 4); }
     void start(Consumer<State> observer);
     void stop();

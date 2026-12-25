@@ -1890,6 +1890,23 @@ final class TileGrid extends ViewGroup {
                 setStateDescription(next.status());
                 material.invalidate();
                 caption.invalidate();
+                // Content-driven widgets (device space) may fit fewer/more grid columns when
+                // their populated card count changes. Defer so the source callback never
+                // mutates the occupied layout while a state broadcast is still in flight.
+                if (cell != null) {
+                    TileLayout.Span preferred = source.preferredSize(cell.span());
+                    if (preferred != null && !preferred.equals(cell.span())
+                            && preferred.equals(source.allowedSize(preferred))) {
+                        post(() -> {
+                            if (!observing || cell == null) return;
+                            TileLayout.Span wanted = source.preferredSize(cell.span());
+                            if (wanted != null && !wanted.equals(cell.span())
+                                    && wanted.equals(source.allowedSize(wanted))) {
+                                changeSize(TileView.this, wanted);
+                            }
+                        });
+                    }
+                }
             });
         }
 

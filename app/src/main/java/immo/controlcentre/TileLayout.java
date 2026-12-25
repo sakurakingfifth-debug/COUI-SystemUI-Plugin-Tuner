@@ -13,18 +13,19 @@ final class TileLayout {
     static int rowsPerPage = ROWS_PER_PAGE;
     static final int MAX_SAVED_ROWS = 512;
     static final List<Span> SIZES = List.of(Span.SMALL, Span.WIDE, Span.TALL, Span.LARGE,
-            Span.FULL_WIDE, Span.FULL_LARGE);
+            Span.FULL_WIDE, Span.FULL_LARGE, Span.WIDE3);
 
     record Span(int columns, int rows) {
         static final Span SMALL = new Span(1, 1);
         static final Span WIDE = new Span(2, 1);
         static final Span TALL = new Span(1, 2);
         static final Span LARGE = new Span(2, 2);
+        static final Span WIDE3 = new Span(3, 1);
         static final Span FULL_WIDE = new Span(4, 1);
         static final Span FULL_LARGE = new Span(4, 2);
 
         Span {
-            if ((columns != 1 && columns != 2 && columns != 4 && columns != 8) || rows < 1 || rows > 2) {
+            if ((columns != 1 && columns != 2 && columns != 3 && columns != 4 && columns != 8) || rows < 1 || rows > 2) {
                 throw new IllegalArgumentException("Invalid tile size");
             }
         }

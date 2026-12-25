@@ -38,6 +38,20 @@ final class DeviceSpaceSource implements TileSource {
     private FrameLayout hostView;
     private int attachAttempts;
     private String lastAlignment;
+    /** 外层 TileView 当前的列宽（1×2/1×3/1×4）；原生插件自身始终保持4列内部排版。 */
+    private TileLayout.Span currentSpan = TileLayout.Span.FULL_WIDE;
+    /** 实测可见原生设备卡数量，决定设备空间需要的最小列数（不用卡片状态筛选）。 */
+    private int requiredColumns = 4;
+    private boolean countKnown;
+    private int lastObservedCount = -1;
+    private int stableCountTicks;
+    /** 标准1×1卡片边长（竖屏216、横屏200），由稳定后的外层host宽度反推；缩窄时卡片绝不被压小。 */
+    private int standardCell;
+    /** 取样标准边长时连续两次观察到的host宽度，过滤旋转/改宽过程中的旧方向测量值。 */
+    private int cellProbeWidth = -1;
+    private int lastOrientation = -1;
+    private static final State SPACE_STATE =
+            new State("设备空间", "", null, "", 0xff2f80ed, 2, false, false);
     private final Runnable ensureAttached = new Runnable() {
         @Override public void run() {
             // 注意：部分 ColorOS 版本 onPreDraw 时 root.isShown() 为 false，grid不会调用
@@ -52,6 +66,8 @@ final class DeviceSpaceSource implements TileSource {
                     && ((View) panel).isAttachedToWindow();
             if (!live && attachAttempts < 35) {
                 attachAttempts++;
+                // 原生插件只上报自己的4×1面板尺寸；外框缩为1×3/1×2时仍以4×1挂载并保留
+                // 内部排版，由 alignNativeRow 把真实卡片摆进较窄的外框。
                 attachPlugin(hostView, TileLayout.Span.FULL_WIDE);
             }
             alignNativeRow();
@@ -66,10 +82,27 @@ final class DeviceSpaceSource implements TileSource {
     @Override public String id() { return ID; }
     @Override public TileLayout.Span defaultSize() { return TileLayout.Span.FULL_WIDE; }
     @Override public TileLayout.Span allowedSize(TileLayout.Span proposed) {
-        return TileLayout.Span.FULL_WIDE;
+        if (proposed == null || proposed.columns() < 2) return TileLayout.Span.WIDE;
+        int min = countKnown ? Math.max(2, requiredColumns) : 2;
+        int columns = Math.max(min, Math.min(4, proposed.columns()));
+        return columns == 4 ? TileLayout.Span.FULL_WIDE
+                : columns == 3 ? TileLayout.Span.WIDE3 : TileLayout.Span.WIDE;
     }
     @Override public List<TileLayout.Span> resizeSizes() {
-        return List.of(TileLayout.Span.FULL_WIDE);
+        int min = countKnown ? Math.max(2, requiredColumns) : 2;
+        java.util.ArrayList<TileLayout.Span> sizes = new java.util.ArrayList<>();
+        // 由贴合卡数的宽度逐级拉长，点按手柄依次为 2→3→4→2（或 3→4→3）。
+        for (int columns = min; columns <= 4; columns++) {
+            sizes.add(columns == 4 ? TileLayout.Span.FULL_WIDE
+                    : columns == 3 ? TileLayout.Span.WIDE3 : TileLayout.Span.WIDE);
+        }
+        return sizes;
+    }
+    @Override public TileLayout.Span preferredSize(TileLayout.Span current) {
+        if (!countKnown) return current;
+        int columns = Math.max(2, Math.min(4, requiredColumns));
+        return columns == 4 ? TileLayout.Span.FULL_WIDE
+                : columns == 3 ? TileLayout.Span.WIDE3 : TileLayout.Span.WIDE;
     }
     @Override public boolean removable() { return false; }
     @Override public boolean nativeTouch(TileLayout.Span span) { return true; }
@@ -78,7 +111,7 @@ final class DeviceSpaceSource implements TileSource {
     @Override public void start(Consumer<State> observer) {
         this.observer = observer;
         // 状态只用于外层无障碍/编辑态占位；真实设备信息由原生插件绘制和更新。
-        observer.accept(new State("设备空间", "", null, "", 0xff2f80ed, 2, false, false));
+        observer.accept(SPACE_STATE);
         Object plugin = resolvePlugin();
         if (plugin != null && setListening != null) {
             try { setListening.invoke(plugin, true); }
@@ -128,6 +161,7 @@ final class DeviceSpaceSource implements TileSource {
     }
 
     @Override public View createView(TileLayout.Span span) {
+        currentSpan = allowedSize(span);
         Object plugin = resolvePlugin();
         if (plugin == null || setNewSize == null) {
             Log.w(ControlCentreModule.TAG, "Device-space plugin is not connected yet");
@@ -135,11 +169,14 @@ final class DeviceSpaceSource implements TileSource {
         }
         try {
             FrameLayout host = new FrameLayout(context);
+            // 不能裁剪外框：原生卡片的测量高度是186px，由 alignNativeRow 等比映射到
+            // 216/200px的标准1×1后才完整显示。外框本身已只占可见列数，所有真实卡片
+            // 都会被摆进这几列内，无需靠裁剪隐藏任何卡片（裁剪会切掉圆形卡底部）。
             host.setClipChildren(false);
             host.setClipToPadding(false);
             // 独立通知/控制中心使用 separate 面板；确保原插件只向这一个宿主挂载。
             hostView = host;
-            attachPlugin(host, span);
+            attachPlugin(host, TileLayout.Span.FULL_WIDE);
             attachAttempts = 0;
             main.removeCallbacks(ensureAttached);
             main.postDelayed(ensureAttached, 400L);
@@ -175,12 +212,13 @@ final class DeviceSpaceSource implements TileSource {
     }
 
     /**
-     * 原生插件按自己的横向分页间距排四个圆卡：本机是宽217、步长266，整行到1015px；
-     * 自定义网格同一行只有990px（4列，每列216px，列距42px，步长258px），所以第四张
-     * 会越过TileView右边界并被父容器裁掉25px。这里不重画、不改面板内部任何布局代码，
-     * 在官方 row_layout 的直接子卡上贴合当前网格的4列：竖屏单元216px时横向217→216；
-     * 横屏4列半行单元200px时自然217×216等比缩到200×200。左右/上下都居中贴列，
-     * 电量环保持正圆，大小与同一行的其它1×1磁贴一致。原生 RectangleDeviceCardView
+     * 原生插件按自己的横向分页间距排四个卡位；自定义网格必须把真实设备卡贴齐标准1×1
+     * 单元（竖屏216px、列距42px、步长258px；横屏200px）。这里不重画、不改面板内部布局，
+     * 只在实际可见的 row_layout 直接子卡上等比映射：实机自然186×186的方卡放大到216×216
+     * 或200×200，左右/上下都居中贴列，使电量环保持正圆、与同一行其它1×1磁贴一致。
+     * 外层TileView的列宽另由上方 visible cards → requiredColumns/preferredSize 决定，
+     * 所以3张卡时只占1×3、2张卡时只占1×2，未连接设备仍保留并计入，不靠裁剪隐藏。
+     * 原生 RectangleDeviceCardView
      * （平板等宽卡）在自定义网格里也统一锁成1×1，其中的电量环改为居中而不是原宽卡左侧。
      * 每400ms复核（也覆盖原生重建新panel后的新子卡），数据变化/重排后自动重新贴合。
      */
@@ -232,15 +270,53 @@ final class DeviceSpaceSource implements TileSource {
             }
             if (cards.isEmpty()) return;
             cards.sort(java.util.Comparator.comparingInt(View::getLeft));
+            int observed = cards.size();
+            if (observed == lastObservedCount) stableCountTicks++;
+            else {
+                lastObservedCount = observed;
+                stableCountTicks = 1;
+            }
+            int needed = Math.max(2, Math.min(4, observed));
+            // 等待连续两次看门狗观察到同一数量，避开插件重建/设备数据分批到达的中间态。
+            if (stableCountTicks >= 2 && (!countKnown || needed != requiredColumns)) {
+                countKnown = true;
+                requiredColumns = needed;
+                Log.i(ControlCentreModule.TAG, "Device-space visible cards=" + observed
+                        + " -> adaptive span 1x" + needed);
+                if (observer != null) observer.accept(SPACE_STATE);
+                return;
+            }
+            if (!countKnown) return;
             int hostWidth = host.getWidth();
             int hostHeight = host.getHeight();
             if (hostWidth <= 0 || hostHeight <= 0) return;
+            int orientation = context.getResources().getConfiguration().orientation;
+            if (orientation != lastOrientation) {
+                lastOrientation = orientation;
+                standardCell = 0;
+                cellProbeWidth = -1;
+            }
+            int columns = Math.max(1, Math.min(4, currentSpan.columns()));
             int gap = Math.round(12f * context.getResources().getDisplayMetrics().density);
-            int cell = (hostWidth - gap * 3) / 4;
+            int cell = (hostWidth - gap * (columns - 1)) / columns;
             if (cell <= 0) return;
+            // resizeView 已把 currentSpan 切到新列数，但父 TileGrid 可能还没完成下一轮
+            // measure/layout；此时 hostWidth 仍是旧宽度，反推的 cell 会暂时偏大/偏小。
+            // 用四列标准边长做闸门，等外框真正变成732/474px后才落位，期间不缩放卡片。
+            if (standardCell == 0) {
+                // 旋转/首次进入时不能在旧的host宽度上锁死标准单元：等同一宽度连续两次
+                // 看门狗读数一致，确认外层已按新方向完成measure，再由此派生cell/pitch。
+                if (hostWidth != cellProbeWidth) {
+                    cellProbeWidth = hostWidth;
+                    return;
+                }
+                standardCell = cell;
+            } else if (Math.abs(cell - standardCell) > 4) return;
+            cell = standardCell;
             int pitch = cell + gap;
-            StringBuilder signature = new StringBuilder("host=").append(hostWidth).append(" cell=").append(cell);
-            for (int i = 0; i < cards.size() && i < 4; i++) {
+            StringBuilder signature = new StringBuilder("host=").append(hostWidth)
+                    .append(" span=1x").append(columns).append(" cell=").append(cell);
+            for (int i = 0; i < cards.size() && i < columns; i++) {
                 View card = cards.get(i);
                 int naturalLeft = card.getLeft();
                 int naturalWidth = card.getWidth();
@@ -250,6 +326,7 @@ final class DeviceSpaceSource implements TileSource {
                 int targetLeft = i * pitch;
                 card.setPivotX(0f);
                 card.setPivotY(0f);
+                // 不按容器宽度二次压缩：卡片始终映射到与标准1×1磁贴相同的 cell×cell。
                 card.setScaleX(cell / (float) naturalWidth);
                 card.setScaleY(cell / (float) naturalHeight);
                 card.setTranslationX(targetLeft - naturalLeft);
@@ -324,15 +401,19 @@ final class DeviceSpaceSource implements TileSource {
     }
 
     @Override public void resizeView(View view, TileLayout.Span span) {
-        Object plugin = resolvePlugin();
-        if (plugin == null || setNewSize == null) return;
-        try {
-            Class<?> spanClass = plugin.getClass().getClassLoader().loadClass(PLUGIN_SPAN);
-            Object size = spanClass.getConstructor(int.class, int.class)
-                    .newInstance(span.columns(), span.rows());
-            setNewSize.invoke(plugin, size);
-        } catch (ReflectiveOperationException | RuntimeException error) {
-            Log.w(ControlCentreModule.TAG, "Unable to resize native device-space panel", error);
+        TileLayout.Span next = allowedSize(span);
+        if (next.equals(currentSpan)) return;
+        currentSpan = next;
+        lastAlignment = null;
+        // 不调用原生 setNewSize：ColorOS 的 SysUiPluginService 只上报4×1有效尺寸，盲传
+        // 3×1/2×1可能被拒绝或触发原生重新测量。保持原生内部4列、原始216px方卡尺寸，
+        // 仅让外层 TileView 变成1×3/1×2，由 alignNativeRow 把卡片重新映射到标准单元并排位。
+        Log.i(ControlCentreModule.TAG, "Device-space adaptive outer span -> 1x" + next.columns());
+        if (view != null) view.requestLayout();
+        if (hostView != null) {
+            hostView.requestLayout();
+            main.removeCallbacks(ensureAttached);
+            main.postDelayed(ensureAttached, 80L);
         }
     }
 
