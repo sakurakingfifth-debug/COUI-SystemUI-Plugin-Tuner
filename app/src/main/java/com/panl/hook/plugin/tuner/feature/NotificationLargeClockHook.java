@@ -71,6 +71,13 @@ public final class NotificationLargeClockHook {
     private static final int INFO_DOWN_PX = 720;
     /** 通知栈顶部让位；其高度同步缩短，底部仍落在原来的 y=2604。 */
     private static final int LIST_DOWN_PX = 737;
+    /**
+     * 通知顶部渐变淡出区（屏幕坐标，PLG110 实测）：大时钟可见笔画最低约 y=1026、
+     * 状态行最低约 y=1111，正常首张通知顶部约 y=1210。取 1118–1210 作为 92px 渐隐带，
+     * 完全展开时首行 alpha=1，上移时连续淡出，到 y=1118 已透明，不会碰到时钟或状态行。
+     */
+    private static final float NOTIFICATION_FADE_BOTTOM_PX = 1118f;
+    private static final float NOTIFICATION_FADE_TOP_PX = 1210f;
 
     private static final Map<TextView, Saved> SAVED =
             Collections.synchronizedMap(new WeakHashMap<TextView, Saved>());
@@ -509,6 +516,38 @@ public final class NotificationLargeClockHook {
         float bigAlpha = maskedByControlCenter ? 0f : progress;
         if (big.getAlpha() != bigAlpha) big.setAlpha(bigAlpha);
         syncHeaderMotion(source, s);
+        syncNotificationFade(s);
+    }
+
+    /**
+     * 通知列表上提/收起时，ColorOS 会把通知行的局部 translationY 减小，并把整个
+     * NotificationStackScrollLayout 缩放（实测约 0.9）；行因此越过正常列表顶部，进入大时钟区域。
+     * 不做硬裁切：每帧按每张通知当前实际屏幕顶部位置计算渐变淡出因子，越靠近时钟下沿越透明，
+     * 在接触大时钟前连续降为 0。淡出使用独立的 transitionAlpha 乘层，不覆盖 ColorOS 自己的
+     * alpha 动画；顶部原有模糊渐变层完全保留，通知是渐隐融入，而不是在一条线上被切断。
+     */
+    private static void syncNotificationFade(Saved s) {
+        if (s == null || !(s.scroller instanceof ViewGroup)) return;
+        ViewGroup rows = (ViewGroup) s.scroller;
+        int[] location = s.rowLocation;
+        for (int i = 0; i < rows.getChildCount(); i++) {
+            View row = rows.getChildAt(i);
+            if (row.getVisibility() != View.VISIBLE) continue;
+            row.getLocationInWindow(location);
+            float top = location[1];
+            float factor;
+            if (top >= NOTIFICATION_FADE_TOP_PX) {
+                factor = 1f;
+            } else if (top <= NOTIFICATION_FADE_BOTTOM_PX) {
+                factor = 0f;
+            } else {
+                // smoothstep：远离时钟时保持实体，靠近下沿时平滑加速淡出到透明。
+                float t = (top - NOTIFICATION_FADE_BOTTOM_PX)
+                        / (NOTIFICATION_FADE_TOP_PX - NOTIFICATION_FADE_BOTTOM_PX);
+                factor = t * t * (3f - 2f * t);
+            }
+            if (row.getTransitionAlpha() != factor) row.setTransitionAlpha(factor);
+        }
     }
 
     /**
@@ -562,6 +601,7 @@ public final class NotificationLargeClockHook {
                     s.scroller.setLayoutParams(lp);
                 }
             }
+            syncNotificationFade(s);
         }
     }
 
@@ -588,6 +628,13 @@ public final class NotificationLargeClockHook {
                 lp.height = s.scrollerOriginalLpHeight;
                 ((ViewGroup.MarginLayoutParams) lp).topMargin = s.scrollerBaseTopMargin;
                 s.scroller.setLayoutParams(lp);
+            }
+            if (s.scroller instanceof ViewGroup) {
+                ViewGroup rows = (ViewGroup) s.scroller;
+                for (int i = 0; i < rows.getChildCount(); i++) {
+                    View row = rows.getChildAt(i);
+                    if (row.getTransitionAlpha() != 1f) row.setTransitionAlpha(1f);
+                }
             }
         }
         if (s.overlay != null) {
@@ -717,6 +764,7 @@ public final class NotificationLargeClockHook {
         int scrollerBaseHeight;
         int scrollerBaseTopMargin;
         int scrollerOriginalLpHeight;
+        final int[] rowLocation = new int[2];
         Saved(TextView tv) {
             visibility = tv.getVisibility();
             alpha = tv.getAlpha();
