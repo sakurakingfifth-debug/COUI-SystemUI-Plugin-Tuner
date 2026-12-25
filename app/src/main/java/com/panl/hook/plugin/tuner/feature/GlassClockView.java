@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
 import android.graphics.Shader;
@@ -53,6 +54,12 @@ public final class GlassClockView extends FrameLayout {
     };
     /** Kawase GPU 模糊半径（像素）；比全尺寸高斯便宜，能与通知栏原生压暗后的背景衔接。 */
     private static final float LIVE_BACKDROP_BLUR = 32f;
+    /**
+     * 原生日期位于本视图局部 y≈25–75（屏幕 y≈215–265）。实时 backdrop 的模糊底图会铺满
+     * 整个 RenderNode 矩形；把本视图反光层从局部 y=120（屏幕 y=310）开始裁剪，让日期区域
+     * 完全由原生视图正常绘制，保持锐利；大号玻璃数字实际笔画从局部 y≈190 才开始，不受影响。
+     */
+    private static final int LIVE_GLYPH_CLIP_TOP = 120;
 
     private static volatile boolean sInitialized;
     private static volatile RuntimeShader sLiveShader;
@@ -283,6 +290,7 @@ public final class GlassClockView extends FrameLayout {
         if (live) {
             mBackdropActive = setBackdropEffect(this, sLiveEffect);
             if (mBackdropActive) {
+                setClipBounds(new Rect(0, LIVE_GLYPH_CLIP_TOP, VIEW_W, VIEW_H));
                 mGlyphMasksDirty = true;
                 if (getWidth() > 0) rebuildGlyphMasks("reattach");
             }
@@ -292,6 +300,7 @@ public final class GlassClockView extends FrameLayout {
     @Override protected void onDetachedFromWindow() {
         if (mBackdropActive) {
             setBackdropEffect(this, null);
+            setClipBounds(null);
             mBackdropActive = false;
         }
         super.onDetachedFromWindow();
