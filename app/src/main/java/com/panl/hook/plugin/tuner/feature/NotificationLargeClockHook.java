@@ -361,11 +361,30 @@ public final class NotificationLargeClockHook {
         }
         if (ensureOverlay(source, s) == null) return;
         syncOverlay(source, s);
+        syncNotificationSettingsButton(source, s);
         // 隐藏原生时间，不修改它的字号、缩放、颜色或材质；系统动画即使重设属性也无虚影。
         if (source.getVisibility() != View.INVISIBLE) source.setVisibility(View.INVISIBLE);
         if (source.getAlpha() != 0f) source.setAlpha(0f);
         syncLayoutShifts(source, s);
         syncNativeMotion(source, s);
+    }
+
+    /**
+     * 去掉通知页右上角原生的“打开通知与控制中心”圆形入口（settings_button）。只处理当前
+     * 通知页自己的可见按钮并记住原始可见性；GONE 同时移除点击和焦点，不留透明热区。
+     * 不删视图、不改布局参数，停用、锁屏还原或换绑时恢复；每帧绘制前同步，避免展开时闪回。
+     */
+    private static void syncNotificationSettingsButton(TextView source, Saved s) {
+        View button = s.settingsButton;
+        if (button == null) {
+            View panel = findAncestor(source, "notification_panel");
+            if (panel == null) return;
+            button = findShownById(panel, resId(source, "settings_button"));
+            if (button == null) return;
+            s.settingsButton = button;
+            s.settingsButtonVisibility = button.getVisibility();
+        }
+        if (button.getVisibility() != View.GONE) button.setVisibility(View.GONE);
     }
 
     /** 叠加层放在通知面板自己的 FrameLayout，而非 SystemUI 根窗口，避免盖到桌面/锁屏。 */
@@ -404,6 +423,7 @@ public final class NotificationLargeClockHook {
                 try {
                     syncNativeMotion(source, s);
                     syncDateMotion();
+                    syncNotificationSettingsButton(source, s);
                 } catch (Throwable ignored) {
                 }
                 return true;
@@ -619,6 +639,7 @@ public final class NotificationLargeClockHook {
             }
             s.scroller.setRenderEffect(null);
         }
+        if (s.settingsButton != null) s.settingsButton.setVisibility(s.settingsButtonVisibility);
         if (s.overlay != null) {
             if (s.motionListener != null) {
                 ViewTreeObserver observer = s.overlay.getViewTreeObserver();
@@ -747,6 +768,8 @@ public final class NotificationLargeClockHook {
         int scrollerBaseTopMargin;
         int scrollerOriginalLpHeight;
         RenderEffect notificationMaskEffect;
+        View settingsButton;
+        int settingsButtonVisibility;
         Saved(TextView tv) {
             visibility = tv.getVisibility();
             alpha = tv.getAlpha();
