@@ -651,24 +651,15 @@ public final class NotificationLargeClockHook {
             date.setAlpha(d.baseAlpha);
             d.hiddenForControlCenter = false;
         }
-        float tx, ty;
+        float progress = openProgress(source);
+        float tx = d.baseTranslationX + (d.targetTx - d.baseTranslationX) * progress;
+        float ty = d.baseTranslationY + (d.targetTy - d.baseTranslationY) * progress;
+        ty -= footerSpring(source);
         if (ControlCentreModule.isControlCenterVisible()) {
-            // 控制中心切换期间日期必须钉在屏幕上：它自身的 translation 是相对父页面的，
-            // 分页器滑动父页面时只设固定本地偏移仍会被带着走。每帧用实际窗口坐标反向补偿
-            // 所有祖先的位移/变换，把日期中心拉回通知页展开后的最终居中坐标。
-            int[] location = new int[2];
-            date.getLocationInWindow(location);
-            float currentCx = location[0] + date.getWidth() * 0.5f;
-            float screenCx = date.getResources().getDisplayMetrics().widthPixels * 0.5f;
-            tx = date.getTranslationX() + (screenCx - currentCx);
-            // 横向切页只改变水平位置；纵向保持已按展开态测得的最终偏移，避免折叠态/桌面时的
-            // 临时坐标被当成目标而把日期带高。
-            ty = d.targetTy;
-        } else {
-            float progress = openProgress(source);
-            tx = d.baseTranslationX + (d.targetTx - d.baseTranslationX) * progress;
-            ty = d.baseTranslationY + (d.targetTy - d.baseTranslationY) * progress;
-            ty -= footerSpring(source);
+            // 日期是独立定位层，不像大时钟那样天然位于通知页里。横向切页时通知页只是平移，
+            // 这里叠加同一个通知页 translationX，让日期与大时钟共用同一段页面位移：返回时
+            // 一起从左侧滑入，进入控制中心时一起向左滑出，落地后偏移归零、自然回到居中位置。
+            tx += ControlCentreModule.notificationPageTranslationX();
         }
         if (date.getTranslationX() != tx) date.setTranslationX(tx);
         if (date.getTranslationY() != ty) date.setTranslationY(ty);

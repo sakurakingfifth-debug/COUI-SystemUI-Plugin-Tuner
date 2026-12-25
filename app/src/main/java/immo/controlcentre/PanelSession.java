@@ -318,6 +318,12 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         return null;
     }
 
+    /** 横向切页时通知页当前的 translationX；日期叠加它即可与大时钟使用同一段页面位移。 */
+    float notificationPageTranslationX() {
+        View page = notificationPage();
+        return page == null ? 0f : page.getTranslationX();
+    }
+
     Object controller() { return controller; }
 
     boolean wantsGridSwipe(Object owner, MotionEvent event) {
