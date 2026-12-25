@@ -71,6 +71,8 @@ public final class GlassClockView extends FrameLayout {
     private Bitmap mGlyphMask;
     private boolean mGlyphMasksDirty = true;
     private boolean mBackdropActive;
+    /** 通知栏下拉/收起时主动逐帧推进；完全收起后只保留一次预热绘制，不再空转 GPU。 */
+    private boolean mLiveInvalidation = true;
 
     public GlassClockView(Context context) {
         super(context);
@@ -100,6 +102,13 @@ public final class GlassClockView extends FrameLayout {
 
     public static int layoutWidth() { return VIEW_W; }
     public static int layoutHeight() { return VIEW_H; }
+
+    /** 由通知栏动画状态控制是否逐帧刷新实时 backdrop。 */
+    public void setLiveInvalidation(boolean enabled) {
+        if (mLiveInvalidation == enabled) return;
+        mLiveInvalidation = enabled;
+        if (enabled && getAlpha() > 0f) postInvalidateOnAnimation();
+    }
 
     /** 同步原生分钟文本；五个真实 TextView 同时充当字形模板。 */
     public void setClockText(CharSequence time) {
@@ -260,15 +269,16 @@ public final class GlassClockView extends FrameLayout {
 
     /**
      * 实时模式不把灰度模板当普通内容画出来；只提交 backdrop RenderEffect。
-     * 可见（overlay alpha>0）时由本次绘制预约下一显示帧，让 RenderThread 每帧重新
-     * 执行玻璃着色并采样最新背景；alpha=0（收起、控制中心、锁屏）即停止。
+     * 手势驱动的可见阶段由通知栏 Hook 打开 mLiveInvalidation，本次绘制预约下一显示帧，
+     * 让 RenderThread 每帧重新着玻璃并采样最新背景；收起时关闭逐帧刷新，只留 Hook 安排的
+     * 极小预热帧，控制中心独占页/锁屏时完全停止，不空转 GPU。
      */
     @Override protected void dispatchDraw(Canvas canvas) {
         if (!mBackdropActive) {
             super.dispatchDraw(canvas);
             return;
         }
-        if (getAlpha() > 0f && isAttachedToWindow()) postInvalidateOnAnimation();
+        if (mLiveInvalidation && getAlpha() > 0f && isAttachedToWindow()) postInvalidateOnAnimation();
     }
 
     @Override protected void onAttachedToWindow() {
