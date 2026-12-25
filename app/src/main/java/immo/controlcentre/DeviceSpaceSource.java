@@ -7,12 +7,10 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.TextView;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -40,9 +38,6 @@ final class DeviceSpaceSource implements TileSource {
     private FrameLayout hostView;
     private int attachAttempts;
     private String lastAlignment;
-    private View lastNativeRow;
-    /** 仅记录由本模块隐藏的原生设备卡，数据恢复为可用时据此还原，不碰原生自己隐藏的卡。 */
-    private final IdentityHashMap<View, String> hiddenUnavailable = new IdentityHashMap<>();
     private final Runnable ensureAttached = new Runnable() {
         @Override public void run() {
             // 注意：部分 ColorOS 版本 onPreDraw 时 root.isShown() 为 false，grid不会调用
@@ -185,7 +180,8 @@ final class DeviceSpaceSource implements TileSource {
      * 会越过TileView右边界并被父容器裁掉25px。这里不重画、不改面板内部任何布局代码，
      * 在官方 row_layout 的直接子卡上贴合当前网格的4列：竖屏单元216px时横向217→216；
      * 横屏4列半行单元200px时自然217×216等比缩到200×200。左右/上下都居中贴列，
-     * 电量环保持正圆，大小与同一行的其它1×1磁贴一致。
+     * 电量环保持正圆，大小与同一行的其它1×1磁贴一致。原生 RectangleDeviceCardView
+     * （平板等宽卡）在自定义网格里也统一锁成1×1，其中的电量环改为居中而不是原宽卡左侧。
      * 每400ms复核（也覆盖原生重建新panel后的新子卡），数据变化/重排后自动重新贴合。
      */
     private void alignNativeRow() {
@@ -199,57 +195,18 @@ final class DeviceSpaceSource implements TileSource {
             View rowView = recycler.getChildAt(0);
             if (!(rowView instanceof android.view.ViewGroup)) return;
             android.view.ViewGroup row = (android.view.ViewGroup) rowView;
-            if (row != lastNativeRow) {
-                lastNativeRow = row;
-                hiddenUnavailable.clear();
-            }
-            // 原生“设备空间”可能保留上次配对但当前已不可用的设备（卡片副标题“未发现”）。
-            // 名称、连接态和发现逻辑仍全部由原生插件决定；这里只在该原生卡为不可用态时
-            // 把它从自定义网格隐藏，并记住所有权。若原生稍后把它更新为可用/已连接，恢复显示。
-            boolean visibilityChanged = false;
-            for (int i = 0; i < row.getChildCount(); i++) {
-                View card = row.getChildAt(i);
-                boolean hiddenByUs = hiddenUnavailable.containsKey(card);
-                if (card.getVisibility() != View.VISIBLE && !hiddenByUs) continue;
-                String unavailable = unavailableCardText(card);
-                if (unavailable != null) {
-                    if (!hiddenByUs) {
-                        hiddenUnavailable.put(card, unavailable);
-                        Log.i(ControlCentreModule.TAG, "DeviceSpace hiding unavailable native card: "
-                                + unavailable);
-                    }
-                    if (card.getVisibility() != View.GONE) {
-                        card.setVisibility(View.GONE);
-                        visibilityChanged = true;
-                    }
-                } else if (hiddenByUs) {
-                    hiddenUnavailable.remove(card);
-                    if (card.getVisibility() == View.GONE) {
-                        card.setVisibility(View.VISIBLE);
-                        visibilityChanged = true;
-                        Log.i(ControlCentreModule.TAG,
-                                "DeviceSpace showing native card again: it is available");
-                    }
-                }
-            }
-            // 原生可能重建行或回收卡片；清掉已不在本行内的所有权记录。
-            if (!hiddenUnavailable.isEmpty()) {
-                java.util.Iterator<View> iterator = hiddenUnavailable.keySet().iterator();
-                while (iterator.hasNext()) {
-                    if (iterator.next().getParent() != row) iterator.remove();
-                }
-            }
-            if (visibilityChanged) {
-                row.requestLayout();
-                recycler.requestLayout();
-                host.requestLayout();
-                return;
-            }
             java.util.ArrayList<View> cards = new java.util.ArrayList<>();
             int repaired = 0;
             for (int i = 0; i < row.getChildCount(); i++) {
                 View card = row.getChildAt(i);
                 if (card.getVisibility() != View.VISIBLE) continue;
+                if (centerRectangleCardGauge(card)) {
+                    Log.i(ControlCentreModule.TAG,
+                            "DeviceSpace centered battery gauge for 1x1 rectangle device card");
+                    row.requestLayout();
+                    recycler.requestLayout();
+                    host.requestLayout();
+                }
                 if (card.getWidth() <= 0 && card.getHeight() > 0) {
                     // ColorOS 插件有时把已填充的 SquareDeviceCardView 留在入场动画的起始宽度0px，
                     // 原生行因此只剩空壳、旧对齐也因无法取比例而跳过。卡片的自然高度就是其方形边长；
@@ -314,38 +271,43 @@ final class DeviceSpaceSource implements TileSource {
     }
 
     /**
-     * 只读取原生卡片自己的 TextView / 无障碍描述。不可用态命中后整张原生卡隐藏，
-     * 不改文字、不点按、不发广播，也不把设备从未配对列表里删除。
+     * RectangleDeviceCardView 的原生布局面向宽矩形：圆形电量环靠左(horizontalBias=0.1)，
+     * 右侧留给设备名/状态文字。本模块把所有设备卡锁为1×1后，右侧文字被裁掉，但电量环
+     * 仍停在左侧，看起来就像在方形卡内歪了。这里只把该原生环的约束重心改到(0.5,0.5)，
+     * 让图形在1×1正中央；不改电量、设备名、状态、颜色或原生点击。其它卡片原样不动。
      */
-    private static String unavailableCardText(View card) {
-        StringBuilder all = new StringBuilder();
-        collectCardText(card, all);
-        String text = all.toString().trim();
-        if (text.isEmpty()) return null;
-        String lower = text.toLowerCase(java.util.Locale.ROOT);
-        if (text.contains("未发现") || text.contains("未找到") || lower.contains("not found")) {
-            return text.length() <= 160 ? text : text.substring(0, 160);
+    private static boolean centerRectangleCardGauge(View card) {
+        if (!card.getClass().getName().endsWith(".RectangleDeviceCardView")) return false;
+        View gauge = findChildByClassSuffix(card, "BatteryCircularProgressLayout");
+        if (gauge == null) return false;
+        android.view.ViewGroup.LayoutParams lp = gauge.getLayoutParams();
+        if (lp == null) return false;
+        try {
+            Field horizontal = lp.getClass().getField("horizontalBias");
+            Field vertical = lp.getClass().getField("verticalBias");
+            float oldX = horizontal.getFloat(lp);
+            float oldY = vertical.getFloat(lp);
+            if (oldX == 0.5f && oldY == 0.5f) return false;
+            horizontal.setFloat(lp, 0.5f);
+            vertical.setFloat(lp, 0.5f);
+            gauge.setLayoutParams(lp);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            return false;
         }
-        return null;
     }
 
-    private static void collectCardText(View view, StringBuilder out) {
-        CharSequence description = view.getContentDescription();
-        if (description != null && description.length() > 0) {
-            out.append(description).append(' ');
-        }
-        if (view instanceof TextView) {
-            CharSequence text = ((TextView) view).getText();
-            if (text != null && text.length() > 0) out.append(text).append(' ');
-        }
+    private static View findChildByClassSuffix(View view, String suffix) {
+        if (view.getClass().getName().endsWith(suffix)) return view;
         if (view instanceof android.view.ViewGroup) {
             android.view.ViewGroup group = (android.view.ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
-                collectCardText(group.getChildAt(i), out);
+                View found = findChildByClassSuffix(group.getChildAt(i), suffix);
+                if (found != null) return found;
             }
         }
+        return null;
     }
-
 
     private android.view.ViewGroup findRecycler(View view) {
         if (view.getClass().getName().endsWith("COUIRecyclerView")) {
