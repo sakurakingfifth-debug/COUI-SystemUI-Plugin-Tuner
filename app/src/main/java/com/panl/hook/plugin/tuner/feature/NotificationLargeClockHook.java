@@ -73,16 +73,20 @@ public final class NotificationLargeClockHook {
     private static final int LIST_DOWN_PX = 737;
     /**
      * 通知顶部渐变淡出区（屏幕坐标，PLG110 实测）：大时钟可见笔画最低约 y=1026、
-     * 状态行最低约 y=1111，正常首张通知顶部约 y=1210。取 1118–1210 作为 92px 渐隐带，
+     * 状态行最低约 y=1111，正常首张通知顶部约 y=1210。取 1118–1208 作为 90px 渐隐带，
      * 完全展开时首行 alpha=1，上移时连续淡出，到 y=1118 已透明，不会碰到时钟或状态行。
      */
     private static final float NOTIFICATION_FADE_BOTTOM_PX = 1118f;
-    private static final float NOTIFICATION_FADE_TOP_PX = 1210f;
+    private static final float NOTIFICATION_FADE_TOP_PX = 1208f;
+    /** 向上拖动时淡出值只减不增；只有向下回落超过该距离才允许恢复亮度，过滤原生缩放的微幅回弹。 */
+    private static final float FADE_RECOVERY_HYSTERESIS_PX = 3f;
 
     private static final Map<TextView, Saved> SAVED =
             Collections.synchronizedMap(new WeakHashMap<TextView, Saved>());
     private static final Map<TextView, DateSaved> DATE_SAVED =
             Collections.synchronizedMap(new WeakHashMap<TextView, DateSaved>());
+    /** 正在顶部过渡带内淡出的通知行；只在 factor<1 时暂管其 alpha，离开过渡带即还原。 */
+    private static final Map<View, FadeState> ROW_FADES = new WeakHashMap<>();
     private static volatile WeakReference<TextView> sClock;
     private static volatile WeakReference<TextView> sDate;
     private static volatile ContentObserver sObserver;
@@ -522,32 +526,76 @@ public final class NotificationLargeClockHook {
     /**
      * 通知列表上提/收起时，ColorOS 会把通知行的局部 translationY 减小，并把整个
      * NotificationStackScrollLayout 缩放（实测约 0.9）；行因此越过正常列表顶部，进入大时钟区域。
-     * 不做硬裁切：每帧按每张通知当前实际屏幕顶部位置计算渐变淡出因子，越靠近时钟下沿越透明，
-     * 在接触大时钟前连续降为 0。淡出使用独立的 transitionAlpha 乘层，不覆盖 ColorOS 自己的
-     * alpha 动画；顶部原有模糊渐变层完全保留，通知是渐隐融入，而不是在一条线上被切断。
+     * 不做硬裁切：每帧按每张通知的浮点变换解析实际屏幕顶部，计算渐变淡出因子，越靠近时钟下沿越透明，
+     * 在接触大时钟前连续降为 0。只用普通 alpha 且仅在过渡带内临时管理该行，并为每行保存进入
+     * 过渡带前的原生 alpha；不再写 transitionAlpha，避免与系统过渡属性争抢。向上拖动期间淡出因子
+     * 只减不增，并带向下恢复滞后量，消除原生缩放微幅回弹导致的闪烁。顶部原有模糊渐变层完全保留。
      */
     private static void syncNotificationFade(Saved s) {
         if (s == null || !(s.scroller instanceof ViewGroup)) return;
         ViewGroup rows = (ViewGroup) s.scroller;
-        int[] location = s.rowLocation;
         for (int i = 0; i < rows.getChildCount(); i++) {
             View row = rows.getChildAt(i);
             if (row.getVisibility() != View.VISIBLE) continue;
-            row.getLocationInWindow(location);
-            float top = location[1];
-            float factor;
+            float top = notificationRowTopOnScreen(rows, row);
+            float target;
             if (top >= NOTIFICATION_FADE_TOP_PX) {
-                factor = 1f;
+                target = 1f;
             } else if (top <= NOTIFICATION_FADE_BOTTOM_PX) {
-                factor = 0f;
+                target = 0f;
             } else {
                 // smoothstep：远离时钟时保持实体，靠近下沿时平滑加速淡出到透明。
                 float t = (top - NOTIFICATION_FADE_BOTTOM_PX)
                         / (NOTIFICATION_FADE_TOP_PX - NOTIFICATION_FADE_BOTTOM_PX);
-                factor = t * t * (3f - 2f * t);
+                target = t * t * (3f - 2f * t);
             }
-            if (row.getTransitionAlpha() != factor) row.setTransitionAlpha(factor);
+            FadeState state = ROW_FADES.get(row);
+            if (state == null) {
+                if (target >= 0.9999f) continue;
+                state = new FadeState(row.getAlpha(), top, target);
+                ROW_FADES.put(row, state);
+                row.setAlpha(state.alpha());
+            } else {
+                if (target <= state.factor) {
+                    // 继续上提：淡出只能单向减小，过滤原生缩放带来的微幅回弹。
+                    state.factor = target;
+                    state.minTop = Math.min(state.minTop, top);
+                } else if (top >= state.minTop + FADE_RECOVERY_HYSTERESIS_PX) {
+                    // 只有确实向下回落超过滞后量才允许重新变亮，避免抖动被放大成闪烁。
+                    state.factor = target;
+                    state.minTop = top;
+                }
+                if (state.factor >= 0.9999f && target >= 0.9999f) {
+                    row.setAlpha(state.baseAlpha);
+                    ROW_FADES.remove(row);
+                    state = null;
+                } else {
+                    float alpha = state.alpha();
+                    if (row.getAlpha() != alpha) row.setAlpha(alpha);
+                }
+            }
         }
+    }
+
+    /**
+     * 用浮点属性解析通知行的实际屏幕顶部，不能用 getLocationInWindow：后者返回整数像素，
+     * 拖动时缩放中心附近的亚像素位移会被四舍五入成来回 +/-1px 甚至数像素的跳变，
+     * 经 smoothstep 放大后表现为通知卡片淡出时闪烁。
+     * 行的变换：top + translationY + pivotY*(1-scaleY)；再叠加父列表绕自身 pivot 的缩放、
+     * 滚动量，以及祖先的 translationY。全部使用原始 float，随拖动单调平滑变化。
+     */
+    private static float notificationRowTopOnScreen(View scroller, View row) {
+        float rowTop = row.getTop() + row.getTranslationY()
+                + row.getPivotY() * (1f - row.getScaleY());
+        float top = scroller.getTop() + scroller.getTranslationY()
+                + scroller.getPivotY() * (1f - scroller.getScaleY())
+                + scroller.getScaleY() * (rowTop - scroller.getScrollY());
+        View parent = scroller.getParent() instanceof View ? (View) scroller.getParent() : null;
+        while (parent != null) {
+            top += parent.getTranslationY();
+            parent = parent.getParent() instanceof View ? (View) parent.getParent() : null;
+        }
+        return top;
     }
 
     /**
@@ -630,11 +678,7 @@ public final class NotificationLargeClockHook {
                 s.scroller.setLayoutParams(lp);
             }
             if (s.scroller instanceof ViewGroup) {
-                ViewGroup rows = (ViewGroup) s.scroller;
-                for (int i = 0; i < rows.getChildCount(); i++) {
-                    View row = rows.getChildAt(i);
-                    if (row.getTransitionAlpha() != 1f) row.setTransitionAlpha(1f);
-                }
+                restoreNotificationFades();
             }
         }
         if (s.overlay != null) {
@@ -740,6 +784,28 @@ public final class NotificationLargeClockHook {
         return view.getResources().getIdentifier(name, "id", "com.android.systemui");
     }
 
+    private static void restoreNotificationFades() {
+        if (ROW_FADES.isEmpty()) return;
+        for (Map.Entry<View, FadeState> entry : ROW_FADES.entrySet()) {
+            entry.getKey().setAlpha(entry.getValue().baseAlpha);
+        }
+        ROW_FADES.clear();
+    }
+
+    private static final class FadeState {
+        final float baseAlpha;
+        float minTop;
+        float factor;
+        FadeState(float baseAlpha, float top, float factor) {
+            this.baseAlpha = baseAlpha;
+            this.minTop = top;
+            this.factor = factor;
+        }
+        float alpha() {
+            return baseAlpha * factor;
+        }
+    }
+
     private static final class DateSaved {
         final float baseTranslationX, baseTranslationY, baseAlpha;
         float targetTx, targetTy;
@@ -764,7 +830,6 @@ public final class NotificationLargeClockHook {
         int scrollerBaseHeight;
         int scrollerBaseTopMargin;
         int scrollerOriginalLpHeight;
-        final int[] rowLocation = new int[2];
         Saved(TextView tv) {
             visibility = tv.getVisibility();
             alpha = tv.getAlpha();
