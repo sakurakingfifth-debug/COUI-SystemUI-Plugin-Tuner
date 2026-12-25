@@ -1,7 +1,7 @@
 minApiVersion=93
 targetApiVersion=100
 moduleName=COUI 插件调谐器
-moduleVersion=51.63
-moduleVersionCode=653
+moduleVersion=51.64
+moduleVersionCode=654
 moduleAuthor=panl
 moduleDescription=ColorOS 界面与交互增强
