@@ -131,6 +131,6 @@
     <string name="sub_entry_xiaobu_assistant">小布アシスタントの年間レポート推薦を隠す</string>
     <string name="lbl_xiaobu_hide_annual_report">「小布年間レポート」を隠す</string>
     <string name="sub_xiaobu_hide_annual_report">小布アシスタントのホーム画面と音声起動オーバーレイの年間レポート推薦カードを非表示にします</string>
-    <string name="lbl_cc_glass_clock">ガラス調コンパクト通知時計</string>
-    <string name="sub_cc_glass_clock">通知センターの左上コンパクト配置を保ち、時刻に透け感のあるグラデーショングラス素材を適用します</string>
+    <string name="lbl_cc_glass_clock">大きな通知時計</string>
+    <string name="sub_cc_glass_clock">通知センター上部の時刻を拡大して中央揃えにし、元の書体・太さ・色・素材を保ちます</string>
 </resources>

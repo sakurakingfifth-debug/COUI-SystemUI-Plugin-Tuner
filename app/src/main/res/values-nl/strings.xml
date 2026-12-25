@@ -131,6 +131,6 @@
     <string name="sub_entry_xiaobu_assistant">Aanbevelingen voor jaarverslag van Xiaobu-assistent verbergen</string>
     <string name="lbl_xiaobu_hide_annual_report">‘Xiaobu-jaarverslag’ verbergen</string>
     <string name="sub_xiaobu_hide_annual_report">Verberg de aanbevelingskaart voor het jaarverslag op het startscherm en in de spraakoverlay van de Xiaobu-assistent</string>
-    <string name="lbl_cc_glass_clock">Compacte glazen meldingsklok</string>
-    <string name="sub_cc_glass_clock">Behoud de compacte indeling linksboven in het Meldingencentrum en geef de tijdscijfers een doorschijnend, verlopend glasmateriaal</string>
+    <string name="lbl_cc_glass_clock">Large notification clock</string>
+    <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
 </resources>

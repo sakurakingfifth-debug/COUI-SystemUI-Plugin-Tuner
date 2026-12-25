@@ -131,6 +131,6 @@
     <string name="sub_entry_xiaobu_assistant">Skjul anbefalinger for årsrapport fra Xiaobu-assistenten</string>
     <string name="lbl_xiaobu_hide_annual_report">Skjul «Xiaobu årsrapport»</string>
     <string name="sub_xiaobu_hide_annual_report">Skjul anbefalingskortet for årsrapporten på startskjermen og i taleoverlegget til Xiaobu-assistenten</string>
-    <string name="lbl_cc_glass_clock">Kompakt glassvarselklokke</string>
-    <string name="sub_cc_glass_clock">Behold det kompakte oppsettet øverst til venstre i Varslingssenter og gi tidssifrene et gjennomsiktig glassmateriale med gradient</string>
+    <string name="lbl_cc_glass_clock">Large notification clock</string>
+    <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
 </resources>

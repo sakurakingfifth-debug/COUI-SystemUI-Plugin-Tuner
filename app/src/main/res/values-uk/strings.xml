@@ -131,6 +131,6 @@
     <string name="sub_entry_xiaobu_assistant">Приховати рекомендації річного звіту асистента Xiaobu</string>
     <string name="lbl_xiaobu_hide_annual_report">Приховати «Річний звіт Xiaobu»</string>
     <string name="sub_xiaobu_hide_annual_report">Приховати картку річного звіту на головному екрані та в голосовій панелі асистента Xiaobu</string>
-    <string name="lbl_cc_glass_clock">Компактний скляний годинник у сповіщеннях</string>
-    <string name="sub_cc_glass_clock">Зберегти компактне розташування ліворуч угорі в Центрі сповіщень і надати цифрам часу напівпрозорий градієнтний скляний матеріал</string>
+    <string name="lbl_cc_glass_clock">Large notification clock</string>
+    <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
 </resources>

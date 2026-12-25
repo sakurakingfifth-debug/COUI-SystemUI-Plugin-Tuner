@@ -131,6 +131,6 @@
     <string name="sub_entry_xiaobu_assistant">Xiaobu အကူအညီပေးသူ၏ နှစ်စဉ်အစီရင်ခံစာ အကြံပြုချက်များကို ဖျောက်ပါ</string>
     <string name="lbl_xiaobu_hide_annual_report">“Xiaobu နှစ်စဉ်အစီရင်ခံစာ” ကို ဖျောက်ပါ</string>
     <string name="sub_xiaobu_hide_annual_report">Xiaobu အကူအညီပေးသူ၏ ပင်မစခရင်နှင့် အသံအလွှာရှိ နှစ်စဉ်အစီရင်ခံစာ အကြံပြုကတ်ကို ဖျောက်ပါ</string>
-    <string name="lbl_cc_glass_clock">မှန်ဖြင့်ပြုလုပ်ထားသော ကျစ်လျစ်သည့် အသိပေးချက်နာရီ</string>
-    <string name="sub_cc_glass_clock">အသိပေးချက်စင်တာ၏ ဘယ်အပေါ်ထောင့်ရှိ ကျစ်လျစ်သော အပြင်အဆင်ကို ထိန်းထားပြီး အချိန်ဂဏန်းများကို ထွင်းဖောက်မြင်ရသော အရောင်စဉ်းမှန်ပစ္စည်းဖြင့် ပုံစံချပါ</string>
+    <string name="lbl_cc_glass_clock">Large notification clock</string>
+    <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
 </resources>

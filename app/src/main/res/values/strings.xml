@@ -66,8 +66,8 @@
     <string name="lbl_cc_enable">可调整磁贴</string>
     <string name="lbl_cc_free">磁贴自由位置</string>
     <string name="sub_cc_free">打开后拖到哪就停在哪，不自动补位</string>
-    <string name="lbl_cc_glass_clock">玻璃紧凑通知时钟</string>
-    <string name="sub_cc_glass_clock">保留通知中心左上角紧凑排版，为时间数字添加通透渐变玻璃材质</string>
+    <string name="lbl_cc_glass_clock">通知中心大时钟</string>
+    <string name="sub_cc_glass_clock">将通知中心顶部的时间放大并居中显示，保留原生字体、字重、颜色与材质</string>
     <string name="sub_cc_enable">长按编辑时拖动磁贴改变大小与位置</string>
     <string name="lbl_cc_cascade">展开级联</string>
     <string name="desc_cc_cascade">展开面板时逐行落下的延迟，100% 为标准</string>

@@ -131,6 +131,6 @@
     <string name="sub_entry_xiaobu_assistant">លាក់ការណែនាំរបាយការណ៍ប្រចាំឆ្នាំរបស់ជំនួយការ Xiaobu</string>
     <string name="lbl_xiaobu_hide_annual_report">លាក់ “របាយការណ៍ប្រចាំឆ្នាំ Xiaobu”</string>
     <string name="sub_xiaobu_hide_annual_report">លាក់កាតណែនាំរបាយការណ៍ប្រចាំឆ្នាំនៅអេក្រង់ដើម និងស្រទាប់សំឡេងរបស់ជំនួយការ Xiaobu</string>
-    <string name="lbl_cc_glass_clock">នាឡិកាជូនដំណឹងកញ្ចក់បែបប្រជាប្រិយ</string>
-    <string name="sub_cc_glass_clock">រក្សាប្លង់តូចខាងលើឆ្វេងក្នុងមជ្ឈមណ្ឌលជូនដំណឹង ហើយបន្ថែមសម្ភារៈកញ្ចក់លោតពណ៌ថ្លាឲ្យលេខពេលវេលា</string>
+    <string name="lbl_cc_glass_clock">Large notification clock</string>
+    <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
 </resources>
