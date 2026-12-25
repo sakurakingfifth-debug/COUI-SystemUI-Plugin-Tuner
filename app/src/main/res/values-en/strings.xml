@@ -159,4 +159,5 @@
     <string name="sub_xiaobu_hide_annual_report">Hide the annual-report promo card on the Xiaobu Assistant home screen and in the voice overlay</string>
     <string name="lbl_cc_glass_clock">Large notification clock</string>
     <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
+    <string name="about_oppo_font_notice">The large notification clock embeds OPPO Sans 4.0 (wght 300). OPPO Sans © 2024 Guangdong OPPO Mobile Telecommunications Corp., Ltd., used under the OPPO Sans Fonts License Agreement. The font is embedded unmodified.</string>
 </resources>

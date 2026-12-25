@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`51.7`（`versionCode 597`）。源码包文件名中的 `51.7` 不是构建元数据里的版本号。
+当前工程版本：`51.18`（`versionCode 608`）。源码包文件名中的 `51.18` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -58,9 +58,17 @@
 
 ### 系统界面 → 控制中心 → 通知中心大时钟
 
-本功能是模块自己实现的通知中心版式，不依赖其它 LSP 插件，也不修改文字颜色、着色器或材质：实测桌面“时钟插件”数字区约 935×660 px，原生通知中心时间约 318×114 px；开启后把原生 `qs_footer_clock` 水平放大 2.95 倍、垂直放大 5.6 倍（约 938×638 px）并水平居中，日期同步居中；同时增高按钮区与通知列表占位，让运营商和通知卡片下移，形成类似示例图的居中大时钟。保留原生粗体、字重、白色材质、分钟更新、通知卡片与点击行为；关闭后还原缩放、字号、重力、平移和全部原始布局高度。
+本功能是模块自己实现的通知中心版式，不依赖其它 LSP 插件：参考桌面“时钟插件”的约 935×660 px 数字区，在通知面板内部创建约 925×660 px 的独立白色大号时间层，沿用原生 `qs_footer_clock` 的白色并同步分钟文本；自 **51.18** 起，大时钟使用官方 **OPPO Sans 4.0** 可变字体的 **Light（wght 300）** 实例，字体原样从模块 APK 的 assets 内嵌并加载，不再借用系统旧时钟字体。原生时间只隐藏，不再缩放或换字体，从而避开 ColorOS 时钟动画对缩放的覆盖和虚影。日期居中上移到时钟上方，运营商/状态图标行移到时钟下方，通知栈通过 ConstraintLayout 高度与顶部边距让到首张卡片约 y=1210，底部仍止于原来的 y=2604。
 
-设置键为 `fct_cc_large_clock`，位于 **系统界面 → 控制中心**，首次默认关闭，在控制中心总开关关闭时也可独立开启。通过 `ContentObserver` 实时应用或还原，不需要重启 SystemUI、手机或 `system_server`。该效果针对原生通知中心，若同时使用其它插件改动下拉大时钟，布局和材质可能由对方覆盖。此次新增的开关文本同样已补齐全部现有语言资源目录。
+**闪烁修复（51.17）**：ColorOS 原生持续动画头部 `OplusQuickStatusBarHeader.translationY` 与通知栈 `NotificationStackScrollLayout.translationY`；若模块用定时器反复写这两个属性，画面会在自定义版式与原生位置之间交替。最终实现不再写这两个正在动画的属性：头部只平移它未被动画的父容器；通知栈只改自己的 `LayoutParams.height` 与 `topMargin`，保持 `translationY=0`；并用单一、不叠加的 250 ms Keeper 同步分钟文本与状态。锁屏时临时还原原生样式，解锁后自动重新应用；关闭开关即移除叠加层并还原时间可见性、日期平移、头部父容器平移和通知栈布局参数。
+
+设置键为 `fct_cc_large_clock`，位于 **系统界面 → 控制中心**，首次默认关闭，在控制中心总开关关闭时也可独立开启。通过 `ContentObserver` 实时应用或还原，不需要重启 SystemUI、手机或 `system_server`。锁屏、AOD 和桌面使用原生时钟，不显示该大时钟层。当前尺寸常量针对 PLG110 / ColorOS 17 竖屏（1272×2772）实机调校；该效果针对原生通知中心，若同时使用其它插件改动下拉大时钟，布局和材质可能由对方覆盖。此次新增的开关文本同样已补齐全部现有语言资源目录。
+
+#### OPPO Sans 4.0 字体与许可
+
+- 大时钟内嵌的字体文件为 OPPO 官方 **OPPO Sans 4.0** 可变字体的原始 TTF（22,741,096 字节，未做子集化、改名或任何修改），`wght=300`（Light）。文件取自 OPPO 开放平台字体文档 [OPPO Sans 4.0 字体](https://open.oppomobile.com/documentation/page/info?id=13223) 提供的官方安装包（压缩包 SHA-256 `f8bef382e209a4965fe589efdb72fd6bef45a9b4fdb494e20ffa16b31cd364d5`）；官方字体许可与第三方声明另见 `THIRD_PARTY_NOTICES.md`。
+- OPPO Sans 4.0：Copyright 2024 Guangdong OPPO Mobile Telecommunications Corp., Ltd.。依 **OPPO Sans Fonts License Agreement** 使用与内嵌；完整许可原文随应用内嵌于 `assets/licenses/OPPO_Sans_4.0_License_Notice.txt`，并在应用“关于”页显式注明使用了 OPPO Sans Fonts。字体文件未经修改，许可与版权声明随字体一并保留。
+- 内嵌字体 SHA-256：`6c7d5864c661516e1f400d9f21e4297f2e2a0719909691e29607cc4ef484a9f4`。
 
 ### 相机大师模式调色盘（实验）
 

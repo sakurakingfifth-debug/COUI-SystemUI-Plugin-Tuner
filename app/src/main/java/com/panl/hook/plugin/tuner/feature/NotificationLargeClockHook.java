@@ -1,7 +1,10 @@
 package com.panl.hook.plugin.tuner.feature;
 
+import android.app.KeyguardManager;
 import android.content.Context;
 import android.database.ContentObserver;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -10,12 +13,11 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -23,38 +25,75 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
 /**
- * 原生通知中心的大时钟样式：保留原生字体、字重、颜色和材质，只改变版式。
+ * 原生通知中心的大时钟版式：保留原生字体、字重、颜色和材质，只改变版式。
  *
- * <p>开启后把原生左上角 qs_footer_clock 等比放大到约 2.65 倍并水平居中，日期同样居中，
- * 同步增高上方容器为运营商/通知列表让位。关闭时还原全部 LayoutParams、字号、重力、
- * 平移及原始高度。不需要重启 SystemUI：ContentObserver 监听设置变化后实时应用或还原。</p>
+ * <p>开启后在通知面板 {@code qs_frame} 内增加一个独立的大号时间 TextView，沿用原生
+ * {@code qs_footer_clock} 的白色、字体和字重并同步其分钟文本。原生时间只隐藏，不缩放、
+ * 不着色、不改字重，所以没有 ColorOS 时钟动画抢回缩放、虚影或材质变化。</p>
+ *
+ * <p>日期移到屏幕中轴并下放到时钟上方；运营商/状态图标行通过它未被系统动画的父容器
+ * 下移；通知栈使用自己的 ConstraintLayout 参数改高度和 topMargin，让完整视口位于时钟
+ * 下方。这里刻意不写 {@code translationY} 到头部控件或通知栈：ColorOS 每帧会动画这两个
+ * 属性，定时抢回会造成整体闪烁。所有改动都可还原，且通过 ContentObserver 即时开关，
+ * 不需要重启 SystemUI。锁屏时临时还原原生样式，解锁后自动应用。</p>
  */
 public final class NotificationLargeClockHook {
     public static final String K_LARGE_CLOCK = "fct_cc_large_clock";
     private static final String OLD_KEY = "fct_cc_glass_clock";
     private static final String TAG = "[FCT-LargeClock] ";
+
     /**
-     * 参考桌面“时钟插件”实测：数字区约 935×660 px（宽高比约 1.42）。
-     * 原生粗体时间约 318×114 px，因此水平放 2.95 倍、垂直放 5.6 倍，
-     * 得到约 938×638 px 的大时钟。
+     * 约 925×660 px 的居中大时钟：接近桌面“时钟插件”的 935×660 px 实测数字区，
+     * 也符合样图中横跨屏幕的大号时间。字库使用随模块内嵌的官方 OPPO Sans 4.0
+     * 可变字体（Light / wght 300），颜色仍取原生时间的白色；不引入玻璃、着色或阴影。
      */
-    private static final float SCALE_X = 2.95f;
-    private static final float SCALE_Y = 5.6f;
+    private static final float OVERLAY_TEXT_PX = 260f;
+    private static final float OVERLAY_SCALE_X = 1.75f;
+    private static final float OVERLAY_SCALE_Y = 3.38f;
+    private static final int OPPO_SANS_WEIGHT = 300;
+    private static final String OPPO_SANS_ASSET = "fonts/oppo_sans_4_0_vf.ttf";
+    private static final String MODULE_PACKAGE = "com.panl.hook.plugin.tuner";
+    /** qs_frame 位于 x=56、宽1160；MATCH_PARENT+居中重力使文字自然居于屏幕中轴。 */
+    private static final int OVERLAY_TOP_PX = 553;
+    /** 日期在原原生坐标基础上居中并下移。 */
+    private static final int DATE_DOWN_PX = 120;
+    /** 移动 OplusQuickStatusBarHeader 的父容器，把运营商/状态图标行放到时钟下方。 */
+    private static final int INFO_DOWN_PX = 720;
+    /** 通知栈顶部让位；其高度同步缩短，底部仍落在原来的 y=2604。 */
+    private static final int LIST_DOWN_PX = 737;
+
     private static final Map<TextView, Saved> SAVED =
             Collections.synchronizedMap(new WeakHashMap<TextView, Saved>());
-    private static volatile WeakReference<TextView> sClock;
-    private static volatile WeakReference<TextView> sDate;
     private static final Map<TextView, DateSaved> DATE_SAVED =
             Collections.synchronizedMap(new WeakHashMap<TextView, DateSaved>());
+    private static volatile WeakReference<TextView> sClock;
+    private static volatile WeakReference<TextView> sDate;
     private static volatile ContentObserver sObserver;
+    private static volatile Typeface sClockTypeface;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
     private static final Runnable KEEPER = new Runnable() {
         @Override public void run() {
             TextView tv = sClock == null ? null : sClock.get();
             if (tv == null) return;
-            if (enabled(tv.getContext())) {
-                apply(tv);
-                MAIN.postDelayed(this, 160L);
+            Context c = tv.getContext();
+            if (!enabled(c)) return;
+            try {
+                if (isKeyguardLocked(c)) {
+                    restore(tv);
+                    TextView date = sDate == null ? null : sDate.get();
+                    if (date != null) restoreDate(date);
+                } else {
+                    apply(tv);
+                    TextView date = sDate == null ? null : sDate.get();
+                    if (date != null) applyDate(date);
+                }
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + "keeper failed: " + t);
+            } finally {
+                // 先移除自己可能残留的回调，再排下一次；绝不叠加定时器，异常也不让同步停止。
+                MAIN.removeCallbacks(this);
+                if (enabled(c)) MAIN.postDelayed(this, 250L);
             }
         }
     };
@@ -74,15 +113,14 @@ public final class NotificationLargeClockHook {
                         if ("oplus_date".equals(name)) {
                             sDate = new WeakReference<>(tv);
                             ensureObserver(tv.getContext());
-                            if (enabled(tv.getContext())) applyDate(tv);
-                            else restoreDate(tv);
+                            tv.post(NotificationLargeClockHook::refresh);
                         } else if ("qs_footer_clock".equals(name)) {
+                            TextView old = sClock == null ? null : sClock.get();
+                            if (old != null && old != tv) restore(old);
                             sClock = new WeakReference<>(tv);
                             ensureObserver(tv.getContext());
-                            if (enabled(tv.getContext())) apply(tv);
-                            else restore(tv);
+                            tv.post(NotificationLargeClockHook::refresh);
                         }
-                        tv.post(NotificationLargeClockHook::refresh);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -101,24 +139,55 @@ public final class NotificationLargeClockHook {
         }
     }
 
-    /** 监听设置本身，UI 写入成功后由当前 SystemUI 进程直接重排，不需要杀进程。 */
+    private static boolean isKeyguardLocked(Context c) {
+        try {
+            KeyguardManager km = (KeyguardManager) c.getSystemService(Context.KEYGUARD_SERVICE);
+            return km != null && km.isKeyguardLocked();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 从模块 APK 的 assets 读取官方 OPPO Sans 4.0 可变字体，并用 wght=300 的 Light 实例。
+     * SystemUI 的 Context 属于宿主，必须 createPackageContext 后才能打开模块自己的 AssetManager。
+     * 字体文件按许可要求原样内嵌，不做子集化、改名或任何修改。
+     */
+    private static Typeface oppoSansTypeface(Context hostContext) {
+        Typeface tf = sClockTypeface;
+        if (tf != null) return tf;
+        synchronized (NotificationLargeClockHook.class) {
+            if (sClockTypeface != null) return sClockTypeface;
+            try {
+                Context module = hostContext.createPackageContext(
+                        MODULE_PACKAGE, Context.CONTEXT_IGNORE_SECURITY);
+                Typeface built = new Typeface.Builder(module.getAssets(), OPPO_SANS_ASSET)
+                        .setWeight(OPPO_SANS_WEIGHT)
+                        .setItalic(false)
+                        .build();
+                if (built == null) throw new IllegalStateException("Typeface.Builder returned null");
+                sClockTypeface = built;
+                return built;
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + "OPPO Sans 4.0 load failed: " + t);
+                return null;
+            }
+        }
+    }
+
+    /** 监听开关；写入后由当前 SystemUI 进程直接重排，不杀进程、不重启系统界面。 */
     private static void ensureObserver(Context context) {
         if (sObserver != null) return;
         synchronized (NotificationLargeClockHook.class) {
             if (sObserver != null) return;
             Context app = context.getApplicationContext();
-            final Handler main = new Handler(Looper.getMainLooper());
-            ContentObserver observer = new ContentObserver(main) {
-                @Override public void onChange(boolean selfChange, Uri uri) {
-                    refresh();
-                }
-                @Override public void onChange(boolean selfChange) {
-                    refresh();
-                }
+            ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
+                @Override public void onChange(boolean selfChange, Uri uri) { refresh(); }
+                @Override public void onChange(boolean selfChange) { refresh(); }
             };
             app.getContentResolver().registerContentObserver(
                     Settings.Global.getUriFor(K_LARGE_CLOCK), false, observer);
-            // 清理旧版试验开关，避免遗留键值影响后续判断。
+            // 清理旧版试验键，避免遗留值影响判断。
             try { Settings.Global.putInt(app.getContentResolver(), OLD_KEY, 0); } catch (Throwable ignored) {}
             sObserver = observer;
         }
@@ -131,147 +200,228 @@ public final class NotificationLargeClockHook {
                     : (sDate == null ? null : sDate.get() == null ? null : sDate.get().getContext());
             if (c == null) return;
             boolean on = enabled(c);
-            if (tv != null) { if (on) apply(tv); else restore(tv); }
+            boolean locked = isKeyguardLocked(c);
+            MAIN.removeCallbacks(KEEPER);
+            if (on && tv != null) MAIN.postDelayed(KEEPER, 250L);
+            if (tv != null) {
+                if (on && !locked) apply(tv);
+                else restore(tv);
+            }
             TextView date = sDate == null ? null : sDate.get();
-            if (date != null) { if (on) applyDate(date); else restoreDate(date); }
+            if (date != null) {
+                if (on && !locked) applyDate(date);
+                else restoreDate(date);
+            }
         } catch (Throwable t) {
             XposedBridge.log(TAG + "refresh failed: " + t);
         }
     }
 
-    private static void apply(TextView tv) {
-        Saved s = SAVED.get(tv);
-        if (tv.getHeight() <= 0 || tv.getWidth() <= 0) {
-            tv.postDelayed(NotificationLargeClockHook::refresh, 100L);
+    private static void apply(TextView source) {
+        Context ctx = source.getContext();
+        if (isKeyguardLocked(ctx)) {
+            restore(source);
+            TextView date = sDate == null ? null : sDate.get();
+            if (date != null) restoreDate(date);
             return;
         }
-        if (s == null || s.height <= 0) {
-            s = new Saved(tv);
-            SAVED.put(tv, s);
+        if (source.getWidth() <= 0 || source.getHeight() <= 0) return;
+        Saved s = SAVED.get(source);
+        if (s == null) {
+            s = new Saved(source);
+            SAVED.put(source, s);
         }
-        // 不改字号本身：恢复系统自动字号，再对原生白字整体做矢量式视图缩放，材质完全不变。
-        tv.setAutoSizeTextTypeWithDefaults(s.autoSizeType);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, s.textSize);
-        tv.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
-        tv.setSingleLine(true);
-        tv.setPivotX(tv.getWidth() * 0.5f);
-        tv.setPivotY(0f);
-        tv.setScaleX(SCALE_X);
-        tv.setScaleY(SCALE_Y);
-        // 原生时间是左对齐的宽 TextView；仅移动绘制位置使其在屏幕中轴居中，不改布局槽位与点击区域。
-        float clockCenter = tv.getLeft() + tv.getWidth() * 0.5f;
-        float screenCenter = tv.getResources().getDisplayMetrics().widthPixels * 0.5f;
-        tv.setTranslationX(s.translationX + (screenCenter - clockCenter));
-        ViewGroup.LayoutParams lp = tv.getLayoutParams();
-        if (lp != null) lp.height = Math.round(s.height * SCALE_Y);
-        int extra = Math.max(0, Math.round(s.height * (SCALE_Y - 1f)));
-        if (s.growth.isEmpty()) growParent(tv, s, extra);
-        tv.requestLayout();
-        tv.invalidate();
-        MAIN.removeCallbacks(KEEPER);
-        MAIN.postDelayed(KEEPER, 160L);
+        if (ensureOverlay(source, s) == null) return;
+        syncOverlay(source, s);
+        // 隐藏原生时间，不修改它的字号、缩放、颜色或材质；系统动画即使重设属性也无虚影。
+        if (source.getVisibility() != View.INVISIBLE) source.setVisibility(View.INVISIBLE);
+        if (source.getAlpha() != 0f) source.setAlpha(0f);
+        syncLayoutShifts(source, s);
     }
 
-    /** 时钟变大后需要把上方按钮区、头部与通知栈的实际测量高度一起增加，通知卡片随之下移。 */
-    private static void growParent(View clock, Saved saved, int extra) {
-        View child = clock;
-        for (int depth = 0; depth < 5 && child.getParent() instanceof View; depth++) {
-            View parent = (View) child.getParent();
-            ViewGroup.LayoutParams plp = parent.getLayoutParams();
-            if (plp == null || parent.getHeight() <= 0) break;
-            Growth g = new Growth(parent, plp.height, parent.getHeight());
-            saved.growth.add(g);
-            plp.height = g.originalLpHeight >= 0
-                    ? g.originalLpHeight + extra : g.measuredHeight + extra;
-            parent.requestLayout();
-            child = parent;
+    /** 叠加层放在通知面板自己的 FrameLayout，而非 SystemUI 根窗口，避免盖到桌面/锁屏。 */
+    private static View ensureOverlay(TextView source, Saved s) {
+        View host = findAncestor(source, "qs_frame");
+        if (host == null || !(host instanceof ViewGroup)) return null;
+        if (s.overlay != null && s.overlay.getParent() == host) return host;
+        if (s.overlay != null) {
+            ViewGroup oldParent = (ViewGroup) s.overlay.getParent();
+            if (oldParent != null) oldParent.removeView(s.overlay);
+            s.overlay = null;
+        }
+        TextView big = new TextView(source.getContext());
+        big.setText(source.getText());
+        big.setTextColor(source.getCurrentTextColor());
+        Typeface oppo = oppoSansTypeface(source.getContext());
+        big.setTypeface(oppo != null ? oppo : source.getTypeface());
+        big.setPaintFlags((source.getPaintFlags() & (Paint.FAKE_BOLD_TEXT_FLAG | Paint.STRIKE_THRU_TEXT_FLAG)));
+        big.setIncludeFontPadding(false);
+        big.setGravity(Gravity.CENTER);
+        big.setSingleLine(true);
+        big.setClickable(false);
+        big.setFocusable(false);
+        big.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        big.setTextSize(TypedValue.COMPLEX_UNIT_PX, OVERLAY_TEXT_PX);
+        big.setScaleX(OVERLAY_SCALE_X);
+        big.setScaleY(OVERLAY_SCALE_Y);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        lp.topMargin = OVERLAY_TOP_PX;
+        ((ViewGroup) host).addView(big, lp);
+        s.overlay = big;
+        return host;
+    }
+
+    private static void syncOverlay(TextView source, Saved s) {
+        TextView big = s.overlay;
+        if (big == null) return;
+        CharSequence now = source.getText();
+        if (now != null && !now.toString().equals(big.getText().toString())) big.setText(now);
+    }
+
+    /**
+     * 通知子系统的头部和 NSSL 都带系统自有的 translationY 动画，直接写会在每个动画帧被覆盖。
+     * 这里改为调整布局本身：头部的父容器平移；NSSL 在父 ConstraintLayout 中改高度和 topMargin。
+     * 所有位置均可由原生布局稳定保持，Keeper 只是同步分钟文本与状态，不参与抢位置。
+     */
+    private static void syncLayoutShifts(TextView source, Saved s) {
+        View root = source.getRootView();
+        View clockContainer = root.findViewById(resId(source, "qs_clock_container"));
+        View header = clockContainer == null ? null : clockContainer.getParent() instanceof View
+                ? (View) clockContainer.getParent() : null;
+        View headerTarget = header == null ? null : header.getParent() instanceof View
+                ? (View) header.getParent() : header;
+        if (headerTarget != null && headerTarget != s.headerShiftTarget) {
+            // 面板重新创建/换绑父容器时重新取目标，避免把平移写在已经脱离的旧容器上。
+            if (s.headerShiftTarget != null) s.headerShiftTarget.setTranslationY(s.headerBaseY);
+            s.header = header;
+            s.headerShiftTarget = headerTarget;
+            s.headerBaseY = headerTarget.getTranslationY();
+        }
+        if (s.headerShiftTarget != null) {
+            float desired = s.headerBaseY + INFO_DOWN_PX;
+            if (s.headerShiftTarget.getTranslationY() != desired) s.headerShiftTarget.setTranslationY(desired);
+        }
+
+        if (s.scroller == null) {
+            View sc = root.findViewById(resId(source, "notification_stack_scroller"));
+            if (sc == null) return;
+            ViewGroup.LayoutParams lp = sc.getLayoutParams();
+            if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
+            int screenHeight = source.getResources().getDisplayMetrics().heightPixels;
+            // 面板在收起/转场中会临时报告全屏高度；等打开后的真实视口高度稳定再改布局。
+            if (sc.getHeight() <= 0 || sc.getHeight() >= screenHeight - 20) return;
+            s.scroller = sc;
+            s.scrollerBaseHeight = sc.getHeight();
+            s.scrollerBaseTopMargin = ((ViewGroup.MarginLayoutParams) lp).topMargin;
+            s.scrollerOriginalLpHeight = lp.height;
+        }
+        if (s.scroller != null) {
+            ViewGroup.LayoutParams lp = s.scroller.getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+                int wantedHeight = s.scrollerBaseHeight - LIST_DOWN_PX;
+                int wantedMargin = s.scrollerBaseTopMargin + LIST_DOWN_PX;
+                if (lp.height != wantedHeight || mlp.topMargin != wantedMargin) {
+                    lp.height = wantedHeight;
+                    mlp.topMargin = wantedMargin;
+                    s.scroller.setLayoutParams(lp);
+                }
+            }
         }
     }
 
     private static void restore(TextView tv) {
-        MAIN.removeCallbacks(KEEPER);
         Saved s = SAVED.remove(tv);
         if (s == null) return;
-        tv.setScaleX(s.scaleX);
-        tv.setScaleY(s.scaleY);
-        tv.setPivotX(s.pivotX);
-        tv.setPivotY(s.pivotY);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, s.textSize);
-        tv.setAutoSizeTextTypeWithDefaults(s.autoSizeType);
-        tv.setGravity(s.gravity);
-        tv.setSingleLine(s.singleLine);
-        tv.setTranslationX(s.translationX);
-        ViewGroup.LayoutParams lp = tv.getLayoutParams();
-        if (lp != null) lp.height = s.lpHeight;
-        for (Growth g : s.growth) {
-            ViewGroup.LayoutParams plp = g.view.getLayoutParams();
-            if (plp != null) plp.height = g.originalLpHeight;
-            g.view.requestLayout();
+        if (s.headerShiftTarget != null) s.headerShiftTarget.setTranslationY(s.headerBaseY);
+        if (s.scroller != null) {
+            ViewGroup.LayoutParams lp = s.scroller.getLayoutParams();
+            if (lp instanceof ViewGroup.MarginLayoutParams) {
+                lp.height = s.scrollerOriginalLpHeight;
+                ((ViewGroup.MarginLayoutParams) lp).topMargin = s.scrollerBaseTopMargin;
+                s.scroller.setLayoutParams(lp);
+            }
         }
+        if (s.overlay != null) {
+            ViewGroup parent = (ViewGroup) s.overlay.getParent();
+            if (parent != null) parent.removeView(s.overlay);
+            s.overlay = null;
+        }
+        tv.setVisibility(s.visibility);
+        tv.setAlpha(s.alpha);
         tv.requestLayout();
         tv.invalidate();
     }
 
     private static void applyDate(TextView date) {
+        if (date.getWidth() <= 0 || date.getHeight() <= 0) return;
         DateSaved d = DATE_SAVED.get(date);
         if (d == null) {
             d = new DateSaved(date);
             DATE_SAVED.put(date, d);
         }
-        date.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
-        float center = date.getLeft() + date.getWidth() * 0.5f;
+        int[] loc = new int[2];
+        date.getLocationInWindow(loc);
+        float currentTx = date.getTranslationX();
+        float baseCenterX = loc[0] + date.getWidth() * 0.5f - currentTx;
         float screenCenter = date.getResources().getDisplayMetrics().widthPixels * 0.5f;
-        date.setTranslationX(d.translationX + (screenCenter - center));
-        date.invalidate();
+        float desiredTx = d.baseTranslationX + screenCenter - baseCenterX;
+        float desiredTy = d.baseTranslationY + DATE_DOWN_PX;
+        if (date.getTranslationX() != desiredTx) date.setTranslationX(desiredTx);
+        if (date.getTranslationY() != desiredTy) date.setTranslationY(desiredTy);
     }
 
     private static void restoreDate(TextView date) {
         DateSaved d = DATE_SAVED.remove(date);
         if (d == null) return;
-        date.setGravity(d.gravity);
-        date.setTranslationX(d.translationX);
-        date.invalidate();
+        date.setTranslationX(d.baseTranslationX);
+        date.setTranslationY(d.baseTranslationY);
+    }
+
+    private static View findAncestor(View view, String resourceName) {
+        View parent = view.getParent() instanceof View ? (View) view.getParent() : null;
+        while (parent != null) {
+            if (parent.getId() != View.NO_ID) {
+                try {
+                    if (resourceName.equals(parent.getResources().getResourceEntryName(parent.getId()))) {
+                        return parent;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            parent = parent.getParent() instanceof View ? (View) parent.getParent() : null;
+        }
+        return null;
+    }
+
+    private static int resId(View view, String name) {
+        return view.getResources().getIdentifier(name, "id", "com.android.systemui");
     }
 
     private static final class DateSaved {
-        final int gravity;
-        final float translationX;
+        final float baseTranslationX, baseTranslationY;
         DateSaved(TextView tv) {
-            gravity = tv.getGravity();
-            translationX = tv.getTranslationX();
-        }
-    }
-
-    private static final class Growth {
-        final View view;
-        final int originalLpHeight, measuredHeight;
-        Growth(View view, int originalLpHeight, int measuredHeight) {
-            this.view = view;
-            this.originalLpHeight = originalLpHeight;
-            this.measuredHeight = measuredHeight;
+            baseTranslationX = tv.getTranslationX();
+            baseTranslationY = tv.getTranslationY();
         }
     }
 
     private static final class Saved {
-        final float textSize;
-        final float scaleX, scaleY, pivotX, pivotY;
-        final int gravity, lpHeight, height, autoSizeType;
-        final boolean singleLine;
-        final float translationX;
-        final List<Growth> growth = new ArrayList<>();
+        final int visibility;
+        final float alpha;
+        TextView overlay;
+        View header;
+        View headerShiftTarget;
+        float headerBaseY;
+        View scroller;
+        int scrollerBaseHeight;
+        int scrollerBaseTopMargin;
+        int scrollerOriginalLpHeight;
         Saved(TextView tv) {
-            textSize = tv.getTextSize();
-            scaleX = tv.getScaleX();
-            scaleY = tv.getScaleY();
-            pivotX = tv.getPivotX();
-            pivotY = tv.getPivotY();
-            gravity = tv.getGravity();
-            autoSizeType = tv.getAutoSizeTextType();
-            singleLine = tv.isSingleLine();
-            translationX = tv.getTranslationX();
-            height = tv.getHeight();
-            ViewGroup.LayoutParams lp = tv.getLayoutParams();
-            lpHeight = lp == null ? -2 : lp.height;
+            visibility = tv.getVisibility();
+            alpha = tv.getAlpha();
         }
     }
 }
