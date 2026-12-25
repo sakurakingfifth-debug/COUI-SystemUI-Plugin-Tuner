@@ -6,16 +6,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.database.ContentObserver;
-import android.graphics.Paint;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
-import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -52,21 +49,17 @@ public final class NotificationLargeClockHook {
     private static final String OLD_KEY = "fct_cc_glass_clock";
     private static final String TAG = "[FCT-LargeClock] ";
 
-    /**
-     * 约 925×660 px 的居中大时钟：接近桌面“时钟插件”的 935×660 px 实测数字区，
-     * 也符合样图中横跨屏幕的大号时间。字库使用随模块内嵌的官方 OPPO Sans 4.0
-     * 可变字体（Light / wght 300），颜色仍取原生时间的白色；不引入玻璃、着色或阴影。
-     */
-    private static final float OVERLAY_TEXT_PX = 260f;
-    private static final float OVERLAY_SCALE_X = 1.75f;
-    private static final float OVERLAY_SCALE_Y = 3.38f;
+    /** 原厂时钟容器的基准缩放；展开稳定为1，收起时随原生进度等比缩小并淡出。 */
+    private static final float OVERLAY_SCALE_X = 1f;
+    private static final float OVERLAY_SCALE_Y = 1f;
     /** ColorOS 17 展开通知中心的原生时钟 scale；收起时为 1，展开时弹簧稳定在 2.8。 */
     private static final float NATIVE_OPEN_SCALE = 2.8f;
-    private static final int OPPO_SANS_WEIGHT = 300;
-    private static final String OPPO_SANS_ASSET = "fonts/oppo_sans_4_0_vf.ttf";
-    private static final String MODULE_PACKAGE = "com.panl.hook.plugin.tuner";
-    /** qs_frame 位于 x=56、宽1160；MATCH_PARENT+居中重力使文字自然居于屏幕中轴。 */
-    private static final int OVERLAY_TOP_PX = 553;
+    /**
+     * 通知页顶部叠加位置：qs_frame 位于 x=56、宽1160，原厂时钟容器宽1052，居中后
+     * leftMargin=54，即屏幕 x=110（与桌面时钟插件的x完全一致）。顶部取190px，使原版
+     * 1052x900版式内的可见数字落在通知页原先大时钟区域（约 y=380–1025），不碰日期/通知卡片。
+     */
+    private static final int OVERLAY_TOP_PX = 190;
     /** 日期在原原生坐标基础上居中并下移。 */
     private static final int DATE_DOWN_PX = 120;
     /**
@@ -100,7 +93,6 @@ public final class NotificationLargeClockHook {
     private static volatile WeakReference<TextView> sClock;
     private static volatile WeakReference<TextView> sDate;
     private static volatile ContentObserver sObserver;
-    private static volatile Typeface sClockTypeface;
     /** 屏幕已关闭/正在进入锁屏；置位后所有绘制入口都先停掉大时钟，直到真正解锁。 */
     private static volatile boolean sScreenSuppressed;
     private static final BroadcastReceiver POWER_RECEIVER = new BroadcastReceiver() {
@@ -256,33 +248,6 @@ public final class NotificationLargeClockHook {
         MAIN.post(KEEPER);
     }
 
-    /**
-     * 从模块 APK 的 assets 读取官方 OPPO Sans 4.0 可变字体，并用 wght=300 的 Light 实例。
-     * SystemUI 的 Context 属于宿主，必须 createPackageContext 后才能打开模块自己的 AssetManager。
-     * 字体文件按许可要求原样内嵌，不做子集化、改名或任何修改。
-     */
-    private static Typeface oppoSansTypeface(Context hostContext) {
-        Typeface tf = sClockTypeface;
-        if (tf != null) return tf;
-        synchronized (NotificationLargeClockHook.class) {
-            if (sClockTypeface != null) return sClockTypeface;
-            try {
-                Context module = hostContext.createPackageContext(
-                        MODULE_PACKAGE, Context.CONTEXT_IGNORE_SECURITY);
-                Typeface built = new Typeface.Builder(module.getAssets(), OPPO_SANS_ASSET)
-                        .setWeight(OPPO_SANS_WEIGHT)
-                        .setItalic(false)
-                        .build();
-                if (built == null) throw new IllegalStateException("Typeface.Builder returned null");
-                sClockTypeface = built;
-                return built;
-            } catch (Throwable t) {
-                XposedBridge.log(TAG + "OPPO Sans 4.0 load failed: " + t);
-                return null;
-            }
-        }
-    }
-
     /** 监听开关；写入后由当前 SystemUI 进程直接重排，不杀进程、不重启系统界面。 */
     private static void ensureObserver(Context context) {
         if (sObserver != null) return;
@@ -402,23 +367,12 @@ public final class NotificationLargeClockHook {
             if (oldParent != null) oldParent.removeView(s.overlay);
             s.overlay = null;
         }
-        TextView big = new TextView(source.getContext());
-        big.setText(source.getText());
-        big.setTextColor(source.getCurrentTextColor());
-        Typeface oppo = oppoSansTypeface(source.getContext());
-        big.setTypeface(oppo != null ? oppo : source.getTypeface());
-        big.setPaintFlags((source.getPaintFlags() & (Paint.FAKE_BOLD_TEXT_FLAG | Paint.STRIKE_THRU_TEXT_FLAG)));
-        big.setIncludeFontPadding(false);
-        big.setGravity(Gravity.CENTER);
-        big.setSingleLine(true);
-        big.setClickable(false);
-        big.setFocusable(false);
-        big.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        big.setTextSize(TypedValue.COMPLEX_UNIT_PX, OVERLAY_TEXT_PX);
+        GlassClockView big = new GlassClockView(source.getContext());
+        big.setClockText(source.getText());
         big.setScaleX(OVERLAY_SCALE_X);
         big.setScaleY(OVERLAY_SCALE_Y);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                GlassClockView.layoutWidth(), GlassClockView.layoutHeight());
         lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         lp.topMargin = OVERLAY_TOP_PX;
         ((ViewGroup) host).addView(big, lp);
@@ -440,10 +394,9 @@ public final class NotificationLargeClockHook {
     }
 
     private static void syncOverlay(TextView source, Saved s) {
-        TextView big = s.overlay;
-        if (big == null) return;
+        if (s.overlay == null) return;
         CharSequence now = source.getText();
-        if (now != null && !now.toString().equals(big.getText().toString())) big.setText(now);
+        if (now != null) s.overlay.setClockText(now);
     }
 
     private static float clamp01(float value) {
@@ -520,7 +473,7 @@ public final class NotificationLargeClockHook {
      * 缩放用相对比例（以展开态2.8为1）保持大时钟的版式尺寸，并把缩小过程映射为淡出。
      */
     private static void syncNativeMotion(TextView source, Saved s) {
-        TextView big = s.overlay;
+        View big = s.overlay;
         if (big == null) return;
         // 绘制前的最后一道同步闸门：即使广播尚未送达，锁屏/息屏的同一帧也先把大时钟透明化。
         if (isClockHidden(source.getContext())) {
@@ -766,7 +719,7 @@ public final class NotificationLargeClockHook {
     private static final class Saved {
         final int visibility;
         final float alpha;
-        TextView overlay;
+        GlassClockView overlay;
         ViewTreeObserver.OnPreDrawListener motionListener;
         View header;
         View headerShiftTarget;

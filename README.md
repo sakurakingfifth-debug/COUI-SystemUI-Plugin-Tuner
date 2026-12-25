@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`51.60`（`versionCode 650`）。源码包文件名中的 `51.60` 不是构建元数据里的版本号。
+当前工程版本：`51.61`（`versionCode 651`）。源码包文件名中的 `51.61` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -58,7 +58,7 @@
 
 ### 系统界面 → 控制中心 → 通知中心大时钟
 
-本功能是模块自己实现的通知中心版式，不依赖其它 LSP 插件：参考桌面“时钟插件”的约 935×660 px 数字区，在通知面板内部创建约 925×660 px 的独立白色大号时间层，沿用原生 `qs_footer_clock` 的白色并同步分钟文本；自 **51.18** 起，大时钟使用官方 **OPPO Sans 4.0** 可变字体的 **Light（wght 300）** 实例，字体原样从模块 APK 的 assets 内嵌并加载，不再借用系统旧时钟字体。原生时间只隐藏，不再缩放或换字体，从而避开 ColorOS 时钟动画对缩放的覆盖和虚影。日期居中移到时钟上方，运营商/状态图标行自 **51.60** 起固定到页面顶部、位于日期上方，通知栈通过 ConstraintLayout 高度与顶部边距让到首张卡片约 y=1210，底部仍止于原来的 y=2604。
+本功能是模块自己实现的通知中心版式，不依赖其它 LSP 插件：在通知面板内部叠加独立大号时间层并同步 `qs_footer_clock` 的分钟文本。**51.61** 起，大号数字直接移植 ColorOS 桌面“时钟插件”的原厂字体、逐位版式与 AGSL 液态玻璃材质（详见下文）；原生时间只隐藏，不再缩放或换字体，从而避开 ColorOS 时钟动画对缩放的覆盖和虚影。日期居中移到时钟上方，运营商/状态图标行自 **51.60** 起固定到页面顶部、位于日期上方，通知栈通过 ConstraintLayout 高度与顶部边距让到首张卡片约 y=1210，底部仍止于原来的 y=2604。
 
 **闪烁修复（51.17）**：ColorOS 原生持续动画头部 `OplusQuickStatusBarHeader.translationY` 与通知栈 `NotificationStackScrollLayout.translationY`；若模块用定时器反复写这两个属性，画面会在自定义版式与原生位置之间交替。最终实现不再写这两个正在动画的属性：头部只平移它未被动画的父容器；通知栈只改自己的 `LayoutParams.height` 与 `topMargin`，保持 `translationY=0`；并用单一、不叠加的 250 ms Keeper 同步分钟文本与状态。锁屏时临时还原原生样式，解锁后自动重新应用；关闭开关即移除叠加层并还原时间可见性、日期平移、头部父容器平移和通知栈布局参数。
 
@@ -78,11 +78,18 @@
 
 **运营商/状态图标行移至顶部（51.60）**：原先 `INFO_DOWN_PX=720` 把 `header_container` 移到时钟下方，状态行视图占据 y≈1045–1136、可见笔画 y≈1068–1110，既挤压大时钟与首张通知之间的间距，也把视觉重心拉低。51.60 改为 `INFO_SHIFT_Y_PX=-257`：仍只平移同一 `header_container`，展开稳定时原生顶部约 y=325 的 `OplusQuickStatusBarHeader` 整行上移 977px 到 y≈68–159。实机可见的“无网络覆盖”（x≈88–289、y≈96–133）与蓝牙/耳机/Wi‑Fi/电量图标（x≈911–1179、y≈91–133）合计 y≈91–133：距屏幕顶边约 91px，距居中日期可见顶部（y≈221）约 88px，左右可见留白约 88/93px，形成接近对称的顶部状态栏。日期可见范围仍为 x≈511–778、y≈221–256，大时钟可见笔画仍为 y≈372–1027，首张通知正文仍从 y≈1262 开始，三者位置和尺寸均未改。该行原生宽 1104px，位于 x=84–1188，与时钟/通知卡片网格对齐；其可见内容在左右两端，中央 x=597–675、y=0–141 的摄像头挖孔区域没有绘制内容，不会被遮挡。保留 `syncHeaderMotion` 的反向位移补偿，展开弹簧和收起过程中也固定在顶部，不漂移、不压日期；控制中心前景仍恢复 `headerBaseY`，停用/还原时归零。仅改这一行的纵向位置，不改行内控件、触摸、大时钟渐隐遮罩、日期跟随或通知列表。
 
-设置键为 `fct_cc_large_clock`，位于 **系统界面 → 控制中心**，首次默认关闭，在控制中心总开关关闭时也可独立开启。通过 `ContentObserver` 实时应用或还原，不需要重启 SystemUI、手机或 `system_server`。锁屏、AOD 和桌面使用原生时钟，不显示该大时钟层。当前尺寸常量针对 PLG110 / ColorOS 17 竖屏（1272×2772）实机调校；该效果针对原生通知中心，若同时使用其它插件改动下拉大时钟，布局和材质可能由对方覆盖。此次新增的开关文本同样已补齐全部现有语言资源目录。
+**通知栏时钟 1:1 复刻桌面时钟样式与材质（51.61）**：不再使用纯白文本或自制近似渐变，而是逆向原厂 `/system_ext/app/KeyguardPersonalityClocks/KeyguardPersonalityClocks.apk` 并按实机运行参数移植：
+
+- **原版字形与版式**：桌面时钟实际使用 `assets/fonts/tunable/OPPOSans4.0.ttf`（18,880字节数字可变字体），由 `Typeface.Builder` 设置 `setWeight(600)`、`'wght' 600, 'opsz' 1010, 'HGHT' 381`、`textSize=310.75px`、`fontFeatureSettings="tnum"`。逐字测量确认可见字符为五个独立 `MyCustomizedTextView`，在 `clock_time_view_mount`（1052×900）内的字符框为227×660（冒号99×660），x=58/267/476/557/766、y=182，基线218px。51.61 以系统字体原样副本 `assets/fonts/oppo_sans_flex_digits.ttf` 与同尺寸同坐标重建，位置和笔画与原桌面时钟一致。
+- **原版液态玻璃材质**：反编译确认 `GlassEffectBuilder` 在动画级别<3时构造了23,693字符的原厂 AGSL；RuntimeShader hook 抓到实际运行的96个非shader uniform（含 `u_HasColonMix=1`、`u_RefractMix=1`、`u_StateMix=1`、四组 `u_DigitBlendMode*=5`、`u_ColorMask*=(1,1,1,0)` 以及缩放、辉光、折射、色散、内阴影、描边等默认值）和 `formWallpaperTexture/toWallpaperTexture` 两张318×693壁纸纹理（BitmapShader local matrix scale=4、translate=-110/-246），`clock_time_view_mount` 上的 `RenderEffect` 非空。原版输入并非最终颜色：五个字符分别先用灰度 `#B3B3B3/#E6E6E6/#999999/#CCCCCC/#FFFFFF` 绘制编码，经原厂着色器做折射、色散、3D边缘辉光、描边与内阴影后，才得到最终的青绿→浅白通透渐变。模块内嵌原样 AGSL `assets/clock_glass/clock_liquid_glass.agsl` 与实测参数表 `uniforms.txt`；`GlassClockView` 用原版子TextView布局产生灰度输入，并以原厂同款多输入 `RenderEffect`（`u_BlurClockTex=Blur(10,10,CLAMP)`、`u_ClockTex=content`）挂在1052×900容器上，没有自造渐变色标或覆盖字形。
+- **跟随当前背景动态取色**：原厂玻璃的底色来自318×693壁纸缩略图。51.61 在 SystemUI 内通过 `WallpaperManager.getWallpaperFile(FLAG_SYSTEM)` 读取当前桌面壁纸，按原尺寸缩到318×693后做三次半径24px的盒式模糊（等效高斯σ≈24，实验对照原版抓取纹理的MAE约1.25/255），得到跟随壁纸色调与明暗的动态底图。系统发出 `ACTION_WALLPAPER_CHANGED` 后（换壁纸/换主题）在后台重新取色并更新运行中的着色器输入，活动时钟立即重绘，无需重启 SystemUI 或重开通知栏；停用期间换过壁纸，下次挂载也会复核当前背景色。数字的青绿→浅白、蓝紫或其他色调完全由当前壁纸决定，没有写死颜色；旧壁纸测试纹理不打包进最终版本。
+- **摆放与兼容**：通知栏叠加容器在屏幕x=110（与桌面插件同x）、宽1052；顶部取190，使可见数字落在原大时钟区域（约y=380–1020），距日期与首张通知卡片的留白保持原有节奏。日期、顶部状态行、通知列表位置均未改。着色器不可用或壁纸读取失败时自动回退为原版字体+版式的纯白数字，不会消失或崩溃；停用/锁屏仍移除叠加层并还原所有原生视图。`THIRD_PARTY_NOTICES.md` 保留历史内嵌的全量 OPPO Sans 4.0；51.61 活动时钟使用从本机原厂时钟APK复制的数字可变字库（SHA-256 `6cb96fdde44ae8072be4353099e1d13396de68bc38a2e2736026e5b7c3d65f50`）。
+
+设置键为 `fct_cc_large_clock`，位于 **系统界面 → 控制中心**，首次默认关闭，在控制中心总开关关闭时也可独立开启。通过 `ContentObserver` 实时应用或还原，不需要重启 SystemUI、手机或 `system_server`。锁屏、AOD 和桌面使用原生时钟，不显示该大时钟层。当前尺寸常量针对 PLG110 / ColorOS 17 竖屏（1272×2772）实机调校；该效果针对原生通知中心，若同时使用其它插件改动下拉大时钟，布局和材质可能由对方覆盖。
 
 #### OPPO Sans 4.0 字体与许可
 
-- 大时钟内嵌的字体文件为 OPPO 官方 **OPPO Sans 4.0** 可变字体的原始 TTF（22,741,096 字节，未做子集化、改名或任何修改），`wght=300`（Light）。文件取自 OPPO 开放平台字体文档 [OPPO Sans 4.0 字体](https://open.oppomobile.com/documentation/page/info?id=13223) 提供的官方安装包（压缩包 SHA-256 `f8bef382e209a4965fe589efdb72fd6bef45a9b4fdb494e20ffa16b31cd364d5`）；官方字体许可与第三方声明另见 `THIRD_PARTY_NOTICES.md`。
+- 51.18–51.60 的大时钟使用 OPPO 官方 **OPPO Sans 4.0** 可变字体全量 TTF（22,741,096 字节，未修改），`wght=300`；该历史字体仍保留于 `assets/fonts/oppo_sans_4_0_vf.ttf` 与许可声明中以保持历史许可记录完整，51.61 起活动时钟改用原厂时钟 APK 的数字可变字库副本（18,880字节，`fonts/oppo_sans_flex_digits.ttf`）。全量字体取自 OPPO 开放平台字体文档 [OPPO Sans 4.0 字体](https://open.oppomobile.com/documentation/page/info?id=13223) 提供的官方安装包（压缩包 SHA-256 `f8bef382e209a4965fe589efdb72fd6bef45a9b4fdb494e20ffa16b31cd364d5`）；官方字体许可与第三方声明另见 `THIRD_PARTY_NOTICES.md`。
 - OPPO Sans 4.0：Copyright 2024 Guangdong OPPO Mobile Telecommunications Corp., Ltd.。依 **OPPO Sans Fonts License Agreement** 使用与内嵌；完整许可原文随应用内嵌于 `assets/licenses/OPPO_Sans_4.0_License_Notice.txt`，并在应用“关于”页显式注明使用了 OPPO Sans Fonts。字体文件未经修改，许可与版权声明随字体一并保留。
 - 内嵌字体 SHA-256：`6c7d5864c661516e1f400d9f21e4297f2e2a0719909691e29607cc4ef484a9f4`。
 

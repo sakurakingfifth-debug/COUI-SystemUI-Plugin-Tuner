@@ -1,0 +1,96 @@
+u_resolution 1052 900
+u_ScreenResolution 1272 2772
+u_Alpha 1
+u_StateMix 1
+u_RefractMix 1
+u_HasColonMix 1
+u_AnimMix 0
+u_ShowSDF 0
+u_OnlyViewContext 0
+u_IsP3ColorSpace 0
+u_DigitBlendMode0_From 5
+u_DigitBlendMode0_To 5
+u_ColorMask0 1 1 1 0
+u_DigitBlendMode1_From 5
+u_DigitBlendMode1_To 5
+u_ColorMask1 1 1 1 0
+u_DigitBlendMode2_From 5
+u_DigitBlendMode2_To 5
+u_ColorMask2 1 1 1 0
+u_DigitBlendMode3_From 5
+u_DigitBlendMode3_To 5
+u_ColorMask3 1 1 1 0
+_BlendMode_From 5
+_BlendMode_To 5
+u_ColorMask 1 1 1 0
+u_ExtraInfoBlendMode_From 5
+u_ExtraInfoBlendMode_To 5
+u_ExtraInfoColorMask 1 1 1 0
+u_GlowPower 2.2
+u_GlowDirScale 2 1
+u_GlowOffset 0 0
+u_GlowExposureIntensity 0.05
+u_GlowColor 1 1 1 1
+u_GlowRedColor 1 0.0784 0.0784 1
+u_GlowLightDir 0 1 -0.07
+u_GlowLightFocus 6.5
+u_GlowIntensityMode0 1
+u_GlowIntensityMode1 0
+u_GlowIntensityMode3 0.7
+u_GlowIntensityMode4 0.8
+u_GlowIntensityMode5 0.7
+u_RefractionIntensityScale 0.55
+u_RefractionRange 0.55 0.55
+u_DispersionIntensityScale 0.2
+u_ShadowOffset 0 0
+u_ShadowDistance 1
+u_ShadowSoftness 1
+u_InnerShadowColor 0 0 0 0.07
+u_StrokePower 1
+u_StrokeDirScale 1 1
+u_StrokeExposureIntensity 1
+u_StrokeIntensity 0.7
+u_StrokeIntensityMode3 0.35
+u_StrokeIntensityMode4 0.5
+u_StrokeIntensityMode5 0.35
+u_StrokeExposureIntensityMode4 0.5
+u_StrokeRedExposureIntensity 1
+u_StrokeRedIntensity 0.2
+u_StrokeLightDir 0.5 -0.2 -0.5
+u_StrokeRedColor 1 0.0784 0.0784 1
+u_OnePlusTop 1 0.2118 0.2118 0.7
+u_OnePlusMiddle 1 0.1765 0.1765 0.65
+u_OnePlusBot 0.8549 0.8549 0.8549 0.4
+u_NoColonLightTop 0.2 0.2 0.2 0.4
+u_NoColonLightBot 0.10196 0.10196 0.10196 0.85
+u_NoColonLightBotAlt 0.10196 0.10196 0.10196 0.75
+u_NoColonDarkTop 1 1 1 0.2
+u_NoColonDarkMiddle 0.8549 0.8549 0.8549 0.55
+u_NoColonDarkMiddleAlt 0.8549 0.8549 0.8549 0.45
+u_NoColonDarkBot 0.4 0.4 0.4 0.6
+u_HasColonLightTop 0.2 0.2 0.2 0.4
+u_HasColonLightBot 0.10196 0.10196 0.10196 0.75
+u_HasColonDarkTop 1 1 1 0.2
+u_HasColonDarkMiddle 0.8549 0.8549 0.8549 0.55
+u_HasColonDarkBot 0.4 0.4 0.4 0.6
+u_NoColonDark3Top 1 1 1 0.2
+u_NoColonDark3Middle 0.8549 0.8549 0.8549 0.2
+u_NoColonDark3MiddleAlt 0.8549 0.8549 0.8549 0.2
+u_NoColonDark3Bot 0.4 0.4 0.4 0.6
+u_HasColonDark3Top 1 1 1 0.2
+u_HasColonDark3Middle 0.8549 0.8549 0.8549 0.2
+u_HasColonDark3Bot 0.4 0.4 0.4 0.6
+u_NoColonDark4Top 1 1 1 0.2
+u_NoColonDark4Middle 0.8549 0.8549 0.8549 0.45
+u_NoColonDark4MiddleAlt 0.8549 0.8549 0.8549 0.35
+u_NoColonDark4Bot 0.4 0.4 0.4 0.6
+u_HasColonDark4Top 1 1 1 0.2
+u_HasColonDark4Middle 0.8549 0.8549 0.8549 0.4
+u_HasColonDark4Bot 0.4 0.4 0.4 0.6
+u_NoColonLight2Top 1 1 1 0.2
+u_NoColonLight2Middle 0.8549 0.8549 0.8549 0.3
+u_NoColonLight2MiddleAlt 0.8549 0.8549 0.8549 0.3
+u_NoColonLight2Bot 0.4 0.4 0.4 0.6
+u_HasColonLight2Top 1 1 1 0.2
+u_HasColonLight2Middle 0.8549 0.8549 0.8549 0.3
+u_HasColonLight2Bot 0.4 0.4 0.4 0.6
