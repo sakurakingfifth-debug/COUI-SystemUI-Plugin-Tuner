@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.database.ContentObserver;
 import android.graphics.Paint;
+import android.graphics.RenderEffect;
+import android.graphics.RuntimeShader;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Handler;
@@ -69,13 +71,22 @@ public final class NotificationLargeClockHook {
     private static final int DATE_DOWN_PX = 120;
     /** 移动 OplusQuickStatusBarHeader 的父容器，把运营商/状态图标行放到时钟下方。 */
     private static final int INFO_DOWN_PX = 720;
+    /** 通知栈顶部让位；其高度同步缩短，底部仍落在原来的 y=2604。 */
+    private static final int LIST_DOWN_PX = 737;
     /**
-     * 通知栈顶部让位；其高度同步缩短，底部仍落在原来的 y=2604。
-     * 在原 737px 基础上再向下扩充 300px 顶部模糊留白区（总 1037px）：正常首张通知顶部由
-     * 约 y=1210 下移到约 y=1510，上提/收起时通知有约 300px 额外缓冲，接触不到大时钟。
-     * 不改任何通知行 alpha/transitionAlpha，从根上避免逐行淡出造成的闪烁；原生渐变模糊保留。
+     * 通知滚动层的固定 GPU 渐隐遮罩（局部坐标，px）：正常首行顶部约 y=473，大时钟可见笔画
+     * 最低约屏幕 y=1026（对应列表局部 y≈289），状态行最低约 y=1111（局部≈374）。
+     * 在局部 y=380–470 之间平滑淡出，470 以上保持完全不透明；由绘制层统一遮罩所有子视图，
+     * 不修改任何通知行属性、不改变布局和触摸。
      */
-    private static final int LIST_DOWN_PX = 1037;
+    private static final String NOTIFICATION_MASK_SHADER =
+            "uniform shader content;\n"
+            + "half4 main(float2 coord) {\n"
+            + "    half4 c = content.eval(coord);\n"
+            + "    float t = clamp((coord.y - 380.0) / 90.0, 0.0, 1.0);\n"
+            + "    t = t * t * (3.0 - 2.0 * t);\n"
+            + "    return c * half(t);\n"
+            + "}\n";
 
     private static final Map<TextView, Saved> SAVED =
             Collections.synchronizedMap(new WeakHashMap<TextView, Saved>());
@@ -554,6 +565,8 @@ public final class NotificationLargeClockHook {
             s.scrollerBaseHeight = sc.getHeight();
             s.scrollerBaseTopMargin = ((ViewGroup.MarginLayoutParams) lp).topMargin;
             s.scrollerOriginalLpHeight = lp.height;
+            s.notificationMaskEffect = createNotificationMaskEffect();
+            if (s.notificationMaskEffect != null) sc.setRenderEffect(s.notificationMaskEffect);
         }
         if (s.scroller != null) {
             ViewGroup.LayoutParams lp = s.scroller.getLayoutParams();
@@ -583,6 +596,16 @@ public final class NotificationLargeClockHook {
         return null;
     }
 
+    private static RenderEffect createNotificationMaskEffect() {
+        try {
+            RuntimeShader shader = new RuntimeShader(NOTIFICATION_MASK_SHADER);
+            return RenderEffect.createRuntimeShaderEffect(shader, "content");
+        } catch (Throwable error) {
+            XposedBridge.log(TAG + " notification mask unavailable: " + error);
+            return null;
+        }
+    }
+
     private static void restore(TextView tv) {
         Saved s = SAVED.remove(tv);
         if (s == null) return;
@@ -594,6 +617,7 @@ public final class NotificationLargeClockHook {
                 ((ViewGroup.MarginLayoutParams) lp).topMargin = s.scrollerBaseTopMargin;
                 s.scroller.setLayoutParams(lp);
             }
+            s.scroller.setRenderEffect(null);
         }
         if (s.overlay != null) {
             if (s.motionListener != null) {
@@ -722,6 +746,7 @@ public final class NotificationLargeClockHook {
         int scrollerBaseHeight;
         int scrollerBaseTopMargin;
         int scrollerOriginalLpHeight;
+        RenderEffect notificationMaskEffect;
         Saved(TextView tv) {
             visibility = tv.getVisibility();
             alpha = tv.getAlpha();
