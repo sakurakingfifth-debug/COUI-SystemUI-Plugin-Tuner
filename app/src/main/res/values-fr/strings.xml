@@ -127,4 +127,10 @@
     <string name="lang_follow">Suivre la langue du système</string>
     <string name="lang_title">Langue</string>
     <string name="lang_hint">L\'application se rafraîchit une fois après votre choix</string>
+    <string name="entry_xiaobu_assistant">Assistant Xiaobu</string>
+    <string name="sub_entry_xiaobu_assistant">Masquer les recommandations de rapport annuel de l’assistant Xiaobu</string>
+    <string name="lbl_xiaobu_hide_annual_report">Masquer « Rapport annuel Xiaobu »</string>
+    <string name="sub_xiaobu_hide_annual_report">Masquer la carte de recommandation du rapport annuel sur l’accueil et dans la superposition vocale de l’assistant Xiaobu</string>
+    <string name="lbl_cc_glass_clock">Horloge compacte en verre pour les notifications</string>
+    <string name="sub_cc_glass_clock">Conserver la disposition compacte en haut à gauche du centre de notifications et appliquer aux chiffres de l’heure un matériau en verre dégradé translucide</string>
 </resources>

@@ -127,4 +127,10 @@
     <string name="lang_follow">ตามภาษาระบบ</string>
     <string name="lang_title">ภาษา</string>
     <string name="lang_hint">แอปจะรีเฟรชหนึ่งครั้งหลังเลือก</string>
+    <string name="entry_xiaobu_assistant">ผู้ช่วย Xiaobu</string>
+    <string name="sub_entry_xiaobu_assistant">ซ่อนคำแนะนำรายงานประจำปีของผู้ช่วย Xiaobu</string>
+    <string name="lbl_xiaobu_hide_annual_report">ซ่อน “รายงานประจำปี Xiaobu”</string>
+    <string name="sub_xiaobu_hide_annual_report">ซ่อนการ์ดแนะนำรายงานประจำปีบนหน้าหลักและโอเวอร์เลย์เสียงของผู้ช่วย Xiaobu</string>
+    <string name="lbl_cc_glass_clock">นาฬิกาการแจ้งเตือนแบบกระจกกะทัดรัด</string>
+    <string name="sub_cc_glass_clock">คงเลย์เอาต์กะทัดรัดมุมซ้ายบนในศูนย์การแจ้งเตือน และเพิ่มวัสดุกระจกไล่เฉดโปร่งแสงให้ตัวเลขเวลา</string>
 </resources>

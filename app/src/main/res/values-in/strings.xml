@@ -127,4 +127,10 @@
     <string name="lang_follow">Ikuti bahasa sistem</string>
     <string name="lang_title">Bahasa</string>
     <string name="lang_hint">Aplikasi akan dimuat ulang sekali setelah memilih</string>
+    <string name="entry_xiaobu_assistant">Asisten Xiaobu</string>
+    <string name="sub_entry_xiaobu_assistant">Sembunyikan rekomendasi laporan tahunan Asisten Xiaobu</string>
+    <string name="lbl_xiaobu_hide_annual_report">Sembunyikan “Laporan Tahunan Xiaobu”</string>
+    <string name="sub_xiaobu_hide_annual_report">Sembunyikan kartu rekomendasi laporan tahunan di layar utama dan overlay suara Asisten Xiaobu</string>
+    <string name="lbl_cc_glass_clock">Jam notifikasi ringkas berbahan kaca</string>
+    <string name="sub_cc_glass_clock">Pertahankan tata letak ringkas di kiri atas Pusat Notifikasi dan beri angka waktu material kaca transparan bergradasi</string>
 </resources>

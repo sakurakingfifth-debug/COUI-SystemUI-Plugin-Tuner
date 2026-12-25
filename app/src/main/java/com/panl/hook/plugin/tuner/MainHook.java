@@ -189,6 +189,7 @@ public class MainHook implements IXposedHookLoadPackage {
             if (PKG.equals(lp.packageName)) {
                 com.panl.hook.plugin.tuner.legacy.LegacyBlurHook.install(cl);
                 com.panl.hook.plugin.tuner.feature.FeatureRestore.hookSystemUi(cl);
+                com.panl.hook.plugin.tuner.feature.NotificationGlassClockHook.install(cl);
             }
             int ccFlag = -1;
             try {

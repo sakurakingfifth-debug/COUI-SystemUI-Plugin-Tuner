@@ -127,4 +127,10 @@
     <string name="lang_follow">Systeemtaal volgen</string>
     <string name="lang_title">Taal</string>
     <string name="lang_hint">Na je keuze wordt de app één keer vernieuwd</string>
+    <string name="entry_xiaobu_assistant">Xiaobu-assistent</string>
+    <string name="sub_entry_xiaobu_assistant">Aanbevelingen voor jaarverslag van Xiaobu-assistent verbergen</string>
+    <string name="lbl_xiaobu_hide_annual_report">‘Xiaobu-jaarverslag’ verbergen</string>
+    <string name="sub_xiaobu_hide_annual_report">Verberg de aanbevelingskaart voor het jaarverslag op het startscherm en in de spraakoverlay van de Xiaobu-assistent</string>
+    <string name="lbl_cc_glass_clock">Compacte glazen meldingsklok</string>
+    <string name="sub_cc_glass_clock">Behoud de compacte indeling linksboven in het Meldingencentrum en geef de tijdscijfers een doorschijnend, verlopend glasmateriaal</string>
 </resources>

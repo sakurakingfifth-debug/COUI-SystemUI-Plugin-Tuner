@@ -127,4 +127,10 @@
     <string name="lang_follow">Как в системе</string>
     <string name="lang_title">Язык</string>
     <string name="lang_hint">После выбора приложение один раз обновится</string>
+    <string name="entry_xiaobu_assistant">Ассистент Xiaobu</string>
+    <string name="sub_entry_xiaobu_assistant">Скрыть рекомендации годового отчёта ассистента Xiaobu</string>
+    <string name="lbl_xiaobu_hide_annual_report">Скрыть «Годовой отчёт Xiaobu»</string>
+    <string name="sub_xiaobu_hide_annual_report">Скрыть карточку годового отчёта на главном экране и в голосовой панели ассистента Xiaobu</string>
+    <string name="lbl_cc_glass_clock">Компактные стеклянные часы в уведомлениях</string>
+    <string name="sub_cc_glass_clock">Сохранить компактное расположение слева вверху в Центре уведомлений и придать цифрам времени полупрозрачный градиентный стеклянный материал</string>
 </resources>

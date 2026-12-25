@@ -127,4 +127,10 @@
     <string name="lang_follow">Systemsprache folgen</string>
     <string name="lang_title">Sprache</string>
     <string name="lang_hint">Nach der Auswahl wird die App einmal neu geladen</string>
+    <string name="entry_xiaobu_assistant">Xiaobu-Assistent</string>
+    <string name="sub_entry_xiaobu_assistant">Jahresbericht-Empfehlungen des Xiaobu-Assistenten ausblenden</string>
+    <string name="lbl_xiaobu_hide_annual_report">„Xiaobu-Jahresbericht“ ausblenden</string>
+    <string name="sub_xiaobu_hide_annual_report">Die Empfehlungskarte zum Jahresbericht auf dem Startbildschirm und im Sprach-Overlay des Xiaobu-Assistenten ausblenden</string>
+    <string name="lbl_cc_glass_clock">Kompakte Glas-Uhr für Benachrichtigungen</string>
+    <string name="sub_cc_glass_clock">Das kompakte Layout oben links im Benachrichtigungszentrum beibehalten und den Uhrzeit-Ziffern ein durchscheinendes Verlaufs-Glasmaterial geben</string>
 </resources>

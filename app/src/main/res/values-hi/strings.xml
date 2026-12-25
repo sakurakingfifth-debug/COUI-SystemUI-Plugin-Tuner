@@ -127,4 +127,10 @@
     <string name="lang_follow">सिस्टम भाषा अनुसार</string>
     <string name="lang_title">भाषा</string>
     <string name="lang_hint">चुनने के बाद ऐप एक बार रीफ़्रेश होगा</string>
+    <string name="entry_xiaobu_assistant">Xiaobu सहायक</string>
+    <string name="sub_entry_xiaobu_assistant">Xiaobu सहायक की वार्षिक रिपोर्ट सुझाव छिपाएँ</string>
+    <string name="lbl_xiaobu_hide_annual_report">“Xiaobu वार्षिक रिपोर्ट” छिपाएँ</string>
+    <string name="sub_xiaobu_hide_annual_report">Xiaobu सहायक की होम स्क्रीन और वॉइस ओवरले पर वार्षिक रिपोर्ट सुझाव कार्ड छिपाएँ</string>
+    <string name="lbl_cc_glass_clock">ग्लास कॉम्पैक्ट नोटिफिकेशन घड़ी</string>
+    <string name="sub_cc_glass_clock">नोटिफिकेशन सेंटर में ऊपर-बाएँ कॉम्पैक्ट लेआउट रखें और समय के अंकों पर पारदर्शी ग्रेडिएंट ग्लास सामग्री लगाएँ</string>
 </resources>

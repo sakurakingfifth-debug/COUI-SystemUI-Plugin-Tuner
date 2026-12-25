@@ -127,4 +127,10 @@
     <string name="lang_follow">시스템 언어 따르기</string>
     <string name="lang_title">언어</string>
     <string name="lang_hint">언어를 선택하면 앱이 한 번 새로 고쳐집니다</string>
+    <string name="entry_xiaobu_assistant">샤오부 어시스턴트</string>
+    <string name="sub_entry_xiaobu_assistant">샤오부 어시스턴트의 연간 리포트 추천 숨기기</string>
+    <string name="lbl_xiaobu_hide_annual_report">‘샤오부 연간 리포트’ 숨기기</string>
+    <string name="sub_xiaobu_hide_annual_report">샤오부 어시스턴트 홈 화면과 음성 호출 오버레이의 연간 리포트 추천 카드를 숨깁니다</string>
+    <string name="lbl_cc_glass_clock">유리 컴팩트 알림 시계</string>
+    <string name="sub_cc_glass_clock">알림 센터의 왼쪽 위 컴팩트 배치를 유지하면서 시간 숫자에 반투명 그라데이션 유리 재질을 적용합니다</string>
 </resources>

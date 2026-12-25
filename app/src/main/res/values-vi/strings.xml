@@ -127,4 +127,10 @@
     <string name="lang_follow">Theo ngôn ngữ hệ thống</string>
     <string name="lang_title">Ngôn ngữ</string>
     <string name="lang_hint">Ứng dụng sẽ làm mới một lần sau khi chọn</string>
+    <string name="entry_xiaobu_assistant">Trợ lý Xiaobu</string>
+    <string name="sub_entry_xiaobu_assistant">Ẩn gợi ý báo cáo thường niên của Trợ lý Xiaobu</string>
+    <string name="lbl_xiaobu_hide_annual_report">Ẩn “Báo cáo thường niên Xiaobu”</string>
+    <string name="sub_xiaobu_hide_annual_report">Ẩn thẻ gợi ý báo cáo thường niên trên màn hình chính và lớp phủ giọng nói của Trợ lý Xiaobu</string>
+    <string name="lbl_cc_glass_clock">Đồng hồ thông báo kính nhỏ gọn</string>
+    <string name="sub_cc_glass_clock">Giữ bố cục nhỏ gọn ở góc trên bên trái Trung tâm Thông báo và thêm chất liệu kính chuyển sắc trong suốt cho các chữ số thời gian</string>
 </resources>

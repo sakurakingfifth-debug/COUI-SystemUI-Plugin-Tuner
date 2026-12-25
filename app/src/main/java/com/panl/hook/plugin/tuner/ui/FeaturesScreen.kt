@@ -1139,6 +1139,9 @@ internal fun ControlCentreSection() {
         mutableIntStateOf(Prefs.getInt(ctx, "fct_cc_cascade", 100).coerceIn(0, 200))
     }
     val ccFreeToggle = remember { PrefToggleState(Prefs.getInt(ctx, "fct_cc_free", 0) != 0) }
+    val glassClockToggle = remember {
+        PrefToggleState(Prefs.getInt(ctx, com.panl.hook.plugin.tuner.feature.NotificationGlassClockHook.K_GLASS_CLOCK, 0) != 0)
+    }
     Column {
         PuiGroup(title = null) {
             PuiSwitchRow(
@@ -1188,8 +1191,30 @@ internal fun ControlCentreSection() {
                         if (ccFreeToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
                     }
                 },
-                showDivider = false,
+                showDivider = true,
                 enabled = ccOnToggle.checked
+            )
+            PuiSwitchRow(
+                icon = null,
+                title = stringResource(R.string.lbl_cc_glass_clock),
+                subtitle = stringResource(R.string.sub_cc_glass_clock),
+                checked = glassClockToggle.checked,
+                onChange = { want ->
+                    val token = glassClockToggle.request(want)
+                    Prefs.putGlobalAsync(
+                        ctx,
+                        com.panl.hook.plugin.tuner.feature.NotificationGlassClockHook.K_GLASS_CLOCK,
+                        if (want) 1 else 0
+                    ) { r ->
+                        if (glassClockToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                        else if (r == Prefs.OK) {
+                            Toast.makeText(ctx, R.string.restarting, Toast.LENGTH_SHORT).show()
+                            com.panl.hook.plugin.tuner.feature.NotificationGlassClockHook.reloadAsync()
+                        }
+                    }
+                },
+                showDivider = false,
+                enabled = true
             )
         }
 
