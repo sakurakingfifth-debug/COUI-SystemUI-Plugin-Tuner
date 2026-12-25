@@ -1,0 +1,624 @@
+
+// 51.63 live backdrop binding: the RenderEffect primary input is the real composite behind
+// the clock, evaluated by RenderThread on every displayed frame. Glyph masks are static inputs.
+uniform shader u_BlurClockTex;
+uniform shader u_ClockTex;
+uniform shader u_LiveBackdrop;
+
+uniform float2 u_resolution;
+uniform float2 u_ScreenResolution;
+
+uniform float u_Alpha;
+uniform float u_StateMix;
+uniform float u_RefractMix;
+uniform float u_HasColonMix;
+uniform float u_AnimMix;
+uniform float u_ShowSDF;
+uniform float u_OnlyViewContext;
+uniform float u_IsP3ColorSpace;
+
+uniform float u_DigitBlendMode0_From;
+uniform float u_DigitBlendMode0_To;
+uniform float4 u_ColorMask0;
+
+uniform float u_DigitBlendMode1_From;
+uniform float u_DigitBlendMode1_To;
+uniform float4 u_ColorMask1;
+
+uniform float u_DigitBlendMode2_From;
+uniform float u_DigitBlendMode2_To;
+uniform float4 u_ColorMask2;
+
+uniform float u_DigitBlendMode3_From;
+uniform float u_DigitBlendMode3_To;
+uniform float4 u_ColorMask3;
+
+uniform float _BlendMode_From;
+uniform float _BlendMode_To;
+uniform float4 u_ColorMask;
+uniform float u_ExtraInfoBlendMode_From;
+uniform float u_ExtraInfoBlendMode_To;
+uniform float4 u_ExtraInfoColorMask;
+
+const float3 LUM_COEFF = float3(0.2125, 0.7154, 0.0721);
+
+// 辉光(边缘光)
+uniform float u_GlowPower;
+uniform float2 u_GlowDirScale;
+uniform float2 u_GlowOffset;
+uniform float u_GlowExposureIntensity;
+uniform float4 u_GlowColor;
+uniform float4 u_GlowRedColor;
+uniform float3 u_GlowLightDir;
+uniform float u_GlowLightFocus;
+uniform float u_GlowIntensityMode0;
+uniform float u_GlowIntensityMode1;
+uniform float u_GlowIntensityMode3;
+uniform float u_GlowIntensityMode4;
+uniform float u_GlowIntensityMode5;
+
+//折射
+uniform float u_RefractionIntensityScale;
+uniform float2 u_RefractionRange;
+uniform float u_DispersionIntensityScale;
+
+//内阴影
+uniform float2 u_ShadowOffset;
+uniform float u_ShadowDistance;
+uniform float u_ShadowSoftness;
+uniform float4 u_InnerShadowColor;
+
+//描边
+uniform float u_StrokePower;
+uniform float2 u_StrokeDirScale;
+uniform float u_StrokeExposureIntensity;
+uniform float u_StrokeIntensity;
+uniform float u_StrokeIntensityMode3;
+uniform float u_StrokeIntensityMode4;
+uniform float u_StrokeIntensityMode5;
+uniform float u_StrokeExposureIntensityMode4;
+uniform float u_StrokeRedExposureIntensity;
+uniform float u_StrokeRedIntensity;
+uniform float3 u_StrokeLightDir;
+uniform float4 u_StrokeRedColor;
+
+//红色
+uniform float4 u_OnePlusTop;
+uniform float4 u_OnePlusMiddle;
+uniform float4 u_OnePlusBot;
+
+//无冒号浅色1壁纸
+uniform float4 u_NoColonLightTop; //附件信息
+uniform float4 u_NoColonLightBot; //时、附加信息
+uniform float4 u_NoColonLightBotAlt; //分
+
+//无冒号深色壁纸
+uniform float4 u_NoColonDarkTop; //附件信息
+uniform float4 u_NoColonDarkMiddle; //时、附加信息
+uniform float4 u_NoColonDarkMiddleAlt; //分
+uniform float4 u_NoColonDarkBot; //附加信息
+
+// 有冒号浅色1壁纸（冒号像素混色层色，见 getModeColor mode1）
+uniform float4 u_HasColonLightTop;
+uniform float4 u_HasColonLightBot;
+
+// 有冒号深色壁纸（冒号像素混色层色，见 getModeColor mode0）
+uniform float4 u_HasColonDarkTop;
+uniform float4 u_HasColonDarkMiddle;
+uniform float4 u_HasColonDarkBot;
+
+// 无冒号深色壁纸（BlendMode 3）
+uniform float4 u_NoColonDark3Top;
+uniform float4 u_NoColonDark3Middle;
+uniform float4 u_NoColonDark3MiddleAlt;
+uniform float4 u_NoColonDark3Bot;
+
+// 有冒号深色壁纸（BlendMode 3）
+uniform float4 u_HasColonDark3Top;
+uniform float4 u_HasColonDark3Middle;
+uniform float4 u_HasColonDark3Bot;
+
+// 无冒号深色壁纸（BlendMode 4 特效壁纸，对齐升级前 BlendMode 0）
+uniform float4 u_NoColonDark4Top; // 附加信息
+uniform float4 u_NoColonDark4Middle; // 时、附加信息
+uniform float4 u_NoColonDark4MiddleAlt; // 分
+uniform float4 u_NoColonDark4Bot; // 附加信息
+
+// 有冒号深色壁纸（BlendMode 4 特效壁纸，对齐升级前 BlendMode 0）
+uniform float4 u_HasColonDark4Top;
+uniform float4 u_HasColonDark4Middle;
+uniform float4 u_HasColonDark4Bot;
+
+// 无冒号浅色2壁纸（BlendMode 5，初值与 Mode 3 相同）
+uniform float4 u_NoColonLight2Top;
+uniform float4 u_NoColonLight2Middle;
+uniform float4 u_NoColonLight2MiddleAlt;
+uniform float4 u_NoColonLight2Bot;
+
+// 有冒号浅色2壁纸（BlendMode 5，初值与 Mode 3 相同）
+uniform float4 u_HasColonLight2Top;
+uniform float4 u_HasColonLight2Middle;
+uniform float4 u_HasColonLight2Bot;
+
+// 折射/色散强度按全屏参考分辨率计算，避免局部 View 因 u_resolution 偏小而折射变弱。
+float2 refractionScreenResolution() {
+    return max(u_ScreenResolution, u_resolution);
+}
+
+float2 refractionIntensity() {
+    return refractionScreenResolution() * u_RefractionIntensityScale;
+}
+
+float dispersionIntensity() {
+    return refractionScreenResolution().x * u_DispersionIntensityScale;
+}
+
+float4 sampleClock(float2 fragCoord) {
+    float2 res = max(u_resolution, float2(1.0));
+    float outOfBounds = step(res.x, fragCoord.x) + step(res.y, fragCoord.y) + step(fragCoord.x, 0.0) + step(fragCoord.y, 0.0);
+    return mix(float4(u_ClockTex.eval(fragCoord)), float4(0.0), step(0.5, outOfBounds));
+}
+
+float sampleSDF(float2 fragCoord) {
+    return u_BlurClockTex.eval(fragCoord).a;
+}
+
+float3 sampleFromWallpaper(float2 fragCoord) {
+    return float4(u_LiveBackdrop.eval(fragCoord)).rgb;
+}
+
+float3 sampleToWallpaper(float2 fragCoord) {
+    return sampleFromWallpaper(fragCoord);
+}
+
+// 优化：消除状态选取的三元运算符分支
+float3 sampleStateWallpaper(float isToState, float2 fragCoord) {
+    return mix(sampleFromWallpaper(fragCoord), sampleToWallpaper(fragCoord), isToState);
+}
+
+float3 adjustContrastSaturation(float3 color, float saturation, float contrast) {
+    float luminance = dot(color, LUM_COEFF);
+    float3 saturatedColor = mix(float3(luminance), color, saturation);
+    return mix(float3(0.5), saturatedColor, contrast);
+}
+
+// 升级前 BlendMode 0 各向同性描边（Mode 4 特效壁纸沿用）
+float calculateEdgeXY(float sdf, float2 grad, float basePower, float2 dirScale) {
+    float gradLenSq = dot(grad, grad);
+    float isGradValid = step(1e-8, gradLenSq);
+    float2 weights = mix(float2(0.5), (grad * grad) / max(gradLenSq, 1e-8), isGradValid);
+    float invX = 1.0 / max(dirScale.x, 0.0001);
+    float invY = 1.0 / max(dirScale.y, 0.0001);
+    float effectiveScale = 1.0 / (weights.x * invX + weights.y * invY);
+    float distToEdge = max(0.0, sdf - 0.5);
+    float edge = 1.0 - smoothstep(0.0, 0.5, distToEdge);
+    return pow(edge, max(basePower * effectiveScale, 0.01));
+}
+
+// 带 Z 轴方向光的统一 3D 边缘函数（辉光 / 描边共用）
+float calculateDirectionalEdgeXY(float sdf, float2 grad, float basePower, float2 dirScale, float3 lightDir, float focus) {
+    float gradLenSq = dot(grad, grad);
+    float isGradValid = step(1e-8, gradLenSq);
+    float2 normal2D = mix(float2(0.0), grad / sqrt(max(gradLenSq, 1e-8)), isGradValid);
+
+    // 隐藏的 Z 轴厚度斜率 (固定为 0.5) 形成 3D 折射斜面
+    float3 normal = normalize(float3(normal2D, 0.5));
+
+    float2 weights = mix(float2(0.5), (grad * grad) / max(gradLenSq, 1e-8), isGradValid);
+    float invX = 1.0 / max(dirScale.x, 0.0001);
+    float invY = 1.0 / max(dirScale.y, 0.0001);
+    float effectiveScale = 1.0 / (weights.x * invX + weights.y * invY);
+
+    float distToEdge = max(0.0, sdf - 0.5);
+    float edgeMask = pow(1.0 - smoothstep(0.0, 0.5, distToEdge), max(basePower * effectiveScale, 0.01));
+
+    float diffuse = pow(abs(dot(normal, normalize(lightDir))), focus);
+    return edgeMask * diffuse;
+}
+
+// 优化：彻底矢量化，消除色散判定及除 0 安全防护的分支
+float3 calculateLiquidGlassRefraction(
+    float isToState, float sdfC, float2 gradient, float2 fragCoord,
+    float2 refInt, float dispInt, float2 refRange
+) {
+    float gradLen = length(gradient);
+    float2 gradMod = gradient * (min(gradLen, 0.05) / max(gradLen, 0.0001));
+    float gradLenSq = dot(gradMod, gradMod);
+    
+    float isGradValid = step(1e-8, gradLenSq);
+    float2 weights = mix(float2(0.5), (gradMod * gradMod) / max(gradLenSq, 1e-8), isGradValid);
+    
+    float effectiveRange = 1.0 / (weights.x / max(refRange.x, 0.0001) + weights.y / max(refRange.y, 0.0001));
+    float edgeWeight = 1.0 - smoothstep(0.0, effectiveRange, abs(sdfC - 0.5));
+    
+    float2 refractOffset = gradMod * refInt * edgeWeight;
+    
+    float isGradLenValid = step(0.001, gradLen);
+    float2 dispOffset = mix(float2(0.0), gradient / max(gradLen, 0.0001), isGradLenValid) * dispInt * gradLen * edgeWeight;
+    
+    return float3(
+        sampleStateWallpaper(isToState, fragCoord + refractOffset + dispOffset).r,
+        sampleStateWallpaper(isToState, fragCoord + refractOffset).g,
+        sampleStateWallpaper(isToState, fragCoord + refractOffset - dispOffset).b
+    );
+}
+
+float3 calculateEdgeColor(float3 color, float edge, float intensity, float exposure) {
+    return color * exp2(exposure) * edge * intensity;
+}
+
+float3 screenBlend(float3 base, float3 glow) {
+    return 1.0 - (1.0 - base) * (1.0 - glow);
+}
+
+// 优化：抹除三元运算符的标量计算
+float overlayScalar(float s, float d) {
+    return mix(2.0 * s * d, 1.0 - 2.0 * (1.0 - s) * (1.0 - d), step(0.5, s));
+}
+
+float3 overlayColor(float3 s, float3 d) {
+    return float3(overlayScalar(s.r, d.r), overlayScalar(s.g, d.g), overlayScalar(s.b, d.b));
+}
+
+float3 blendPlusLighter(float3 dst, float4 src) {
+    return min(float3(1.0), dst + src.rgb * src.a);
+}
+
+float3 blendDarken(float3 dst, float3 src, float srcAlpha) {
+    return mix(dst, min(dst, src), srcAlpha);
+}
+
+float3 blendColorDodge(float3 dst, float3 src, float srcAlpha) {
+    float3 isZero = step(src, float3(0.0));
+    float3 isOne = step(float3(1.0), src);
+    float3 denom = 1.0 - src + isOne * 0.000001;
+    float3 blended = min(float3(1.0), dst / denom);
+    blended = mix(blended, float3(1.0), isOne);
+    blended = mix(blended, dst, isZero);
+    return mix(dst, blended, srcAlpha);
+}
+
+float lum(float3 c) {
+    return dot(c, float3(0.2126, 0.7152, 0.0722));
+}
+
+// 优化：彻底抹除所有 if 判断，采用标量乘加安全除法处理
+float3 clipColor(float3 c) {
+    float l = lum(c);
+    float n = min(min(c.r, c.g), c.b);
+    float x = max(max(c.r, c.g), c.b);
+    
+    c = mix(c, l + ((c - l) * l) / max(l - n, 0.0001), step(n, 0.0));
+    c = mix(c, l + ((c - l) * (1.0 - l)) / max(x - l, 0.0001), step(1.0, x));
+    
+    return c;
+}
+
+float3 setLum(float3 c, float targetLum) {
+    return clipColor(c + (targetLum - lum(c)));
+}
+
+float3 blendLuminosity(float3 dst, float3 src, float srcAlpha) {
+    return mix(dst, setLum(dst, lum(src)), srcAlpha);
+}
+
+// =================================================================
+// 局部色彩空间转换函数 (纯向量无分支)
+// 仅用于修正 OnePlus 红在 P3 广色域屏幕下的叠加溢出问题
+// =================================================================
+float3 toLinear(float3 c) {
+    float3 isGreater = step(float3(0.04045), c);
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, float3(2.4)), isGreater);
+}
+
+float3 toGamma(float3 c) {
+    float3 isGreater = step(float3(0.0031308), c);
+    return mix(c * 12.92, 1.055 * pow(c, float3(1.0 / 2.4)) - 0.055, isGreater);
+}
+
+// 将 P3 空间的底色转换回 sRGB，供叠加算法计算
+float3 p3ToSrgb(float3 p3) {
+    float3 lin = toLinear(p3);
+    float3 srgb;
+    srgb.r = 1.22494 * lin.r - 0.22494 * lin.g;
+    srgb.g = -0.04206 * lin.r + 1.04206 * lin.g;
+    srgb.b = -0.01964 * lin.r - 0.07864 * lin.g + 1.09827 * lin.b;
+    return toGamma(clamp(srgb, 0.0, 1.0));
+}
+
+// 将 sRGB 空间计算出的准确红色，转换到目标 P3 屏幕输出
+float3 srgbToP3(float3 srgb) {
+    float3 lin = toLinear(srgb);
+    float3 p3;
+    p3.r = 0.82246 * lin.r + 0.17754 * lin.g;
+    p3.g = 0.03319 * lin.r + 0.96681 * lin.g;
+    p3.b = 0.01708 * lin.r + 0.07240 * lin.g + 0.91052 * lin.b;
+    return toGamma(clamp(p3, 0.0, 1.0));
+}
+// =================================================================
+
+float3 evaluateState(float blendMode, float3 baseColor, float isMatch2Or3, float hasColonMix) {
+    float3 color = float3(0.0);
+
+    if (blendMode < 0.999) {
+        float4 top0 = mix(u_NoColonDarkTop, u_HasColonDarkTop, hasColonMix);
+        float4 dynNoColonDarkMiddle = mix(u_NoColonDarkMiddle, u_NoColonDarkMiddleAlt, isMatch2Or3);
+        float4 mid0 = mix(dynNoColonDarkMiddle, u_HasColonDarkMiddle, hasColonMix);
+        float4 bot0 = mix(u_NoColonDarkBot, u_HasColonDarkBot, hasColonMix);
+        color = mix(baseColor, overlayColor(baseColor, top0.rgb), top0.a);
+        color = blendPlusLighter(color, mid0);
+        color = mix(color, overlayColor(color, bot0.rgb), bot0.a);
+    }
+    if (blendMode > 0.001 && blendMode < 1.999) {
+        float4 top1 = mix(u_NoColonLightTop, u_HasColonLightTop, hasColonMix);
+        float4 dynNoColonLightBot = mix(u_NoColonLightBot, u_NoColonLightBotAlt, isMatch2Or3);
+        float4 bot1 = mix(dynNoColonLightBot, u_HasColonLightBot, hasColonMix);
+        float3 c1 = blendLuminosity(baseColor, bot1.rgb, bot1.a);
+        c1 = blendColorDodge(c1, top1.rgb, top1.a);
+        color = mix(color, c1, clamp(blendMode, 0.0, 1.0));
+    }
+    if (blendMode > 1.001 && blendMode < 2.999) {
+        float3 blendBase = baseColor;
+        if (u_IsP3ColorSpace >= 0.5) {
+            blendBase = p3ToSrgb(baseColor);
+        }
+
+        float3 c2 = blendPlusLighter(blendBase, u_OnePlusBot);
+        c2 = blendDarken(c2, u_OnePlusMiddle.rgb, u_OnePlusMiddle.a);
+        c2 = mix(c2, overlayColor(c2, u_OnePlusTop.rgb), u_OnePlusTop.a);
+
+        if (u_IsP3ColorSpace >= 0.5) {
+            c2 = srgbToP3(c2);
+        }
+
+        color = mix(color, c2, clamp(blendMode - 1.0, 0.0, 1.0));
+    }
+    if (blendMode > 2.001 && blendMode < 3.999) {
+        float4 top3 = mix(u_NoColonDark3Top, u_HasColonDark3Top, hasColonMix);
+        float4 dynNoColonDark3Middle = mix(u_NoColonDark3Middle, u_NoColonDark3MiddleAlt, isMatch2Or3);
+        float4 mid3 = mix(dynNoColonDark3Middle, u_HasColonDark3Middle, hasColonMix);
+        float4 bot3 = mix(u_NoColonDark3Bot, u_HasColonDark3Bot, hasColonMix);
+        float3 c3 = mix(baseColor, overlayColor(baseColor, top3.rgb), top3.a);
+        c3 = blendPlusLighter(c3, mid3);
+        c3 = mix(c3, overlayColor(c3, bot3.rgb), bot3.a);
+        color = mix(color, c3, clamp(blendMode - 2.0, 0.0, 1.0));
+    }
+    if (blendMode > 3.001) {
+        float4 top4 = mix(u_NoColonDark4Top, u_HasColonDark4Top, hasColonMix);
+        float4 dynNoColonDark4Middle = mix(u_NoColonDark4Middle, u_NoColonDark4MiddleAlt, isMatch2Or3);
+        float4 mid4 = mix(dynNoColonDark4Middle, u_HasColonDark4Middle, hasColonMix);
+        float4 bot4 = mix(u_NoColonDark4Bot, u_HasColonDark4Bot, hasColonMix);
+        float3 c4 = mix(baseColor, overlayColor(baseColor, top4.rgb), top4.a);
+        c4 = blendPlusLighter(c4, mid4);
+        c4 = mix(c4, overlayColor(c4, bot4.rgb), bot4.a);
+        color = mix(color, c4, clamp(blendMode - 3.0, 0.0, 1.0));
+    }
+    if (blendMode > 4.001) {
+        float4 top5 = mix(u_NoColonLight2Top, u_HasColonLight2Top, hasColonMix);
+        float4 dynNoColonLight2Middle = mix(u_NoColonLight2Middle, u_NoColonLight2MiddleAlt, isMatch2Or3);
+        float4 mid5 = mix(dynNoColonLight2Middle, u_HasColonLight2Middle, hasColonMix);
+        float4 bot5 = mix(u_NoColonLight2Bot, u_HasColonLight2Bot, hasColonMix);
+        float3 c5 = mix(baseColor, overlayColor(baseColor, top5.rgb), top5.a);
+        c5 = blendPlusLighter(c5, mid5);
+        c5 = mix(c5, overlayColor(c5, bot5.rgb), bot5.a);
+        color = mix(color, c5, clamp(blendMode - 4.0, 0.0, 1.0));
+    }
+    return color;
+}
+
+// Mode 0 -> u_GlowIntensityMode0
+// Mode 1 -> 0.0 (强制归零)
+// Mode 2 -> u_GlowIntensityMode0
+// Mode 3 -> u_GlowIntensityMode3
+// Mode 4 -> u_GlowIntensityMode4（升级前 Mode0 = 0.2）
+// Mode 5 -> u_GlowIntensityMode5
+float getGlowIntensity(float blendMode) {
+    float t01 = clamp(blendMode, 0.0, 1.0);
+    float t12 = clamp(blendMode - 1.0, 0.0, 1.0);
+    float t23 = clamp(blendMode - 2.0, 0.0, 1.0);
+    float t34 = clamp(blendMode - 3.0, 0.0, 1.0);
+    float t45 = clamp(blendMode - 4.0, 0.0, 1.0);
+    float currentGlow = mix(u_GlowIntensityMode0, 0.0, t01);
+    currentGlow = mix(currentGlow, u_GlowIntensityMode0, t12);
+    currentGlow = mix(currentGlow, u_GlowIntensityMode3, t23);
+    currentGlow = mix(currentGlow, u_GlowIntensityMode4, t34);
+    return mix(currentGlow, u_GlowIntensityMode5, t45);
+}
+
+// Mode 0 -> u_StrokeIntensity
+// Mode 1 -> 0.0 (强制归零)
+// Mode 2 -> u_StrokeRedIntensity
+// Mode 3 -> u_StrokeIntensityMode3
+// Mode 4 -> u_StrokeIntensityMode4（升级前 Mode0 = 0.5）
+// Mode 5 -> u_StrokeIntensityMode5
+float getStrokeIntensityForMode(float blendMode) {
+    float t01 = clamp(blendMode, 0.0, 1.0);
+    float t12 = clamp(blendMode - 1.0, 0.0, 1.0);
+    float t23 = clamp(blendMode - 2.0, 0.0, 1.0);
+    float t34 = clamp(blendMode - 3.0, 0.0, 1.0);
+    float t45 = clamp(blendMode - 4.0, 0.0, 1.0);
+    float currentStroke = mix(u_StrokeIntensity, 0.0, t01);
+    currentStroke = mix(currentStroke, u_StrokeRedIntensity, t12);
+    currentStroke = mix(currentStroke, u_StrokeIntensityMode3, t23);
+    currentStroke = mix(currentStroke, u_StrokeIntensityMode4, t34);
+    return mix(currentStroke, u_StrokeIntensityMode5, t45);
+}
+
+float3 composeState(
+    float isToState, float blendMode, float sdfAlpha, float2 pixelGrad, float2 fragCoord,
+    float isMatch2Or3, float edge, float strokeEdge
+) {
+    float3 wallpaperColor = sampleStateWallpaper(isToState, fragCoord);
+    float3 refractColor = calculateLiquidGlassRefraction(
+        isToState, sdfAlpha, pixelGrad, fragCoord,
+        refractionIntensity(), dispersionIntensity(), u_RefractionRange
+    );
+    // 折射效果混合（blendMode 无论为多少均完整保留该图层）
+    float3 baseBlendColor = mix(wallpaperColor, refractColor, u_RefractMix);
+
+    float3 color = evaluateState(blendMode, baseBlendColor, isMatch2Or3, u_HasColonMix);
+
+    float t12 = clamp(blendMode - 1.0, 0.0, 1.0);
+    float t23 = clamp(blendMode - 2.0, 0.0, 1.0);
+    float t34 = clamp(blendMode - 3.0, 0.0, 1.0);
+    float t45 = clamp(blendMode - 4.0, 0.0, 1.0);
+    float mode4Mix = t34 * (1.0 - t45);
+    float redMix = mix(t12, 0.0, t23);
+
+    float3 finalGlowColor = mix(u_GlowColor.rgb, u_GlowRedColor.rgb, redMix);
+    float3 finalStrokeBaseColor = mix(wallpaperColor, u_StrokeRedColor.rgb, redMix);
+    float finalStrokeExposure = mix(
+        mix(u_StrokeExposureIntensity, u_StrokeRedExposureIntensity, redMix),
+        u_StrokeExposureIntensityMode4,
+        mode4Mix
+    );
+
+    float strokeEdgeIso = calculateEdgeXY(sdfAlpha, pixelGrad, u_StrokePower, u_StrokeDirScale);
+    float strokeEdgeFinal = mix(strokeEdge, strokeEdgeIso, mode4Mix);
+
+    float finalGlowIntensityVal = getGlowIntensity(blendMode);
+    float finalStrokeIntensityVal = getStrokeIntensityForMode(blendMode);
+
+    float3 edgeGlow = calculateEdgeColor(finalGlowColor, edge, finalGlowIntensityVal, u_GlowExposureIntensity);
+    float3 strokeGlow = calculateEdgeColor(finalStrokeBaseColor, strokeEdgeFinal, finalStrokeIntensityVal, finalStrokeExposure);
+
+    color = screenBlend(color, edgeGlow * u_RefractMix);
+    color = screenBlend(color, strokeGlow * u_RefractMix);
+
+    return clamp(color, 0.0, 1.0);
+}
+
+float4 composeWithInnerShadow(
+    float3 finalColor,
+    float rawAlpha,
+    float shadowSdfAlpha,
+    float effectWeight
+) {
+    float shadowMin = 0.5 - u_ShadowDistance - u_ShadowSoftness;
+    float shadowMax = max(shadowMin + 0.001, 0.5 - u_ShadowDistance + u_ShadowSoftness);
+    float shadowMask = smoothstep(shadowMin, shadowMax, shadowSdfAlpha) * shadowSdfAlpha;
+    
+    // 纯数学计算屏蔽内阴影：通过 effectWeight 将 shadow 透明度直接乘 0 退化
+    float finalShadowAlpha = shadowMask * u_InnerShadowColor.a * effectWeight;
+    float3 premulShadowRGB = u_InnerShadowColor.rgb * finalShadowAlpha;
+
+    float4 result = float4(finalColor * rawAlpha, rawAlpha) * u_Alpha
+        + float4(premulShadowRGB, finalShadowAlpha) * (1.0 - rawAlpha);
+    return clamp(result, 0.0, 1.0);
+}
+
+// Live backdrop fill: outside glyph coverage this opaque area replaces the raw backdrop
+// snapshot that RenderNode exposes inside the view bounds, using the same live scene.
+float3 liveBackdropFill(float2 fragCoord) {
+    float3 c = float3(u_LiveBackdrop.eval(fragCoord).rgb);
+    return clamp(c, 0.0, 1.0);
+}
+
+half4 liveOpaque(half4 premultipliedGlass, float2 fragCoord) {
+    float3 bg = liveBackdropFill(fragCoord);
+    return half4(premultipliedGlass.rgb + bg * (1.0 - premultipliedGlass.a), 1.0);
+}
+
+half4 main(float2 fragCoord) {
+    if (u_OnlyViewContext >= 0.9999) return half4(sampleClock(fragCoord));
+    if (u_ShowSDF >= 0.9999) return half4(float3(sampleSDF(fragCoord)), 1.0);
+
+    float sdfAlpha = sampleSDF(fragCoord);
+    if (sdfAlpha <= 0.0001) return half4(liveBackdropFill(fragCoord), 1.0);
+
+    float sdfLeft = sampleSDF(fragCoord - float2(1.0, 0.0));
+    float sdfRight = sampleSDF(fragCoord + float2(1.0, 0.0));
+    float sdfUp = sampleSDF(fragCoord - float2(0.0, 1.0));
+    float sdfDown = sampleSDF(fragCoord + float2(0.0, 1.0));
+    float2 pixelGrad = float2((sdfRight - sdfLeft) * 0.5, (sdfDown - sdfUp) * 0.5);
+
+    float shadowSdfAlpha = clamp(sdfAlpha + dot(pixelGrad, -u_ShadowOffset), 0.0, 1.0);
+    if (shadowSdfAlpha <= 0.0001) return half4(liveBackdropFill(fragCoord), 1.0);
+
+    float4 clockColor = sampleClock(fragCoord);
+    float rawAlpha = clockColor.a;
+
+    // 去预乘还原 AA 边缘定位色，再分档。
+    float invA = 1.0 / max(rawAlpha, 0.001);
+    float ru = clockColor.r * invA;
+
+    // RGB 同步灰阶：DIGIT_3=1.0 / DIGIT_1=0.9 / DIGIT_2=0.8 / DIGIT_0=0.7 / COLON=0.6 / EXTRA=0.5
+    // 中点 0.95/0.85/0.75/0.65/0.55
+    float match3 = step(0.95, ru);
+    float match1 = step(0.85, ru) * (1.0 - match3);
+    float match2 = step(0.75, ru) * (1.0 - match3 - match1);
+    float match0 = step(0.65, ru) * (1.0 - match3 - match1 - match2);
+    float matchColon = step(0.55, ru) * (1.0 - match0 - match1 - match2 - match3);
+    float matchExtra = 1.0 - step(0.55, ru);
+    if (matchExtra > 0.5) {
+        float3 blendColor = float3(0.0);
+        if (u_StateMix < 0.999) {
+            blendColor += evaluateState(u_ExtraInfoBlendMode_From, sampleFromWallpaper(fragCoord), 0.0, 0.0) * (1.0 - u_StateMix);
+        }
+        if (u_StateMix > 0.001) {
+            blendColor += evaluateState(u_ExtraInfoBlendMode_To, sampleToWallpaper(fragCoord), 0.0, 0.0) * u_StateMix;
+        }
+        blendColor = clamp(mix(blendColor, u_ExtraInfoColorMask.rgb, u_ExtraInfoColorMask.a), 0.0, 1.0);
+        
+        // 数学法提取特效留存权重
+        float currentExtraBlendMode = mix(u_ExtraInfoBlendMode_From, u_ExtraInfoBlendMode_To, u_StateMix);
+        float extraEffectWeight = min(abs(currentExtraBlendMode - 1.0), 1.0);
+        
+        return liveOpaque(composeWithInnerShadow(blendColor, rawAlpha, shadowSdfAlpha, extraEffectWeight), fragCoord);
+    }
+
+    if (u_HasColonMix <= 0.001 && match0 + match1 + match2 + match3 < 0.5 && shadowSdfAlpha <= 0.0001) {
+        return half4(liveBackdropFill(fragCoord), 1.0);
+    }
+
+    float isFallback = max(matchColon, 1.0 - min(1.0, match0 + match1 + match2 + match3));
+    
+    float sBlend_From = _BlendMode_From * isFallback 
+                      + u_DigitBlendMode0_From * match0 
+                      + u_DigitBlendMode1_From * match1 
+                      + u_DigitBlendMode2_From * match2 
+                      + u_DigitBlendMode3_From * match3;
+                      
+    float sBlend_To = _BlendMode_To * isFallback 
+                    + u_DigitBlendMode0_To * match0 
+                    + u_DigitBlendMode1_To * match1 
+                    + u_DigitBlendMode2_To * match2 
+                    + u_DigitBlendMode3_To * match3;
+                    
+    float4 sMask = u_ColorMask * isFallback 
+                 + u_ColorMask0 * match0 
+                 + u_ColorMask1 * match1 
+                 + u_ColorMask2 * match2 
+                 + u_ColorMask3 * match3;
+
+    // 优化：抹除主函数中 glow 采样判断的三元运算符
+    float isGlowOffsetZero = step(abs(u_GlowOffset.x) + abs(u_GlowOffset.y), 0.001);
+    float glowSdfAlpha = mix(sampleSDF(fragCoord + u_GlowOffset), sdfAlpha, isGlowOffsetZero);
+    
+    float edge = calculateDirectionalEdgeXY(
+        glowSdfAlpha, pixelGrad, u_GlowPower, u_GlowDirScale, u_GlowLightDir, u_GlowLightFocus
+    );
+
+    float strokeEdge = calculateDirectionalEdgeXY(
+        sdfAlpha, pixelGrad, u_StrokePower, u_StrokeDirScale, u_StrokeLightDir, 1.0
+    );
+
+    float isMatch2Or3 = step(0.5, match2 + match3);
+    float3 finalColor = float3(0.0);
+    
+    if (u_StateMix < 0.999) {
+        finalColor += composeState(0.0, sBlend_From, sdfAlpha, pixelGrad, fragCoord, isMatch2Or3, edge, strokeEdge) * (1.0 - u_StateMix);
+    }
+    
+    if (u_StateMix > 0.001) {
+        finalColor += composeState(1.0, sBlend_To, sdfAlpha, pixelGrad, fragCoord, isMatch2Or3, edge, strokeEdge) * u_StateMix;
+    }
+
+    finalColor = clamp(mix(finalColor, sMask.rgb, sMask.a), 0.0, 1.0);
+    
+    // 数学法提取特效留存权重
+    float currentBlendMode = mix(sBlend_From, sBlend_To, u_StateMix);
+    float digitEffectWeight = min(abs(currentBlendMode - 1.0), 1.0);
+    
+    return liveOpaque(composeWithInnerShadow(finalColor, rawAlpha, shadowSdfAlpha, digitEffectWeight), fragCoord);
+}
