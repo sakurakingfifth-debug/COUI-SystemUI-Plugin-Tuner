@@ -383,6 +383,44 @@ public final class NotificationLargeClockHook {
         return clamp01((fraction - closed) / (1f - closed));
     }
 
+    private static boolean isResource(View v, String name) {
+        if (v == null || v.getId() == View.NO_ID) return false;
+        try {
+            return name.equals(v.getResources().getResourceEntryName(v.getId()));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * simple_qs_footer 是 ColorOS 的弹簧容器：进入时会先向下过冲最多约 375px 再回弹。
+     * 原生小号页头适合这段回弹，但巨大的叠加时钟若照搬，会在过冲阶段压到已经显示的通知卡片上。
+     * 这里只读取它的位移用于抵消，不修改系统自身动画。
+     */
+    private static float footerSpring(TextView source) {
+        View p = source == null ? null : source.getParent() instanceof View ? (View) source.getParent() : null;
+        while (p != null) {
+            if (isResource(p, "simple_qs_footer")) return p.getTranslationY();
+            p = p.getParent() instanceof View ? (View) p.getParent() : null;
+        }
+        return 0f;
+    }
+
+    /** 让运营商/状态图标行始终停在时钟下沿之外，不随大页脚的向下弹簧过冲进入通知卡片。 */
+    private static void syncHeaderMotion(Saved s) {
+        View target = s.headerShiftTarget;
+        if (target == null) return;
+        float lift = 0f;
+        View p = target.getParent() instanceof View ? (View) target.getParent() : null;
+        for (int depth = 0; p != null && depth < 8; depth++) {
+            if (isResource(p, "qs_frame")) break;
+            lift += p.getTranslationY();
+            p = p.getParent() instanceof View ? (View) p.getParent() : null;
+        }
+        float desired = s.headerBaseY + INFO_DOWN_PX - lift;
+        if (target.getTranslationY() != desired) target.setTranslationY(desired);
+    }
+
     /**
      * 在每帧绘制前镜像 ColorOS 的原生过渡：源时钟 scale 1→2.8、translationY -87→0，
      * 页脚父容器 translationY -127→0 以及展开时的弹簧回弹。叠加层没有加入原生动画体系，
@@ -403,8 +441,12 @@ public final class NotificationLargeClockHook {
         float tx = 0f, ty = 0f;
         View v = source;
         while (v != null && v != host) {
-            tx += v.getTranslationX();
-            ty += v.getTranslationY();
+            // 镜像原生缩放、源时钟位移、容器滑入；唯独不跟随 simple_qs_footer 的向下过冲，
+            // 否则大时钟会短暂压到下方通知卡片。缩小/淡入/上移进入仍完整保留。
+            if (!isResource(v, "simple_qs_footer")) {
+                tx += v.getTranslationX();
+                ty += v.getTranslationY();
+            }
             v = v.getParent() instanceof View ? (View) v.getParent() : null;
         }
         float sx = OVERLAY_SCALE_X * fraction;
@@ -414,6 +456,7 @@ public final class NotificationLargeClockHook {
         if (big.getTranslationX() != tx) big.setTranslationX(tx);
         if (big.getTranslationY() != ty) big.setTranslationY(ty);
         if (big.getAlpha() != progress) big.setAlpha(progress);
+        syncHeaderMotion(s);
     }
 
     /**
@@ -521,7 +564,7 @@ public final class NotificationLargeClockHook {
         TextView source = sClock == null ? null : sClock.get();
         float progress = source == null ? 1f : openProgress(source);
         // 仅在展开稳定时量取居中目标；过渡中父容器带弹簧位移，不能把瞬时位置当基准。
-        if (!d.hasTarget || progress >= 0.999f) {
+        if (!d.hasTarget || (progress >= 0.999f && Math.abs(footerSpring(source)) < 0.5f)) {
             int[] loc = new int[2];
             date.getLocationInWindow(loc);
             float currentTx = date.getTranslationX();
@@ -545,6 +588,7 @@ public final class NotificationLargeClockHook {
         float progress = openProgress(source);
         float tx = d.baseTranslationX + (d.targetTx - d.baseTranslationX) * progress;
         float ty = d.baseTranslationY + (d.targetTy - d.baseTranslationY) * progress;
+        ty -= footerSpring(source);
         if (date.getTranslationX() != tx) date.setTranslationX(tx);
         if (date.getTranslationY() != ty) date.setTranslationY(ty);
     }
