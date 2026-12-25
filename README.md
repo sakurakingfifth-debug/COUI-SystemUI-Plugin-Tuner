@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`51.22`（`versionCode 612`）。源码包文件名中的 `51.22` 不是构建元数据里的版本号。
+当前工程版本：`51.24`（`versionCode 614`）。源码包文件名中的 `51.24` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -65,6 +65,8 @@
 **进入/退出动画（51.20）**：通知中心收起时 ColorOS 仍会逐帧驱动被隐藏的原生 `qs_footer_clock`：其 `scaleX/scaleY` 在展开过程由 1 弹到 2.8，`translationX/Y` 同时从 `(7,-87)` 回到 `(0,0)`；祖先 `simple_qs_container`、`simple_qs_footer` 还分别带 `-127→0` 滑入与展开弹簧回弹。模块用 `ViewTreeObserver.OnPreDrawListener` 在每帧绘制前读取这些原生公开属性，将原生 scale 除以展开基准 2.8 映射为独立大时钟的相对缩放，以进度 `(2.8×scale−1)/1.8` 映射为淡入/淡出，并叠加同一路径上祖先的平移量。这样下滑进入时会从小号半透明状态放大、下移、回弹到居中大时钟；上滑退出时随通知面板缩小、上移并淡出。日期也按同一原生进度在原始紧凑位置与居中位置之间插值，避免收起时被 Keeper 拉回居中。该方案不新增定时动画、不修改 ColorOS 的原生素材，也不影响 51.17 的静态稳定布局。
 
 **手势展开头部修复（51.22）**：通知中心和控制中心各自持有一套相同资源 id 的 `qs_clock_container`。手势打开通知中心时，`root.findViewById` 可能先命中隐藏的控制中心副本，导致运营商/状态图标行没有随自定义版式下移而叠在大时钟上。最终改为在视图树中只选择当前 `isShown()` 的 `qs_clock_container`，移动其可见父容器 `header_container`；关闭后重新进入、锁屏解锁、开关往返都会切换到当前真正可见的头部。
+
+**锁屏瞬间防闪（51.23–51.24）**：大时钟原本只在 250 ms Keeper 看到 `isKeyguardLocked` 后才移除，息屏/进入锁屏或解锁过渡期间可能短暂残留。现在使用三重同步闸门：① 注册 SystemUI 的 `ACTION_SCREEN_OFF` 广播，收到就在主线程立即还原并移除叠加层，不再等轮询；② 抑制状态可在 `ACTION_USER_PRESENT` 到达时解除，若某些解锁路径未发送该广播（如本机 ADB 解锁实测），Keeper/绘制闸门只有在 `PowerManager.isInteractive()==true` 且 `KeyguardManager.isKeyguardLocked()==false` 同时成立时才清除抑制并恢复大时钟，避免解锁后功能一直失效；`SCREEN_ON` 本身不会误放行；③ 每次测试大时钟绘制前再检查同一闸门，若正在息屏/锁屏则在同帧先强制 `alpha=0`。Keeper 轮询仅作兜底，因此不会在锁屏或解锁动画中闪现通知栏大时钟。
 
 设置键为 `fct_cc_large_clock`，位于 **系统界面 → 控制中心**，首次默认关闭，在控制中心总开关关闭时也可独立开启。通过 `ContentObserver` 实时应用或还原，不需要重启 SystemUI、手机或 `system_server`。锁屏、AOD 和桌面使用原生时钟，不显示该大时钟层。当前尺寸常量针对 PLG110 / ColorOS 17 竖屏（1272×2772）实机调校；该效果针对原生通知中心，若同时使用其它插件改动下拉大时钟，布局和材质可能由对方覆盖。此次新增的开关文本同样已补齐全部现有语言资源目录。
 

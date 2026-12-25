@@ -1,13 +1,17 @@
 package com.panl.hook.plugin.tuner.feature;
 
 import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.database.ContentObserver;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -74,6 +78,21 @@ public final class NotificationLargeClockHook {
     private static volatile WeakReference<TextView> sDate;
     private static volatile ContentObserver sObserver;
     private static volatile Typeface sClockTypeface;
+    /** 屏幕已关闭/正在进入锁屏；置位后所有绘制入口都先停掉大时钟，直到真正解锁。 */
+    private static volatile boolean sScreenSuppressed;
+    private static final BroadcastReceiver POWER_RECEIVER = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            String action = intent == null ? null : intent.getAction();
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                sScreenSuppressed = true;
+                hideImmediately();
+            } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                // 只在系统确认用户已真正解锁后解除抑制；SCREEN_ON 本身可能仍停在锁屏/AOD。
+                sScreenSuppressed = false;
+                wakeKeeper();
+            }
+        }
+    };
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static final Runnable KEEPER = new Runnable() {
@@ -83,7 +102,7 @@ public final class NotificationLargeClockHook {
             Context c = tv.getContext();
             if (!enabled(c)) return;
             try {
-                if (isKeyguardLocked(c)) {
+                if (isClockHidden(c)) {
                     restore(tv);
                     TextView date = sDate == null ? null : sDate.get();
                     if (date != null) restoreDate(date);
@@ -152,6 +171,52 @@ public final class NotificationLargeClockHook {
         }
     }
 
+    private static boolean isInteractive(Context c) {
+        try {
+            PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    /** 大时钟只在屏幕点亮且锁屏已解除时允许存在；关屏/锁屏/解锁过渡中的任一时段都立即隐藏。 */
+    private static boolean isClockHidden(Context c) {
+        boolean interactive = isInteractive(c);
+        boolean keyguard = isKeyguardLocked(c);
+        if (sScreenSuppressed) {
+            if (interactive && !keyguard) {
+                // 兜底：并非所有解锁路径都会把 USER_PRESENT 送到 SystemUI；只有系统同时确认
+                // 屏幕已可交互且 Keyguard 真正解除，才允许恢复大时钟，避免在锁屏过渡中误显示。
+                sScreenSuppressed = false;
+            } else {
+                return true;
+            }
+        }
+        return !interactive || keyguard;
+    }
+
+    /** 屏幕关闭广播到达时同步还原，绝不等待 250ms Keeper；包含移除叠加层、恢复头部/列表/日期。 */
+    private static void hideImmediately() {
+        try {
+            TextView tv = sClock == null ? null : sClock.get();
+            if (tv != null) restore(tv);
+            TextView date = sDate == null ? null : sDate.get();
+            if (date != null) restoreDate(date);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "hide failed: " + t);
+        }
+    }
+
+    private static void wakeKeeper() {
+        TextView tv = sClock == null ? null : sClock.get();
+        if (tv == null) return;
+        Context c = tv.getContext();
+        if (!enabled(c) || isClockHidden(c)) return;
+        MAIN.removeCallbacks(KEEPER);
+        MAIN.post(KEEPER);
+    }
+
     /**
      * 从模块 APK 的 assets 读取官方 OPPO Sans 4.0 可变字体，并用 wght=300 的 Light 实例。
      * SystemUI 的 Context 属于宿主，必须 createPackageContext 后才能打开模块自己的 AssetManager。
@@ -191,6 +256,14 @@ public final class NotificationLargeClockHook {
             };
             app.getContentResolver().registerContentObserver(
                     Settings.Global.getUriFor(K_LARGE_CLOCK), false, observer);
+            try {
+                IntentFilter filter = new IntentFilter();
+                filter.addAction(Intent.ACTION_SCREEN_OFF);
+                filter.addAction(Intent.ACTION_USER_PRESENT);
+                app.registerReceiver(POWER_RECEIVER, filter, null, MAIN, Context.RECEIVER_NOT_EXPORTED);
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + "power receiver failed: " + t);
+            }
             // 清理旧版试验键，避免遗留值影响判断。
             try { Settings.Global.putInt(app.getContentResolver(), OLD_KEY, 0); } catch (Throwable ignored) {}
             sObserver = observer;
@@ -204,7 +277,7 @@ public final class NotificationLargeClockHook {
                     : (sDate == null ? null : sDate.get() == null ? null : sDate.get().getContext());
             if (c == null) return;
             boolean on = enabled(c);
-            boolean locked = isKeyguardLocked(c);
+            boolean locked = isClockHidden(c);
             MAIN.removeCallbacks(KEEPER);
             if (on && tv != null) MAIN.postDelayed(KEEPER, 250L);
             if (tv != null) {
@@ -223,7 +296,7 @@ public final class NotificationLargeClockHook {
 
     private static void apply(TextView source) {
         Context ctx = source.getContext();
-        if (isKeyguardLocked(ctx)) {
+        if (isClockHidden(ctx)) {
             restore(source);
             TextView date = sDate == null ? null : sDate.get();
             if (date != null) restoreDate(date);
@@ -319,6 +392,11 @@ public final class NotificationLargeClockHook {
     private static void syncNativeMotion(TextView source, Saved s) {
         TextView big = s.overlay;
         if (big == null) return;
+        // 绘制前的最后一道同步闸门：即使广播尚未送达，锁屏/息屏的同一帧也先把大时钟透明化。
+        if (isClockHidden(source.getContext())) {
+            if (big.getAlpha() != 0f) big.setAlpha(0f);
+            return;
+        }
         float fraction = clamp01(source.getScaleX() / NATIVE_OPEN_SCALE);
         float progress = openProgress(source);
         View host = big.getParent() instanceof View ? (View) big.getParent() : null;
@@ -461,6 +539,7 @@ public final class NotificationLargeClockHook {
         TextView source = sClock == null ? null : sClock.get();
         TextView date = sDate == null ? null : sDate.get();
         if (source == null || date == null) return;
+        if (isClockHidden(source.getContext())) return;
         DateSaved d = DATE_SAVED.get(date);
         if (d == null || !d.hasTarget) return;
         float progress = openProgress(source);
