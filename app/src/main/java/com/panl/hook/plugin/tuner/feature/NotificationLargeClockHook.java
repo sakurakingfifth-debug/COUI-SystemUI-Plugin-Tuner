@@ -9,6 +9,9 @@ import android.content.res.Configuration;
 import android.database.ContentObserver;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
+import android.graphics.Bitmap;
+import android.graphics.Rect;
+import android.view.Surface;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,13 +19,16 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -40,9 +46,10 @@ import de.robv.android.xposed.XposedBridge;
  * 呼出/退出语言：预热窗口内保持不可见，实时 backdrop 有效后随普通通知一样柔和淡入，
  * 同时从约0.9倍轻量放大到1并上提56px，不再把大钟单独缩成小图标；收起时沿原生收起进度
  * 连续淡出、轻微缩小并回落，让桌面原生大号玻璃钟接续。布局让位/日期归中采用独立平滑曲线。
- * 横向切页时读取原生通知时钟在窗口中的真实位置增量，整层像通知页内容一样跟着横移，邻页
- * 从侧边滑入并自然遮挡/裁切，返回时随页面滑回，不做脱离页面的缩小或屏幕固定。横屏、锁屏、息屏和控制中心
- * 独占页面时恢复系统原生时钟与布局。</p>
+ * 51.72 横向切页改用从真实玻璃画面提取的透明字形快照，挂在原生通知页内跟随分页器，
+ * 并同步 COUI 渐进动画施加在通知行上的剩余位移，松手后的弹簧也由同一组原生值驱动。
+ * 整组大钟像参考视频一样随通知页横移、被邻页自然遮挡和裁切，落稳后交还实时玻璃层。
+ * 横屏、锁屏、息屏和控制中心独占页面时恢复系统原生时钟与布局。</p>
  *
  * <p>日期移到屏幕中轴并下放到时钟上方；运营商/状态图标行通过它未被系统动画的父容器
  * 下移；通知栈使用自己的 ConstraintLayout 参数改高度和 topMargin，让完整视口位于时钟
@@ -131,6 +138,8 @@ public final class NotificationLargeClockHook {
     private static final long GLASS_GROW_MS = 220L;
     /** 非横向分页（例如纵向离开控制中心）回到通知页后，从收缩态平滑恢复的时长。 */
     private static final long HORIZONTAL_RETURN_MS = 160L;
+    /** 无法读取原生动画状态时，页面 getter 归零后保留快照的定时兜底。 */
+    private static final long SNAPSHOT_HANDOFF_MS = 500L;
 
     private static final Runnable KEEPER = new Runnable() {
         @Override public void run() {
@@ -367,25 +376,73 @@ public final class NotificationLargeClockHook {
         // 固定在根层的叠层只跟手势进度做透明度与轻微放大，不会被通知容器的底边截去半张钟。
         View host = source.getRootView();
         if (!(host instanceof ViewGroup)) return null;
-        if (s.overlay != null && s.overlay.getParent() == host) return host;
-        if (s.overlay != null) {
-            ViewGroup oldParent = (ViewGroup) s.overlay.getParent();
-            if (oldParent != null) oldParent.removeView(s.overlay);
-            s.overlay = null;
+        if (s.overlay != null && s.overlay.getParent() == s.overlayLayer
+                && s.overlayLayer != null && s.overlayLayer.getParent() == host
+                && s.snapshotView != null && s.snapshotView.getParent() == s.snapshotHost) return host;
+        if (s.snapshotView != null && s.snapshotView.getParent() instanceof ViewGroup) {
+            ((ViewGroup) s.snapshotView.getParent()).removeView(s.snapshotView);
         }
+        s.snapshotView = null;
+        s.snapshotHost = null;
+        if (s.horizontalSnapshot != null) s.horizontalSnapshot.recycle();
+        s.horizontalSnapshot = null;
+        s.snapshotCapturePending = false;
+        s.snapshotWasActive = false;
+        s.snapshotHoldUntil = 0L;
+        if (s.overlayLayer != null && s.overlayLayer.getParent() instanceof ViewGroup) {
+            ((ViewGroup) s.overlayLayer.getParent()).removeView(s.overlayLayer);
+        } else if (s.overlay != null && s.overlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) s.overlay.getParent()).removeView(s.overlay);
+        }
+        s.overlay = null;
+        s.overlayLayer = null;
+        // 实时玻璃节点固定在透明包装层的局部位置。实测直接给带实时backdrop的节点设较大的
+        // 负translationX，RenderThread只绘制到屏幕左缘就冻结；横向手势改由下面的普通
+        // ImageView透明字形快照承载位移，实时层仅在稳定态显示。
+        FrameLayout movingLayer = new FrameLayout(source.getContext());
+        movingLayer.setClipChildren(false);
+        movingLayer.setClipToPadding(false);
+        movingLayer.setClickable(false);
+        movingLayer.setFocusable(false);
+        movingLayer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        movingLayer.setTranslationZ(1000f);
+        ((ViewGroup) host).addView(movingLayer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ImageView snapshot = new ImageView(source.getContext());
+        snapshot.setScaleType(ImageView.ScaleType.FIT_XY);
+        snapshot.setClickable(false);
+        snapshot.setFocusable(false);
+        snapshot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        snapshot.setVisibility(View.GONE);
+        snapshot.setTranslationZ(1001f);
+        FrameLayout.LayoutParams snapshotLp = new FrameLayout.LayoutParams(
+                GlassClockView.layoutWidth(), GlassClockView.layoutHeight());
+        snapshotLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        snapshotLp.topMargin = OVERLAY_TOP_PX;
+        // 快照是静态透明位图，挂到原生通知页内部后，系统的分页拖动与边缘裁切会直接作用在
+        // 它和通知卡片上；松手后的第二层渐进回弹由 notificationContentTranslationX 同步。
+        View snapshotHost = findAncestor(source, "notification_panel");
+        if (!(snapshotHost instanceof ViewGroup)) snapshotHost = host;
+        ((ViewGroup) snapshotHost).addView(snapshot, snapshotLp);
+        s.snapshotHost = snapshotHost;
+        s.snapshotInNativePage = snapshotHost != host;
+        s.nativeHorizontalAnimation = null;
+        s.nativeProgressiveHelper = null;
+        s.progressiveReadFailed = false;
+        s.snapshotView = snapshot;
         GlassClockView big = new GlassClockView(source.getContext());
         big.setClockText(source.getText());
         // 根层的其它通知/面板子视图可能带 elevation；抬高层级确保玻璃大钟始终盖在通知卡片上方，
         // 否则下滑途中卡片会从大字中间透出。不可点击、无触摸，收起时只剩极低透明度的预热帧。
-        big.setTranslationZ(1000f);
         big.setScaleX(OVERLAY_SCALE_X);
         big.setScaleY(OVERLAY_SCALE_Y);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 GlassClockView.layoutWidth(), GlassClockView.layoutHeight());
         lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         lp.topMargin = OVERLAY_TOP_PX;
-        ((ViewGroup) host).addView(big, lp);
+        movingLayer.addView(big, lp);
         s.overlay = big;
+        s.overlayLayer = movingLayer;
         s.motionListener = new ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
                 try {
@@ -515,6 +572,7 @@ public final class NotificationLargeClockHook {
         // 直接连续读取原生展开进度，手势每移动一帧整组动画就前进/后退一帧：
         // 玻璃大字先在桌面大钟原位显现，再上提56px到位；状态行/日期/通知列表以不同斜率让位。
         float progress = openProgress(source);
+        float previousProgress = s.lastProgress;
         if (progress < s.lastProgress - 0.002f) s.retreating = true;
         else if (progress > s.lastProgress + 0.002f) s.retreating = false;
         s.lastProgress = progress;
@@ -549,23 +607,63 @@ public final class NotificationLargeClockHook {
         float arc = (float) Math.sin(Math.PI * liftWeight);
         float verticalScale = 1f - GLASS_LIFT_BREATH * arc;
         float lift = DESKTOP_CLOCK_OFFSET_Y * (1f - liftWeight);
-        // 横向切页：以原生通知页里的 qs_footer_clock 为锚点，读取它相对稳定通知态的窗口位置
-        // 增量，包含 pager 滚动与各级 translationX，叠层按同一轨迹跟着通知栏走。
-        int[] anchorLocation = new int[2];
-        source.getLocationInWindow(anchorLocation);
-        if (!s.anchorKnown && progress >= 0.999f
-                && !ControlCentreModule.isControlCenterVisible()) {
-            s.anchorBaseX = anchorLocation[0];
-            s.anchorKnown = true;
-        }
-        float panelDx = s.anchorKnown ? anchorLocation[0] - s.anchorBaseX : 0f;
-        if (big.getTranslationX() != panelDx) big.setTranslationX(panelDx);
-        boolean controlCenterMasking = ControlCentreModule.isControlCenterVisible()
+        // 横向切页：读取通知页的整页平移；透明快照挂在页内继承这一层位移，再同步 COUI
+        // 渐进动画施加在通知行上的第二层位移。实时玻璃层只在稳定通知态显示。
+        float panelDx = ControlCentreModule.notificationPageTranslationX();
+        View movingLayer = s.overlayLayer != null ? s.overlayLayer : big;
+        if (movingLayer.getScrollX() != 0) movingLayer.scrollTo(0, 0);
+        boolean controlCenterVisible = ControlCentreModule.isControlCenterVisible();
+        boolean controlCenterMasking = controlCenterVisible
                 && ControlCentreModule.isControlCenterMaskingNotification();
-        // 真正横向分页时，叠层和原生通知页用同一个 panelDx 平移，不做额外的横向缩放或固定。
-        // 大钟像通知卡片一样随页滑出：屏幕边缘及从侧边滑入的控制中心页会自然遮住部分内容，
-        // 返回时随通知页重新滑入原位，整体节奏与参考视频里的桌面横向翻页一致。
         boolean horizontalMove = Math.abs(panelDx) > 0.5f && !controlCenterMasking;
+        boolean snapshotShowing = false;
+        if (s.horizontalSnapshot != null && s.snapshotView != null) {
+            if (!s.snapshotWasActive && horizontalMove) {
+                s.snapshotWasActive = true;
+                s.snapshotHoldUntil = now + SNAPSHOT_HANDOFF_MS;
+            }
+            if (s.snapshotWasActive) {
+                // 横向手势中源时钟保持展开；开始纵向收回时让出，恢复原有玻璃淡出/回落。
+                boolean withdrawNow = s.retreating && progress < previousProgress - 0.001f
+                        && progress < 0.985f && !horizontalMove;
+                if (withdrawNow) {
+                    discardHorizontalSnapshot(s);
+                    if (s.snapshotView != null && s.snapshotView.getVisibility() != View.GONE) {
+                        s.snapshotView.setVisibility(View.GONE);
+                    }
+                } else {
+                    // getter提前归零或控制中心页已占满时仍保持快照。真正落稳由 COUI
+                    // 动画的 isRunning 决定；只有原生状态不可读取时才使用定时兜底。
+                    if (horizontalMove || controlCenterVisible) {
+                        s.snapshotHoldUntil = now + SNAPSHOT_HANDOFF_MS;
+                    }
+                    Boolean nativeRunning = notificationAnimationRunning(s);
+                    snapshotShowing = horizontalMove || controlCenterVisible
+                            || (nativeRunning != null ? nativeRunning.booleanValue()
+                            : now < s.snapshotHoldUntil);
+                    if (snapshotShowing) {
+                        if (s.snapshotInNativePage) {
+                            float contentTx = notificationContentTranslationX(s);
+                            if (s.snapshotView.getTranslationX() != contentTx) {
+                                s.snapshotView.setTranslationX(contentTx);
+                            }
+                        } else if (s.snapshotView.getTranslationX() != panelDx) {
+                            s.snapshotView.setTranslationX(panelDx);
+                        }
+                        if (s.snapshotView.getVisibility() != View.VISIBLE) {
+                            s.snapshotView.setVisibility(View.VISIBLE);
+                        }
+                    } else {
+                        discardHorizontalSnapshot(s);
+                        if (s.snapshotView != null && s.snapshotView.getVisibility() != View.GONE) {
+                            s.snapshotView.setVisibility(View.GONE);
+                        }
+                    }
+                }
+            } else if (s.retreating || progress < 0.5f) {
+                discardHorizontalSnapshot(s);
+            }
+        }
         long horizontalDt = s.horizontalLastTime == 0L ? 0L
                 : Math.max(0L, now - s.horizontalLastTime);
         if (horizontalMove) {
@@ -593,6 +691,7 @@ public final class NotificationLargeClockHook {
         float scale = verticalScale;
         float visibleWeight = (controlCenterMasking || horizontalRetire >= 0.999f)
                 ? 0f : overlayWeight;
+        if (snapshotShowing) visibleWeight = 0f;
         if (big.getScaleX() != scale) big.setScaleX(scale);
         if (big.getScaleY() != scale) big.setScaleY(scale);
         if (big.getTranslationY() != lift) big.setTranslationY(lift);
@@ -616,6 +715,160 @@ public final class NotificationLargeClockHook {
         if (animating || !s.backdropWarmed) {
             s.backdropWarmed = true;
             big.postInvalidateOnAnimation();
+        }
+        boolean snapshotStable = s.reveal >= 1f && s.clockGrow >= 0.999f && !s.retreating
+                && progress >= 0.999f && Math.abs(panelDx) <= 0.5f
+                && !ControlCentreModule.isControlCenterVisible();
+        if (snapshotStable && s.horizontalSnapshot == null) {
+            if (s.snapshotStableSince == 0L) s.snapshotStableSince = now;
+            if (now - s.snapshotStableSince >= 48L) requestHorizontalSnapshot(s);
+        } else if (!snapshotStable) {
+            s.snapshotStableSince = 0L;
+        }
+    }
+
+    /** 稳定态抓取实时玻璃节点已合成到窗口的实际画面；仅供横向翻页的短时平移使用。 */
+    private static void requestHorizontalSnapshot(final Saved s) {
+        if (s.snapshotCapturePending || s.snapshotUnavailable || s.horizontalSnapshot != null || s.overlay == null) return;
+        s.snapshotCapturePending = true;
+        final int w = GlassClockView.layoutWidth();
+        final int h = GlassClockView.layoutHeight();
+        final Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        try {
+            Object attachInfo = readHiddenField(s.overlay, "mAttachInfo");
+            Object rootImpl = readHiddenField(attachInfo, "mViewRootImpl");
+            Surface surface = (Surface) readHiddenField(rootImpl, "mSurface");
+            if (surface == null || !surface.isValid()) throw new IllegalStateException("window surface unavailable");
+            int[] loc = new int[2];
+            s.overlay.getLocationOnScreen(loc);
+            Rect srcRect = new Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
+            PixelCopy.request(surface, srcRect, bitmap,
+                    new PixelCopy.OnPixelCopyFinishedListener() {
+                        @Override public void onPixelCopyFinished(int result) {
+                            s.snapshotCapturePending = false;
+                            if (result == PixelCopy.SUCCESS && s.overlay != null && s.snapshotView != null) {
+                                s.overlay.applyGlyphAlpha(bitmap);
+                                s.horizontalSnapshot = bitmap;
+                                s.snapshotView.setImageBitmap(bitmap);
+                            } else {
+                                bitmap.recycle();
+                                s.snapshotUnavailable = true;
+                                XposedBridge.log(TAG + "horizontal snapshot unavailable: result=" + result);
+                            }
+                        }
+                    }, MAIN);
+        } catch (Throwable error) {
+            s.snapshotCapturePending = false;
+            s.snapshotUnavailable = true;
+            bitmap.recycle();
+            XposedBridge.log(TAG + "horizontal snapshot request failed: " + error);
+        }
+    }
+
+    private static Object readHiddenField(Object target, String name) throws Exception {
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(target);
+            } catch (NoSuchFieldException ignored) {
+            }
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    /**
+     * 定位 ColorOS 原生横向分页的渐进动画。它负责松手后继续平移通知行等参与者；
+     * 快照只读取它的实时位移/运行状态，不注册、不修改任何原生动画参与者。
+     */
+    private static boolean resolveNativeHorizontalAnimation(Saved s) throws Exception {
+        if (s.nativeHorizontalAnimation == null) {
+            if (!(s.snapshotHost.getParent() instanceof View)) return false;
+            Object pager = s.snapshotHost.getParent();
+            Object handler = readHiddenField(pager, "touchHandler");
+            Object controller = readHiddenField(handler, "this$0");
+            Object slid = readHiddenField(controller, "slidSwitchAnimation");
+            s.nativeHorizontalAnimation = slid.getClass()
+                    .getMethod("getHorizontalTranslationValue").invoke(slid);
+        }
+        if (s.nativeProgressiveHelper == null) {
+            Object progressive = readHiddenField(s.nativeHorizontalAnimation, "progressiveController");
+            Object helper = readHiddenField(progressive, "progressiveHelper");
+            if (helper != null) s.nativeProgressiveHelper = helper;
+        }
+        return s.nativeProgressiveHelper != null;
+    }
+
+    /** 返回原生回弹是否仍在运行；null 表示状态不可读取，由定时兜底接管交接。 */
+    private static Boolean notificationAnimationRunning(Saved s) {
+        if (!s.snapshotInNativePage) return null;
+        try {
+            if (s.nativeHorizontalAnimation == null) resolveNativeHorizontalAnimation(s);
+            if (s.nativeHorizontalAnimation == null) return null;
+            Object running = s.nativeHorizontalAnimation.getClass()
+                    .getMethod("isRunning").invoke(s.nativeHorizontalAnimation);
+            return running instanceof Boolean ? (Boolean) running : null;
+        } catch (Throwable error) {
+            if (!s.progressiveReadFailed) {
+                s.progressiveReadFailed = true;
+                XposedBridge.log(TAG + "native horizontal animation state unavailable: " + error);
+            }
+            return null;
+        }
+    }
+
+    /**
+     * ColorOS 横向分页有两层位移：分页器先平移整页，松手时立刻把页面归位，再把尚未走完的
+     * 总位移交给 COUI ProgressiveAnimHelper，继续对通知行等内容做弹簧回弹。挂在通知页的
+     * 静态快照只会继承第一层，因此这里只读同一个原生动画当前施加在通知行上的第二层位移。
+     * 拖动中两层位移相加，大钟与卡片同速；松手交接后读到的是同一组原生弹簧的实时剩余位移。
+     */
+    private static float notificationContentTranslationX(Saved s) {
+        try {
+            if (!resolveNativeHorizontalAnimation(s)) return 0f;
+            Object participants = readHiddenField(s.nativeProgressiveHelper, "participants");
+            Object active = readHiddenField(participants, "activeViews");
+            if (!(active instanceof Iterable)) return 0f;
+            float rowSum = 0f;
+            int rowCount = 0;
+            float stackSum = 0f;
+            int stackCount = 0;
+            for (Object item : (Iterable<?>) active) {
+                if (!(item instanceof View)) continue;
+                View view = (View) item;
+                if (view.getParent() != s.scroller) continue;
+                float tx = view.getTranslationX();
+                if ("ExpandableNotificationRow".equals(view.getClass().getSimpleName())) {
+                    rowSum += tx;
+                    rowCount++;
+                } else {
+                    stackSum += tx;
+                    stackCount++;
+                }
+            }
+            if (rowCount > 0) return rowSum / rowCount;
+            if (stackCount > 0) return stackSum / stackCount;
+            return 0f;
+        } catch (Throwable error) {
+            if (!s.progressiveReadFailed) {
+                s.progressiveReadFailed = true;
+                XposedBridge.log(TAG + "native horizontal participant read failed: " + error);
+            }
+            return 0f;
+        }
+    }
+
+    private static void discardHorizontalSnapshot(Saved s) {
+        s.snapshotWasActive = false;
+        s.snapshotStableSince = 0L;
+        s.snapshotHoldUntil = 0L;
+        if (s.snapshotView != null) {
+            s.snapshotView.setVisibility(View.GONE);
+            s.snapshotView.setImageDrawable(null);
+        }
+        if (s.horizontalSnapshot != null) {
+            s.horizontalSnapshot.recycle();
+            s.horizontalSnapshot = null;
         }
     }
 
@@ -750,10 +1003,25 @@ public final class NotificationLargeClockHook {
                 if (observer.isAlive()) observer.removeOnPreDrawListener(s.motionListener);
                 s.motionListener = null;
             }
-            ViewGroup parent = (ViewGroup) s.overlay.getParent();
+            ViewGroup parent = s.overlayLayer != null ? s.overlayLayer
+                    : s.overlay.getParent() instanceof ViewGroup ? (ViewGroup) s.overlay.getParent() : null;
             if (parent != null) parent.removeView(s.overlay);
             s.overlay = null;
         }
+        if (s.overlayLayer != null && s.overlayLayer.getParent() instanceof ViewGroup) {
+            ((ViewGroup) s.overlayLayer.getParent()).removeView(s.overlayLayer);
+        }
+        s.overlayLayer = null;
+        if (s.snapshotView != null && s.snapshotView.getParent() instanceof ViewGroup) {
+            ((ViewGroup) s.snapshotView.getParent()).removeView(s.snapshotView);
+        }
+        s.snapshotView = null;
+        s.snapshotHost = null;
+        s.snapshotInNativePage = false;
+        s.nativeHorizontalAnimation = null;
+        s.nativeProgressiveHelper = null;
+        if (s.horizontalSnapshot != null) s.horizontalSnapshot.recycle();
+        s.horizontalSnapshot = null;
         tv.setVisibility(s.visibility);
         tv.setAlpha(s.alpha);
         tv.requestLayout();
@@ -858,6 +1126,19 @@ public final class NotificationLargeClockHook {
         final int visibility;
         final float alpha;
         GlassClockView overlay;
+        FrameLayout overlayLayer;
+        ImageView snapshotView;
+        View snapshotHost;
+        Object nativeHorizontalAnimation;
+        Object nativeProgressiveHelper;
+        boolean progressiveReadFailed;
+        Bitmap horizontalSnapshot;
+        boolean snapshotCapturePending;
+        boolean snapshotUnavailable;
+        boolean snapshotWasActive;
+        boolean snapshotInNativePage;
+        long snapshotHoldUntil;
+        long snapshotStableSince;
         ViewTreeObserver.OnPreDrawListener motionListener;
         View header;
         View headerShiftTarget;
@@ -875,8 +1156,6 @@ public final class NotificationLargeClockHook {
         float lastProgress;
         boolean retreating;
         boolean backdropWarmed;
-        int anchorBaseX;
-        boolean anchorKnown;
         boolean horizontalActive;
         float horizontalExit;
         long horizontalLastTime;

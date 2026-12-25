@@ -141,6 +141,29 @@ public final class GlassClockView extends FrameLayout {
         }
     }
 
+    /**
+     * 把稳定态窗口快照裁成仅含玻璃字形的透明位图：像素颜色保留 RenderThread 已合成的玻璃结果，
+     * alpha 使用当前字形模板覆盖率，字形外的旧背景全部去掉。横滑时标准ImageView带着它平移，
+     * 不会出现实时RenderEffect节点越界冻结，也不会拖动一块不透明的矩形底图。
+     */
+    public void applyGlyphAlpha(Bitmap snapshot) {
+        Bitmap mask = mGlyphMask;
+        if (mask == null || snapshot == null || snapshot.getWidth() != VIEW_W
+                || snapshot.getHeight() != VIEW_H || mask.getWidth() != VIEW_W
+                || mask.getHeight() != VIEW_H) return;
+        int count = VIEW_W * VIEW_H;
+        int[] coverage = new int[count];
+        int[] pixels = new int[count];
+        mask.getPixels(coverage, 0, VIEW_W, 0, 0, VIEW_W, VIEW_H);
+        snapshot.getPixels(pixels, 0, VIEW_W, 0, 0, VIEW_W, VIEW_H);
+        for (int i = 0; i < count; i++) {
+            int alpha = coverage[i] >>> 24;
+            pixels[i] = alpha == 0 ? 0 : (pixels[i] & 0x00FFFFFF) | (alpha << 24);
+        }
+        snapshot.setHasAlpha(true);
+        snapshot.setPixels(pixels, 0, VIEW_W, 0, 0, VIEW_W, VIEW_H);
+    }
+
     private static synchronized void initialize(Context host) {
         if (sInitialized) return;
         sInitialized = true;
