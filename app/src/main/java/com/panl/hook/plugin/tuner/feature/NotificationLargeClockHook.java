@@ -33,7 +33,13 @@ public final class NotificationLargeClockHook {
     public static final String K_LARGE_CLOCK = "fct_cc_large_clock";
     private static final String OLD_KEY = "fct_cc_glass_clock";
     private static final String TAG = "[FCT-LargeClock] ";
-    private static final float SCALE = 2.65f;
+    /**
+     * 参考桌面“时钟插件”实测：数字区约 935×660 px（宽高比约 1.42）。
+     * 原生粗体时间约 318×114 px，因此水平放 2.95 倍、垂直放 5.6 倍，
+     * 得到约 938×638 px 的大时钟。
+     */
+    private static final float SCALE_X = 2.95f;
+    private static final float SCALE_Y = 5.6f;
     private static final Map<TextView, Saved> SAVED =
             Collections.synchronizedMap(new WeakHashMap<TextView, Saved>());
     private static volatile WeakReference<TextView> sClock;
@@ -41,6 +47,17 @@ public final class NotificationLargeClockHook {
     private static final Map<TextView, DateSaved> DATE_SAVED =
             Collections.synchronizedMap(new WeakHashMap<TextView, DateSaved>());
     private static volatile ContentObserver sObserver;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Runnable KEEPER = new Runnable() {
+        @Override public void run() {
+            TextView tv = sClock == null ? null : sClock.get();
+            if (tv == null) return;
+            if (enabled(tv.getContext())) {
+                apply(tv);
+                MAIN.postDelayed(this, 160L);
+            }
+        }
+    };
 
     private NotificationLargeClockHook() {
     }
@@ -65,6 +82,7 @@ public final class NotificationLargeClockHook {
                             if (enabled(tv.getContext())) apply(tv);
                             else restore(tv);
                         }
+                        tv.post(NotificationLargeClockHook::refresh);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -123,26 +141,35 @@ public final class NotificationLargeClockHook {
 
     private static void apply(TextView tv) {
         Saved s = SAVED.get(tv);
-        if (s == null) {
+        if (tv.getHeight() <= 0 || tv.getWidth() <= 0) {
+            tv.postDelayed(NotificationLargeClockHook::refresh, 100L);
+            return;
+        }
+        if (s == null || s.height <= 0) {
             s = new Saved(tv);
             SAVED.put(tv, s);
         }
-        float big = s.textSize * SCALE;
-        // ColorOS 原生时间启用了自动字号；先关闭自动适配，否则系统会把放大值重新压回原高度。
-        tv.setAutoSizeTextTypeWithDefaults(TextView.AUTO_SIZE_TEXT_TYPE_NONE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, big);
+        // 不改字号本身：恢复系统自动字号，再对原生白字整体做矢量式视图缩放，材质完全不变。
+        tv.setAutoSizeTextTypeWithDefaults(s.autoSizeType);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, s.textSize);
         tv.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
         tv.setSingleLine(true);
+        tv.setPivotX(tv.getWidth() * 0.5f);
+        tv.setPivotY(0f);
+        tv.setScaleX(SCALE_X);
+        tv.setScaleY(SCALE_Y);
         // 原生时间是左对齐的宽 TextView；仅移动绘制位置使其在屏幕中轴居中，不改布局槽位与点击区域。
         float clockCenter = tv.getLeft() + tv.getWidth() * 0.5f;
         float screenCenter = tv.getResources().getDisplayMetrics().widthPixels * 0.5f;
         tv.setTranslationX(s.translationX + (screenCenter - clockCenter));
         ViewGroup.LayoutParams lp = tv.getLayoutParams();
-        if (lp != null) lp.height = Math.round(s.height * SCALE);
-        int extra = Math.max(0, Math.round(s.height * (SCALE - 1f)));
-        growParent(tv, s, extra);
+        if (lp != null) lp.height = Math.round(s.height * SCALE_Y);
+        int extra = Math.max(0, Math.round(s.height * (SCALE_Y - 1f)));
+        if (s.growth.isEmpty()) growParent(tv, s, extra);
         tv.requestLayout();
         tv.invalidate();
+        MAIN.removeCallbacks(KEEPER);
+        MAIN.postDelayed(KEEPER, 160L);
     }
 
     /** 时钟变大后需要把上方按钮区、头部与通知栈的实际测量高度一起增加，通知卡片随之下移。 */
@@ -162,8 +189,13 @@ public final class NotificationLargeClockHook {
     }
 
     private static void restore(TextView tv) {
+        MAIN.removeCallbacks(KEEPER);
         Saved s = SAVED.remove(tv);
         if (s == null) return;
+        tv.setScaleX(s.scaleX);
+        tv.setScaleY(s.scaleY);
+        tv.setPivotX(s.pivotX);
+        tv.setPivotY(s.pivotY);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, s.textSize);
         tv.setAutoSizeTextTypeWithDefaults(s.autoSizeType);
         tv.setGravity(s.gravity);
@@ -222,12 +254,17 @@ public final class NotificationLargeClockHook {
 
     private static final class Saved {
         final float textSize;
+        final float scaleX, scaleY, pivotX, pivotY;
         final int gravity, lpHeight, height, autoSizeType;
         final boolean singleLine;
         final float translationX;
         final List<Growth> growth = new ArrayList<>();
         Saved(TextView tv) {
             textSize = tv.getTextSize();
+            scaleX = tv.getScaleX();
+            scaleY = tv.getScaleY();
+            pivotX = tv.getPivotX();
+            pivotY = tv.getPivotY();
             gravity = tv.getGravity();
             autoSizeType = tv.getAutoSizeTextType();
             singleLine = tv.isSingleLine();
