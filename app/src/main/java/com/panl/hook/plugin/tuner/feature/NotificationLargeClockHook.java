@@ -69,8 +69,13 @@ public final class NotificationLargeClockHook {
     private static final int OVERLAY_TOP_PX = 553;
     /** 日期在原原生坐标基础上居中并下移。 */
     private static final int DATE_DOWN_PX = 120;
-    /** 移动 OplusQuickStatusBarHeader 的父容器，把运营商/状态图标行放到时钟下方。 */
-    private static final int INFO_DOWN_PX = 720;
+    /**
+     * 移动 OplusQuickStatusBarHeader 的父容器（header_container），把运营商/状态图标行放到页面顶部。
+     * 展开稳定时原生 header 顶部在屏幕 y≈325；位移 -257px 后整行视图落在 y≈68–159，实机可见的
+     * 文字/图标像素约 y≈91–133。它居中于顶部留白与日期之间：距屏幕顶端约91px，距日期可见顶部
+     * (y≈221)约88px，左右可见留白约88/93px；日期(y≈216–265)、大时钟和通知列表位置均保持原值。
+     */
+    private static final int INFO_SHIFT_Y_PX = -257;
     /** 通知栈顶部让位；其高度同步缩短，底部仍落在原来的 y=2604。 */
     private static final int LIST_DOWN_PX = 737;
     /**
@@ -477,7 +482,10 @@ public final class NotificationLargeClockHook {
         return 0f;
     }
 
-    /** 让运营商/状态图标行始终停在时钟下沿之外，不随大页脚的向下弹簧过冲进入通知卡片。 */
+    /**
+     * 让运营商/状态图标行稳定停在页面顶部，抵消 simple_qs_footer 展开弹簧与收起位移；
+     * 只改 header_container 的 translationY，不触碰行内文字、图标或其它控件。
+     */
     private static void syncHeaderMotion(TextView source, Saved s) {
         if (s.headerShiftTarget == null) return;
         // 控制中心与通知中心共用头部资源；进入控制中心磁贴页时必须撤回时钟版式的额外平移，
@@ -494,7 +502,7 @@ public final class NotificationLargeClockHook {
             lift += p.getTranslationY();
             p = p.getParent() instanceof View ? (View) p.getParent() : null;
         }
-        float desired = s.headerBaseY + INFO_DOWN_PX - lift;
+        float desired = s.headerBaseY + INFO_SHIFT_Y_PX - lift;
         if (target.getTranslationY() != desired) target.setTranslationY(desired);
     }
 
@@ -569,7 +577,7 @@ public final class NotificationLargeClockHook {
             s.headerBaseY = headerTarget.getTranslationY();
         }
         if (s.headerShiftTarget != null) {
-            float desired = s.headerBaseY + INFO_DOWN_PX;
+            float desired = s.headerBaseY + INFO_SHIFT_Y_PX;
             if (s.headerShiftTarget.getTranslationY() != desired) s.headerShiftTarget.setTranslationY(desired);
         }
 
