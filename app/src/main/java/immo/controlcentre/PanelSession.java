@@ -318,12 +318,6 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         return null;
     }
 
-    /** 横向切页时通知页当前的 translationX；用于让独立定位的日期与通知页内容一起滑入/滑出。 */
-    float notificationPageTranslationX() {
-        View page = notificationPage();
-        return page == null ? 0f : page.getTranslationX();
-    }
-
     Object controller() { return controller; }
 
     boolean wantsGridSwipe(Object owner, MotionEvent event) {

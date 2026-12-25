@@ -616,7 +616,10 @@ public final class NotificationLargeClockHook {
         TextView source = sClock == null ? null : sClock.get();
         float progress = source == null ? 1f : openProgress(source);
         // 仅在展开稳定时量取居中目标；过渡中父容器带弹簧位移，不能把瞬时位置当基准。
-        if (!d.hasTarget || (progress >= 0.999f && Math.abs(footerSpring(source)) < 0.5f)) {
+        // 控制中心页可见时父页面正在平移/淡出，更不能用当时位置重算固定坐标。
+        if (!d.hasTarget && ControlCentreModule.isControlCenterVisible()) return;
+        if (!d.hasTarget || (!ControlCentreModule.isControlCenterVisible()
+                && progress >= 0.999f && Math.abs(footerSpring(source)) < 0.5f)) {
             int[] loc = new int[2];
             date.getLocationInWindow(loc);
             float currentTx = date.getTranslationX();
@@ -637,9 +640,8 @@ public final class NotificationLargeClockHook {
         if (isClockHidden(source.getContext())) return;
         DateSaved d = DATE_SAVED.get(date);
         if (d == null || !d.hasTarget) return;
-        // 控制中心真正遮住通知页（静止在控制中心、纵向进入控制中心、遮罩淡出）时隐藏日期，
-        // 避免日期残留在控制中心上。横向切页时通知页仍完全不透明、只是平移，日期应保留并
-        // 加上通知页的 translationX，与通知页内容一起滑入/滑出，既不硬消失也不横跨到控制中心上。
+        // 控制中心真正遮住通知页（静止在控制中心、纵向进入控制中心、遮罩淡出）时隐藏日期。
+        // 横向切页时通知页仍完全不透明、只是平移，日期应保持可见。
         if (ControlCentreModule.isControlCenterMaskingNotification()) {
             d.hiddenForControlCenter = true;
             if (date.getAlpha() != 0f) date.setAlpha(0f);
@@ -649,12 +651,24 @@ public final class NotificationLargeClockHook {
             date.setAlpha(d.baseAlpha);
             d.hiddenForControlCenter = false;
         }
-        float progress = openProgress(source);
-        float tx = d.baseTranslationX + (d.targetTx - d.baseTranslationX) * progress;
-        float ty = d.baseTranslationY + (d.targetTy - d.baseTranslationY) * progress;
-        ty -= footerSpring(source);
+        float tx, ty;
         if (ControlCentreModule.isControlCenterVisible()) {
-            tx += ControlCentreModule.notificationPageTranslationX();
+            // 控制中心切换期间日期必须钉在屏幕上：它自身的 translation 是相对父页面的，
+            // 分页器滑动父页面时只设固定本地偏移仍会被带着走。每帧用实际窗口坐标反向补偿
+            // 所有祖先的位移/变换，把日期中心拉回通知页展开后的最终居中坐标。
+            int[] location = new int[2];
+            date.getLocationInWindow(location);
+            float currentCx = location[0] + date.getWidth() * 0.5f;
+            float screenCx = date.getResources().getDisplayMetrics().widthPixels * 0.5f;
+            tx = date.getTranslationX() + (screenCx - currentCx);
+            // 横向切页只改变水平位置；纵向保持已按展开态测得的最终偏移，避免折叠态/桌面时的
+            // 临时坐标被当成目标而把日期带高。
+            ty = d.targetTy;
+        } else {
+            float progress = openProgress(source);
+            tx = d.baseTranslationX + (d.targetTx - d.baseTranslationX) * progress;
+            ty = d.baseTranslationY + (d.targetTy - d.baseTranslationY) * progress;
+            ty -= footerSpring(source);
         }
         if (date.getTranslationX() != tx) date.setTranslationX(tx);
         if (date.getTranslationY() != ty) date.setTranslationY(ty);

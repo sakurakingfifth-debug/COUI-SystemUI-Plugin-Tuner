@@ -76,19 +76,6 @@ public final class ControlCentreModule extends Module {
         return false;
     }
 
-    /** 通知页当前的横向位移（向右滑入时为负值逐渐回到0；向左滑出时为负值增大）。 */
-    public static float notificationPageTranslationX() {
-        ControlCentreModule module = sInstance;
-        if (module == null) return 0f;
-        try {
-            for (PanelSession session : module.sessions.values()) {
-                if (session != null) return session.notificationPageTranslationX();
-            }
-        } catch (RuntimeException ignored) {
-        }
-        return 0f;
-    }
-
     /**
      * 独立通知/控制中心模式把「设备空间」作为 QsPanelPlugin 注入（innerFake_device），
      * 它不在 personal/other 的 TileViewModel 列表里，所以旧自定义网格从未看见这张卡片。
