@@ -36,14 +36,12 @@ import de.robv.android.xposed.XposedBridge;
  * 原生通知中心的大时钟版式：保留原生字体、字重、颜色和材质，只改变版式。
  *
  * <p>51.68：竖屏下拉时不再先显示原生小号页脚时间，而是把实时玻璃大钟放在 SystemUI 根层直接
- * 接替桌面大钟的位置（实测同尺寸、仅低56px）。51.70 起预热完成后仍保持整层alpha=1，改由
- * 玻璃字形模板从中心连续生长到完整大小并同步上提56px，途中只有轻微呼吸收缩；布局让位/日期
- * 归中采用独立平滑曲线。收起时不再第一帧消失，而是随原生收起进度连续下沉、整组字形等比
- * 缩小到0后再停显，让桌面原生大号玻璃钟接续；全程不用半透明View alpha，避免失效的黑色
- * backdrop上屏。叠层不跟随纵向拖动容器的
- * 缩放/裁剪；横向切页时读取原生通知时钟在窗口中的真实位置增量，整层跟着通知页一起横移，
- * 同时在玻璃字形模板内按可用屏幕空间等比缩放，在被边缘或邻页切断前完整缩隐，返回时随页
- * 放大回原位，保留同一实例。横屏、锁屏、息屏和控制中心
+ * 接替桌面大钟的位置（实测同尺寸、仅低56px）。51.71 起纵向过渡改用 ColorOS 普通通知的
+ * 呼出/退出语言：预热窗口内保持不可见，实时 backdrop 有效后随普通通知一样柔和淡入，
+ * 同时从约0.9倍轻量放大到1并上提56px，不再把大钟单独缩成小图标；收起时沿原生收起进度
+ * 连续淡出、轻微缩小并回落，让桌面原生大号玻璃钟接续。布局让位/日期归中采用独立平滑曲线。
+ * 横向切页时读取原生通知时钟在窗口中的真实位置增量，整层像通知页内容一样跟着横移，邻页
+ * 从侧边滑入并自然遮挡/裁切，返回时随页面滑回，不做脱离页面的缩小或屏幕固定。横屏、锁屏、息屏和控制中心
  * 独占页面时恢复系统原生时钟与布局。</p>
  *
  * <p>日期移到屏幕中轴并下放到时钟上方；运营商/状态图标行通过它未被系统动画的父容器
@@ -119,17 +117,17 @@ public final class NotificationLargeClockHook {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     /**
      * 实测桌面原生大号玻璃时钟与通知栏稳定叠层同尺寸、同水平位置，仅垂直低56px。
-     * 下拉时叠层在这56px处等待实时画面有效后，以alpha=1从字形中心生长出来并上提到位；
-     * 收起时沿原路下沉并收小到0，再由这个同尺寸的桌面原生大钟接续。
+     * 下拉时叠层在这56px处等待实时画面有效后，像普通通知一样淡入、从约0.9倍轻量放大并上提到位；
+     * 收起时沿原路淡出、轻缩并回落，再由这个同尺寸的桌面原生大钟接续。
      */
     private static final float DESKTOP_CLOCK_OFFSET_Y = 56f;
     /** 上提途中极轻的收缩再回弹（最多2.2%），给玻璃一点呼吸感，不做夸张弹跳。 */
     private static final float GLASS_LIFT_BREATH = 0.022f;
-    /** 不可见/预热阶段使用的极小 alpha：真实显示必须是1，半透明会暴露失效的黑色 backdrop。 */
+    /** 不可见/预热阶段使用的极小 alpha：backdrop 尚未有效的首帧不能用可见透明度。 */
     private static final float GLASS_WARM_ALPHA = 0.002f;
     /** 手势开始后的实时 backdrop 预热窗口；期间节点不上屏，仅推进几何，绝不露出无效黑底。 */
     private static final long GLASS_REVEAL_MS = 140L;
-    /** 预热完成后的可见生长/上提时长；不再等原生展开先到位后整张跳出。 */
+    /** 预热完成后的通知风格淡入、轻量放大与上提时长；不再等原生展开先到位后整张跳出。 */
     private static final long GLASS_GROW_MS = 220L;
     /** 非横向分页（例如纵向离开控制中心）回到通知页后，从收缩态平滑恢复的时长。 */
     private static final long HORIZONTAL_RETURN_MS = 160L;
@@ -452,16 +450,12 @@ public final class NotificationLargeClockHook {
     }
 
     /**
-     * 返回0时节点用极小预热alpha隐藏；只有返回1才对带 backdrop RenderEffect 的节点可见。
-     * 51.69 实测：ColorOS 首页/下拉最初几帧的实时 backdrop 会返回黑色，半透明淡入或固定alpha=1
-     * 都会把黑底显示出来。因此入场要等预热窗口结束，再保持alpha=1；可见的柔和过渡改由
-     * 字形模板整体缩放与位置曲线完成，不把节点本身淡到半透明。
+     * 返回0时节点仅以极小预热alpha隐藏；返回1表示预热窗口已结束、实时 backdrop 已连续有效，
+     * 此时可以由presence驱动普通通知风格的View alpha淡入淡出，不再把无效首帧或黑色底图显示出来。
      */
     private static float glassOverlayWeight(Saved s) {
-        float t = s == null ? 0f : s.glassMix;
-        // 140ms预热+最低展开进度：期间保持预热alpha；有效后整层alpha=1，由clockGrow从0
-        // 连续生长到1，并在收起时随原生进度连续收回。绝不使用半透明View alpha。
-        if (s == null || s.reveal < 1f || t < 0.05f || s.clockGrow <= 0.0001f) return 0f;
+        // 预热期间clockGrow恒为0；有效后允许visibleWeight=1，再由glassPresence平滑改变alpha。
+        if (s == null || s.clockGrow <= 0.0001f) return 0f;
         return 1f;
     }
 
@@ -506,9 +500,8 @@ public final class NotificationLargeClockHook {
     /**
      * 每帧绘制前推进玻璃大钟的显隐。开启期间系统原生小号页脚时间始终隐藏，下拉/退出时直接
      * 保持桌面的大号玻璃时钟视觉，绝不闪出小号白字。玻璃层挂在 SystemUI 根层，只按原生展开
-     * 进度做几何上提与轻微呼吸，不镜像会被拖动容器裁切的缩放/位移。显示层只有预热隐藏/
-     * 预热隐藏与有效画面全不透明两态；可见的入场/退场过渡由clockGrow驱动字形模板缩放和
-     * 位移，不在节点alpha上做半透明。横屏、锁屏或控制中心则立即恢复系统原生样式与布局。
+     * 进度做通知风格的淡入淡出、约0.9↔1的轻微缩放、上提与轻微呼吸。预热窗口内始终隐藏，
+     * 实时backdrop有效后才允许可见alpha。横屏、锁屏或控制中心则立即恢复系统原生样式与布局。
      */
     private static void syncNativeMotion(TextView source, Saved s) {
         GlassClockView big = s.overlay;
@@ -540,15 +533,15 @@ public final class NotificationLargeClockHook {
         }
         if (s.reveal >= 1f) {
             if (s.retreating) {
-                // 收起时直接复用原生进度驱动收回：先下落后收小，与页面弹簧同一拍。
+                // 收起时直接复用原生进度驱动淡出、轻缩与回落，与普通通知页面同一拍。
                 if (s.clockGrow > 0f) s.clockGrow = Math.min(s.clockGrow, progress);
             } else {
-                // 预热完成后独立生长，不跟随已经冲到1的原生进度，避免出现时已“动画结束”。
+                // 预热完成后按自己的缓起时钟淡入/轻量放大，不跟随已经冲到1的原生进度。
                 s.clockGrow = Math.min(progress,
                         clamp01(s.clockGrow + elapsed / (float) GLASS_GROW_MS));
             }
         }
-        // 缓起系数只作用于入场几何；退出时保持1，布局权重仍随原生进度平滑回位。
+        // reveal参与布局让位系数；clockGrow单独驱动玻璃体的淡入淡出、轻微缩放与位移。
         s.glassMix = progress * s.reveal;
         float overlayWeight = glassOverlayWeight(s);
         float layoutWeight = glassEase(s);
@@ -569,20 +562,17 @@ public final class NotificationLargeClockHook {
         if (big.getTranslationX() != panelDx) big.setTranslationX(panelDx);
         boolean controlCenterMasking = ControlCentreModule.isControlCenterVisible()
                 && ControlCentreModule.isControlCenterMaskingNotification();
-        // 真正横向分页时，叠层和原生通知页用同一个 panelDx 平移。原生页会先被屏幕/邻页切断，
-        // 因此同时按当前可用横向空间缩放“字形模板”：钟心随通知栏走，越靠近边缘整体等比缩小，
-        // 始终完整落在屏幕内。它不是在屏幕上固定，也不是把原生大钟透明化；返回时同一几何公式
-        // 随 panelDx 反向逐帧放大，移动途中就能恢复，无需等系统页面完全消失。
+        // 真正横向分页时，叠层和原生通知页用同一个 panelDx 平移，不做额外的横向缩放或固定。
+        // 大钟像通知卡片一样随页滑出：屏幕边缘及从侧边滑入的控制中心页会自然遮住部分内容，
+        // 返回时随通知页重新滑入原位，整体节奏与参考视频里的桌面横向翻页一致。
         boolean horizontalMove = Math.abs(panelDx) > 0.5f && !controlCenterMasking;
         long horizontalDt = s.horizontalLastTime == 0L ? 0L
                 : Math.max(0L, now - s.horizontalLastTime);
         if (horizontalMove) {
-            float fit = horizontalGlyphFit(panelDx,
-                    source.getResources().getDisplayMetrics().widthPixels);
-            s.horizontalExit = 1f - fit;
+            s.horizontalExit = 0f;
             s.horizontalActive = true;
         } else if (controlCenterMasking) {
-            // 控制中心独占时停显；同时把收缩量置满，纵向返回时由160ms恢复曲线接续。
+            // 控制中心独占时停显；纵向离开时由160ms恢复可见。
             s.horizontalActive = false;
             s.horizontalExit = 1f;
         } else if (s.horizontalActive) {
@@ -590,25 +580,24 @@ public final class NotificationLargeClockHook {
             s.horizontalActive = false;
             s.horizontalExit = 0f;
         } else if (s.horizontalExit > 0f) {
-            // 纵向离开控制中心等非横向路径没有 panelDx 可跟，仍用短时缓动恢复。
+            // 纵向离开控制中心等非横向路径没有 panelDx 可跟，用短时可见恢复兜底。
             s.horizontalExit = clamp01(s.horizontalExit
                     - horizontalDt / (float) HORIZONTAL_RETURN_MS);
         }
         s.horizontalLastTime = now;
         float horizontalRetire = smoothStep(s.horizontalExit);
-        // 不缩放实时 backdrop 节点自身：那会被 RenderEffect 的原尺寸输出裁成局部笔画。
-        // 在玻璃字形模板内缩放整组数字，View 始终100%大小，缩到0时没有任何残缺笔画上屏。
-        float verticalGlyph = smoothStep(s.clockGrow);
-        float glyphScale = Math.max(0f, 1f - horizontalRetire) * verticalGlyph;
-        big.setGlyphScale(glyphScale);
+        // 普通通知呼出/退出时只做很轻的0.9↔1缩放；不把大钟独立缩成小图标。
+        float glassPresence = smoothStep(s.clockGrow);
+        float verticalGlyph = 0.9f + 0.1f * glassPresence;
+        big.setGlyphScale(verticalGlyph);
         float scale = verticalScale;
         float visibleWeight = (controlCenterMasking || horizontalRetire >= 0.999f)
                 ? 0f : overlayWeight;
         if (big.getScaleX() != scale) big.setScaleX(scale);
         if (big.getScaleY() != scale) big.setScaleY(scale);
         if (big.getTranslationY() != lift) big.setTranslationY(lift);
-        // 可见时整层必须alpha=1；隐藏/预热/收起后只保留极小alpha，黑色无效backdrop不会上屏。
-        float drawAlpha = Math.max(visibleWeight, GLASS_WARM_ALPHA);
+        // 预热阶段alpha固定0.002；预热有效后由普通通知风格的presence控制View alpha淡入淡出。
+        float drawAlpha = Math.max(GLASS_WARM_ALPHA, visibleWeight * glassPresence);
         if (big.getAlpha() != drawAlpha) big.setAlpha(drawAlpha);
         if (source.getAlpha() != 0f) source.setAlpha(0f);
         if (source.getVisibility() != View.INVISIBLE) source.setVisibility(View.INVISIBLE);
@@ -628,21 +617,6 @@ public final class NotificationLargeClockHook {
             s.backdropWarmed = true;
             big.postInvalidateOnAnimation();
         }
-    }
-
-    /**
-     * 玻璃钟在屏幕左右边界内还能保持完整字形时的最大等比缩放。
-     * 钟心屏幕位置为屏宽一半加 panelDx，半宽526；位移使它碰到任一边界时由1平滑缩到0。
-     */
-    private static float horizontalGlyphFit(float panelDx, int screenWidth) {
-        if (screenWidth <= 0) return 1f;
-        float inset = 8f;
-        float center = screenWidth * 0.5f + panelDx;
-        float half = GlassClockView.layoutWidth() * 0.5f;
-        float leftRoom = center - inset;
-        float rightRoom = screenWidth - inset - center;
-        float fit = Math.min(leftRoom, rightRoom) / half;
-        return fit <= 0f ? 0f : Math.min(1f, fit);
     }
 
     /** 字形生长、垂直收回或横向恢复要有自己的逐帧时钟，不能等系统下一次遍历或250ms Keeper。 */
@@ -910,7 +884,7 @@ public final class NotificationLargeClockHook {
         long lastFrameTime;
         long revealStart;
         float reveal;
-        /** 可见玻璃体的纵向生长/收回量：0无形体，1完整稳定；只缩放字形模板与位移，不改层alpha。 */
+        /** 纵向presence量：预热后0→1淡入、轻缩并上提；收起时随原生进度1→0淡出回落。 */
         float clockGrow;
         Saved(TextView tv) {
             visibility = tv.getVisibility();

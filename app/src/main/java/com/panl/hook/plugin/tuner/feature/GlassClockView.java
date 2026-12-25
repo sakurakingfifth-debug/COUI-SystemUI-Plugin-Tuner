@@ -34,7 +34,7 @@ import de.robv.android.xposed.XposedBridge;
  * {@code View.setBackdropRenderEffect} 让 RenderThread 在节点身后直接取得实时合成
  * 画面；GPU Kawase 模糊后作为玻璃的 u_LiveBackdrop。可见时每次绘制预约显示帧，
  * 因而颜色随背景在呈现帧更新，而不是由 CPU 定时截图。节点只保存当前时刻的灰度字形
- * 模板；分钟变化或入场/退场/横滑的缩放变化时才重建。</p>
+ * 模板；分钟变化或纵向入场/退场的轻微缩放变化时才重建。</p>
  */
 public final class GlassClockView extends FrameLayout {
     private static final String TAG = "[FCT-GlassClock] ";
@@ -71,9 +71,9 @@ public final class GlassClockView extends FrameLayout {
     private Bitmap mGlyphMask;
     private boolean mGlyphMasksDirty = true;
     /**
-     * 纵向入场/退场及横向切页时只改变字形模板内的缩放，不缩放带实时 backdrop RenderEffect 的 View。
-     * 实测直接 setScaleX/Y 会让 RenderEffect 仍按原尺寸输出并被较小的图层裁掉下半截，
-     * 只剩局部笔画；模板内缩放则保持节点尺寸不变，整组数字的真实玻璃效果一起等比收缩。
+     * 纵向入场/退场时只轻微改变字形模板内的缩放（约0.9↔1），不缩放带实时 backdrop RenderEffect
+     * 的 View。实测直接 setScaleX/Y会让 RenderEffect 仍按原尺寸输出并被较小图层裁掉下半截，
+     * 只剩局部笔画；模板内缩放则保持节点尺寸不变，整组数字的真实玻璃效果轻微同步缩放。
      */
     private float mGlyphScale = 1f;
     private boolean mBackdropActive;
