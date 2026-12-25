@@ -13,6 +13,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -27,9 +28,10 @@ import de.robv.android.xposed.XposedBridge;
 /**
  * 原生通知中心的大时钟版式：保留原生字体、字重、颜色和材质，只改变版式。
  *
- * <p>开启后在通知面板 {@code qs_frame} 内增加一个独立的大号时间 TextView，沿用原生
- * {@code qs_footer_clock} 的白色、字体和字重并同步其分钟文本。原生时间只隐藏，不缩放、
- * 不着色、不改字重，所以没有 ColorOS 时钟动画抢回缩放、虚影或材质变化。</p>
+ * <p>开启后在通知面板 {@code qs_frame} 内增加一个独立的大号时间 TextView，使用官方内嵌的
+ * OPPO Sans 4.0、颜色沿用原生 {@code qs_footer_clock} 的白色并同步其分钟文本。原生时间只隐藏、
+ * 着色器与材质不着色。ColorOS 仍在逐帧驱动原生时间的缩放/平移与页脚弹簧位移；独立大时钟
+ * 在绘制前读取这些原生动画量并映射为自己的缩放、淡入淡出、平移和回弹，因此展开/退出跟手。</p>
  *
  * <p>日期移到屏幕中轴并下放到时钟上方；运营商/状态图标行通过它未被系统动画的父容器
  * 下移；通知栈使用自己的 ConstraintLayout 参数改高度和 topMargin，让完整视口位于时钟
@@ -50,6 +52,8 @@ public final class NotificationLargeClockHook {
     private static final float OVERLAY_TEXT_PX = 260f;
     private static final float OVERLAY_SCALE_X = 1.75f;
     private static final float OVERLAY_SCALE_Y = 3.38f;
+    /** ColorOS 17 展开通知中心的原生时钟 scale；收起时为 1，展开时弹簧稳定在 2.8。 */
+    private static final float NATIVE_OPEN_SCALE = 2.8f;
     private static final int OPPO_SANS_WEIGHT = 300;
     private static final String OPPO_SANS_ASSET = "fonts/oppo_sans_4_0_vf.ttf";
     private static final String MODULE_PACKAGE = "com.panl.hook.plugin.tuner";
@@ -237,6 +241,7 @@ public final class NotificationLargeClockHook {
         if (source.getVisibility() != View.INVISIBLE) source.setVisibility(View.INVISIBLE);
         if (source.getAlpha() != 0f) source.setAlpha(0f);
         syncLayoutShifts(source, s);
+        syncNativeMotion(source, s);
     }
 
     /** 叠加层放在通知面板自己的 FrameLayout，而非 SystemUI 根窗口，避免盖到桌面/锁屏。 */
@@ -270,6 +275,18 @@ public final class NotificationLargeClockHook {
         lp.topMargin = OVERLAY_TOP_PX;
         ((ViewGroup) host).addView(big, lp);
         s.overlay = big;
+        s.motionListener = new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                try {
+                    syncNativeMotion(source, s);
+                    syncDateMotion();
+                } catch (Throwable ignored) {
+                }
+                return true;
+            }
+        };
+        big.getViewTreeObserver().addOnPreDrawListener(s.motionListener);
+        syncNativeMotion(source, s);
         return host;
     }
 
@@ -280,6 +297,47 @@ public final class NotificationLargeClockHook {
         if (now != null && !now.toString().equals(big.getText().toString())) big.setText(now);
     }
 
+    private static float clamp01(float value) {
+        if (Float.isNaN(value) || value < 0f) return 0f;
+        if (value > 1f) return 1f;
+        return value;
+    }
+
+    /** 0=完全收起，1=完全展开。ColorOS 把原生时钟从 scale 1 弹到 2.8，这里用其作为统一进度。 */
+    private static float openProgress(TextView source) {
+        float fraction = clamp01(source.getScaleX() / NATIVE_OPEN_SCALE);
+        float closed = 1f / NATIVE_OPEN_SCALE;
+        return clamp01((fraction - closed) / (1f - closed));
+    }
+
+    /**
+     * 在每帧绘制前镜像 ColorOS 的原生过渡：源时钟 scale 1→2.8、translationY -87→0，
+     * 页脚父容器 translationY -127→0 以及展开时的弹簧回弹。叠加层没有加入原生动画体系，
+     * 但跟随这些公开 View 属性即可与系统逐帧同步，无需额外属性动画或定时器抢写。
+     * 缩放用相对比例（以展开态2.8为1）保持大时钟的版式尺寸，并把缩小过程映射为淡出。
+     */
+    private static void syncNativeMotion(TextView source, Saved s) {
+        TextView big = s.overlay;
+        if (big == null) return;
+        float fraction = clamp01(source.getScaleX() / NATIVE_OPEN_SCALE);
+        float progress = openProgress(source);
+        View host = big.getParent() instanceof View ? (View) big.getParent() : null;
+        float tx = 0f, ty = 0f;
+        View v = source;
+        while (v != null && v != host) {
+            tx += v.getTranslationX();
+            ty += v.getTranslationY();
+            v = v.getParent() instanceof View ? (View) v.getParent() : null;
+        }
+        float sx = OVERLAY_SCALE_X * fraction;
+        float sy = OVERLAY_SCALE_Y * fraction;
+        if (big.getScaleX() != sx) big.setScaleX(sx);
+        if (big.getScaleY() != sy) big.setScaleY(sy);
+        if (big.getTranslationX() != tx) big.setTranslationX(tx);
+        if (big.getTranslationY() != ty) big.setTranslationY(ty);
+        if (big.getAlpha() != progress) big.setAlpha(progress);
+    }
+
     /**
      * 通知子系统的头部和 NSSL 都带系统自有的 translationY 动画，直接写会在每个动画帧被覆盖。
      * 这里改为调整布局本身：头部的父容器平移；NSSL 在父 ConstraintLayout 中改高度和 topMargin。
@@ -287,7 +345,9 @@ public final class NotificationLargeClockHook {
      */
     private static void syncLayoutShifts(TextView source, Saved s) {
         View root = source.getRootView();
-        View clockContainer = root.findViewById(resId(source, "qs_clock_container"));
+        // 控制中心与通知中心各有一套相同 id 的头部；必须选当前真正 isShown 的那一套。
+        // root.findViewById 会命中先出现的隐藏控制中心分支，手势展开后会漏移运营商/状态行。
+        View clockContainer = findShownById(root, resId(source, "qs_clock_container"));
         View header = clockContainer == null ? null : clockContainer.getParent() instanceof View
                 ? (View) clockContainer.getParent() : null;
         View headerTarget = header == null ? null : header.getParent() instanceof View
@@ -332,6 +392,19 @@ public final class NotificationLargeClockHook {
         }
     }
 
+    private static View findShownById(View root, int id) {
+        if (id == View.NO_ID) return null;
+        if (root.getId() == id && root.isShown()) return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findShownById(group.getChildAt(i), id);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     private static void restore(TextView tv) {
         Saved s = SAVED.remove(tv);
         if (s == null) return;
@@ -345,6 +418,11 @@ public final class NotificationLargeClockHook {
             }
         }
         if (s.overlay != null) {
+            if (s.motionListener != null) {
+                ViewTreeObserver observer = s.overlay.getViewTreeObserver();
+                if (observer.isAlive()) observer.removeOnPreDrawListener(s.motionListener);
+                s.motionListener = null;
+            }
             ViewGroup parent = (ViewGroup) s.overlay.getParent();
             if (parent != null) parent.removeView(s.overlay);
             s.overlay = null;
@@ -362,15 +440,34 @@ public final class NotificationLargeClockHook {
             d = new DateSaved(date);
             DATE_SAVED.put(date, d);
         }
-        int[] loc = new int[2];
-        date.getLocationInWindow(loc);
-        float currentTx = date.getTranslationX();
-        float baseCenterX = loc[0] + date.getWidth() * 0.5f - currentTx;
-        float screenCenter = date.getResources().getDisplayMetrics().widthPixels * 0.5f;
-        float desiredTx = d.baseTranslationX + screenCenter - baseCenterX;
-        float desiredTy = d.baseTranslationY + DATE_DOWN_PX;
-        if (date.getTranslationX() != desiredTx) date.setTranslationX(desiredTx);
-        if (date.getTranslationY() != desiredTy) date.setTranslationY(desiredTy);
+        TextView source = sClock == null ? null : sClock.get();
+        float progress = source == null ? 1f : openProgress(source);
+        // 仅在展开稳定时量取居中目标；过渡中父容器带弹簧位移，不能把瞬时位置当基准。
+        if (!d.hasTarget || progress >= 0.999f) {
+            int[] loc = new int[2];
+            date.getLocationInWindow(loc);
+            float currentTx = date.getTranslationX();
+            float baseCenterX = loc[0] + date.getWidth() * 0.5f - currentTx;
+            float screenCenter = date.getResources().getDisplayMetrics().widthPixels * 0.5f;
+            d.targetTx = d.baseTranslationX + screenCenter - baseCenterX;
+            d.targetTy = d.baseTranslationY + DATE_DOWN_PX;
+            d.hasTarget = true;
+        }
+        syncDateMotion();
+    }
+
+    /** 日期跟着大时钟从原生紧凑位置滑到居中位，再随收起反向淡出；不中断 ColorOS 的进入/退出。 */
+    private static void syncDateMotion() {
+        TextView source = sClock == null ? null : sClock.get();
+        TextView date = sDate == null ? null : sDate.get();
+        if (source == null || date == null) return;
+        DateSaved d = DATE_SAVED.get(date);
+        if (d == null || !d.hasTarget) return;
+        float progress = openProgress(source);
+        float tx = d.baseTranslationX + (d.targetTx - d.baseTranslationX) * progress;
+        float ty = d.baseTranslationY + (d.targetTy - d.baseTranslationY) * progress;
+        if (date.getTranslationX() != tx) date.setTranslationX(tx);
+        if (date.getTranslationY() != ty) date.setTranslationY(ty);
     }
 
     private static void restoreDate(TextView date) {
@@ -402,6 +499,8 @@ public final class NotificationLargeClockHook {
 
     private static final class DateSaved {
         final float baseTranslationX, baseTranslationY;
+        float targetTx, targetTy;
+        boolean hasTarget;
         DateSaved(TextView tv) {
             baseTranslationX = tv.getTranslationX();
             baseTranslationY = tv.getTranslationY();
@@ -412,6 +511,7 @@ public final class NotificationLargeClockHook {
         final int visibility;
         final float alpha;
         TextView overlay;
+        ViewTreeObserver.OnPreDrawListener motionListener;
         View header;
         View headerShiftTarget;
         float headerBaseY;
