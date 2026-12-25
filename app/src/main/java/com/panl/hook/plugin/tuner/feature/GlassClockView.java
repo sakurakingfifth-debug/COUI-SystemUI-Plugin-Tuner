@@ -34,7 +34,7 @@ import de.robv.android.xposed.XposedBridge;
  * {@code View.setBackdropRenderEffect} 让 RenderThread 在节点身后直接取得实时合成
  * 画面；GPU Kawase 模糊后作为玻璃的 u_LiveBackdrop。可见时每次绘制预约显示帧，
  * 因而颜色随背景在呈现帧更新，而不是由 CPU 定时截图。节点只保存当前时刻的灰度字形
- * 模板；分钟变化才重生成一次。</p>
+ * 模板；分钟变化或横向切页的缩放变化时才重生成。</p>
  */
 public final class GlassClockView extends FrameLayout {
     private static final String TAG = "[FCT-GlassClock] ";
@@ -70,6 +70,12 @@ public final class GlassClockView extends FrameLayout {
     /** 保留当前送入 RuntimeShader 的字形模板强引用。 */
     private Bitmap mGlyphMask;
     private boolean mGlyphMasksDirty = true;
+    /**
+     * 横向切页时只改变字形模板内的缩放，不缩放这个带实时 backdrop RenderEffect 的 View。
+     * 实测直接 setScaleX/Y 会让 RenderEffect 仍按原尺寸输出并被较小的图层裁掉下半截，
+     * 只剩局部笔画；模板内缩放则保持节点尺寸不变，整组数字的真实玻璃效果一起等比收缩。
+     */
+    private float mGlyphScale = 1f;
     private boolean mBackdropActive;
     /** 通知栏下拉/收起时主动逐帧推进；完全收起后只保留一次预热绘制，不再空转 GPU。 */
     private boolean mLiveInvalidation = true;
@@ -108,6 +114,14 @@ public final class GlassClockView extends FrameLayout {
         if (mLiveInvalidation == enabled) return;
         mLiveInvalidation = enabled;
         if (enabled && getAlpha() > 0f) postInvalidateOnAnimation();
+    }
+
+    /** 缩放实时玻璃字形本身；0表示不绘制任何字形，仍保留节点的预热帧。 */
+    public void setGlyphScale(float scale) {
+        scale = Math.max(0f, Math.min(1f, scale));
+        if (Math.abs(scale - mGlyphScale) < 0.0005f) return;
+        mGlyphScale = scale;
+        if (mBackdropActive && getWidth() > 0) rebuildGlyphMasks("horizontal");
     }
 
     /** 同步原生分钟文本；五个真实 TextView 同时充当字形模板。 */
@@ -212,8 +226,9 @@ public final class GlassClockView extends FrameLayout {
     }
 
     /**
-     * 把五个真实 TextView 当前时刻的字形按原坐标录制为灰度/覆盖率位图，绑定到实时着色器
-     * 的 u_ClockTex / u_BlurClockTex 静态输入。只在挂载和分钟变化时生成，不参与逐帧采样。
+     * 把五个真实 TextView 当前时刻的字形按原坐标（或横向切换时的等比缩放坐标）录制为
+     * 灰度/覆盖率位图，绑定到实时着色器的 u_ClockTex / u_BlurClockTex 静态输入。只在挂载、
+     * 分钟变化或横向缩放变化时生成，不参与逐帧背景采样。
      */
     private void rebuildGlyphMasks(String reason) {
         if (!mBackdropActive || sLiveShader == null) return;
@@ -221,21 +236,21 @@ public final class GlassClockView extends FrameLayout {
         try {
             Bitmap mask = Bitmap.createBitmap(VIEW_W, VIEW_H, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(mask);
-            for (int i = 0; i < 5; i++) {
-                TextView g = mGlyphs[i];
+            if (mGlyphScale > 0.0001f) {
                 canvas.save();
-                canvas.translate(g.getLeft(), g.getTop());
-                g.draw(canvas);
+                float pivotX = VIEW_W * 0.5f;
+                float pivotY = DIGIT_Y + DIGIT_HEIGHT * 0.5f;
+                canvas.translate(pivotX, pivotY);
+                canvas.scale(mGlyphScale, mGlyphScale);
+                canvas.translate(-pivotX, -pivotY);
+                for (int i = 0; i < 5; i++) {
+                    TextView g = mGlyphs[i];
+                    canvas.save();
+                    canvas.translate(g.getLeft(), g.getTop());
+                    g.draw(canvas);
+                    canvas.restore();
+                }
                 canvas.restore();
-            }
-            int maxAlpha = 0;
-            int covered = 0;
-            int[] pixels = new int[VIEW_W * VIEW_H];
-            mask.getPixels(pixels, 0, VIEW_W, 0, 0, VIEW_W, VIEW_H);
-            for (int c : pixels) {
-                int a = c >>> 24;
-                if (a > maxAlpha) maxAlpha = a;
-                if (a > 127) covered++;
             }
             RuntimeShader shader = sLiveShader;
             BitmapShader sharp = new BitmapShader(mask, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
@@ -247,8 +262,8 @@ public final class GlassClockView extends FrameLayout {
             sLiveEffect = fresh;
             mGlyphMask = mask;
             mGlyphMasksDirty = false;
-            XposedBridge.log(TAG + "glyph template rebuilt (" + reason + "): covered=" + covered
-                    + " maxAlpha=" + maxAlpha + " in " + (SystemClock.uptimeMillis() - started) + "ms");
+            XposedBridge.log(TAG + "glyph template rebuilt (" + reason + "): scale=" + mGlyphScale
+                    + " in " + (SystemClock.uptimeMillis() - started) + "ms");
         } catch (Throwable t) {
             XposedBridge.log(TAG + "backdrop glyph template failed: " + t);
         }
