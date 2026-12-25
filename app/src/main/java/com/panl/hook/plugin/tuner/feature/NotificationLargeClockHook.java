@@ -387,6 +387,8 @@ public final class NotificationLargeClockHook {
         if (s.horizontalSnapshot != null) s.horizontalSnapshot.recycle();
         s.horizontalSnapshot = null;
         s.snapshotCapturePending = false;
+        s.snapshotRetryAt = 0L;
+        s.snapshotFailureLogged = false;
         s.snapshotWasActive = false;
         s.snapshotHoldUntil = 0L;
         if (s.overlayLayer != null && s.overlayLayer.getParent() instanceof ViewGroup) {
@@ -729,7 +731,8 @@ public final class NotificationLargeClockHook {
 
     /** 稳定态抓取实时玻璃节点已合成到窗口的实际画面；仅供横向翻页的短时平移使用。 */
     private static void requestHorizontalSnapshot(final Saved s) {
-        if (s.snapshotCapturePending || s.snapshotUnavailable || s.horizontalSnapshot != null || s.overlay == null) return;
+        if (s.snapshotCapturePending || SystemClock.uptimeMillis() < s.snapshotRetryAt
+                || s.horizontalSnapshot != null || s.overlay == null) return;
         s.snapshotCapturePending = true;
         final int w = GlassClockView.layoutWidth();
         final int h = GlassClockView.layoutHeight();
@@ -750,19 +753,31 @@ public final class NotificationLargeClockHook {
                                 s.overlay.applyGlyphAlpha(bitmap);
                                 s.horizontalSnapshot = bitmap;
                                 s.snapshotView.setImageBitmap(bitmap);
+                                s.snapshotFailureLogged = false;
                             } else {
                                 bitmap.recycle();
-                                s.snapshotUnavailable = true;
-                                XposedBridge.log(TAG + "horizontal snapshot unavailable: result=" + result);
+                                retryHorizontalSnapshot(s);
+                                if (!s.snapshotFailureLogged) {
+                                    s.snapshotFailureLogged = true;
+                                    XposedBridge.log(TAG + "horizontal snapshot unavailable: result=" + result);
+                                }
                             }
                         }
                     }, MAIN);
         } catch (Throwable error) {
-            s.snapshotCapturePending = false;
-            s.snapshotUnavailable = true;
             bitmap.recycle();
-            XposedBridge.log(TAG + "horizontal snapshot request failed: " + error);
+            retryHorizontalSnapshot(s);
+            if (!s.snapshotFailureLogged) {
+                s.snapshotFailureLogged = true;
+                XposedBridge.log(TAG + "horizontal snapshot request failed: " + error);
+            }
         }
+    }
+
+    /** 旋转、解锁或 SystemUI 刚换绑窗口时 Surface 可能瞬时无效；保留稳定态重试，不永久放弃横滑跟随。 */
+    private static void retryHorizontalSnapshot(Saved s) {
+        s.snapshotCapturePending = false;
+        s.snapshotRetryAt = SystemClock.uptimeMillis() + 1000L;
     }
 
     private static Object readHiddenField(Object target, String name) throws Exception {
@@ -1134,7 +1149,8 @@ public final class NotificationLargeClockHook {
         boolean progressiveReadFailed;
         Bitmap horizontalSnapshot;
         boolean snapshotCapturePending;
-        boolean snapshotUnavailable;
+        boolean snapshotFailureLogged;
+        long snapshotRetryAt;
         boolean snapshotWasActive;
         boolean snapshotInNativePage;
         long snapshotHoldUntil;

@@ -128,6 +128,18 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
     private int normalTop;
     private int originalPersonalAccessibility, originalOtherAccessibility;
     private int personalVisibility, otherVisibility, indicatorVisibility;
+    /**
+     * ColorOS 横屏额外把常用磁贴复制到 other_tiles_land_left_container 作为底部快捷行。
+     * 自定义网格已包含这些磁贴并在横屏重新排成 8×4；不隐藏原厂快捷行就会叠在第四行上。
+     * 只在横屏且自定义网格激活时隐藏；横屏内停用时恢复原值，转回竖屏则收离原厂布局。
+     */
+    private View landscapeOtherTiles;
+    private int landscapeOtherVisibility;
+    private boolean landscapeOtherHidden;
+    /** 横屏底部快捷行自带一套原生页码点；自定义 Pager 自己绘制页码点，二者只保留后者。 */
+    private View landscapeIndicator;
+    private int landscapeIndicatorVisibility;
+    private boolean landscapeIndicatorHidden;
     /** 原厂「设备空间」行高度：保留它，网格让出顶部这么多空间 */
     private boolean originalClipChildren;
     private boolean originalClipPadding, nativeHorizontalSwipe;
@@ -454,6 +466,7 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         personalVisibility = hideStock(personal, personalVisibility);
         otherVisibility = hideStock(other, otherVisibility);
         indicatorVisibility = hideStock(indicator, indicatorVisibility);
+        syncLandscapeOtherTiles();
     }
 
 
@@ -463,6 +476,82 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         int visibility = stock.getVisibility();
         if (visibility == View.VISIBLE) stock.setVisibility(View.INVISIBLE);
         return visibility == View.INVISIBLE ? original : visibility;
+    }
+
+    /** 横屏时收起原厂底部快捷磁贴行；竖屏及停用/退出时绝不改动它。 */
+    private void syncLandscapeOtherTiles() {
+        boolean landscape = root.getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+        if (!landscape) {
+            restoreLandscapeOtherTiles();
+            return;
+        }
+        if (landscapeOtherTiles != null && landscapeOtherTiles.getParent() == null) {
+            landscapeOtherTiles = null;
+            landscapeOtherHidden = false;
+        }
+        if (landscapeOtherTiles == null) {
+            int id = other.getResources().getIdentifier(
+                    "other_tiles_land_left_container", "id", "com.android.systemui");
+            if (id == 0) return;
+            landscapeOtherTiles = root.findViewById(id);
+            if (landscapeOtherTiles == null) return;
+            landscapeOtherVisibility = landscapeOtherTiles.getVisibility();
+            landscapeOtherHidden = true;
+        }
+        if (landscapeOtherTiles.getVisibility() == View.VISIBLE) {
+            // 数据晚到或面板重建时原厂可能稍后才把快捷行显示出来；此刻的 VISIBLE 才是停用时该还原的状态。
+            landscapeOtherVisibility = View.VISIBLE;
+            landscapeOtherTiles.setVisibility(View.INVISIBLE);
+        }
+        if (landscapeIndicator != null && landscapeIndicator.getParent() == null) {
+            landscapeIndicator = null;
+            landscapeIndicatorHidden = false;
+        }
+        if (landscapeIndicator == null) {
+            int id = other.getResources().getIdentifier(
+                    "qs_page_indicator", "id", "com.android.systemui");
+            if (id != 0) landscapeIndicator = root.findViewById(id);
+            if (landscapeIndicator != null) {
+                landscapeIndicatorVisibility = landscapeIndicator.getVisibility();
+                landscapeIndicatorHidden = true;
+            }
+        }
+        if (landscapeIndicator != null && landscapeIndicator.getVisibility() == View.VISIBLE) {
+            landscapeIndicatorVisibility = View.VISIBLE;
+            landscapeIndicator.setVisibility(View.INVISIBLE);
+        }
+    }
+
+    private void restoreLandscapeOtherTiles() {
+        // 转回竖屏时原厂本就不会显示这两个横屏附加控件，收为 GONE，避免把空的
+        // 横屏快捷容器留在竖屏无障碍树里；仅在本轮仍处于横屏（停用/退出）时还原原值。
+        boolean stillLandscape = root.getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
+        if (landscapeOtherTiles != null && landscapeOtherHidden) {
+            int current = landscapeOtherTiles.getVisibility();
+            if (stillLandscape) {
+                if (current == View.INVISIBLE) {
+                    landscapeOtherTiles.setVisibility(landscapeOtherVisibility);
+                }
+            } else if (current != View.GONE) {
+                landscapeOtherTiles.setVisibility(View.GONE);
+            }
+        }
+        landscapeOtherTiles = null;
+        landscapeOtherHidden = false;
+        if (landscapeIndicator != null && landscapeIndicatorHidden) {
+            int current = landscapeIndicator.getVisibility();
+            if (stillLandscape) {
+                if (current == View.INVISIBLE) {
+                    landscapeIndicator.setVisibility(landscapeIndicatorVisibility);
+                }
+            } else if (current != View.GONE) {
+                landscapeIndicator.setVisibility(View.GONE);
+            }
+        }
+        landscapeIndicator = null;
+        landscapeIndicatorHidden = false;
     }
 
     private void deactivate() {
@@ -480,6 +569,7 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         personal.setVisibility(personalVisibility);
         other.setVisibility(otherVisibility);
         indicator.setVisibility(indicatorVisibility);
+        restoreLandscapeOtherTiles();
         grid.resetHorizontalTargets();
         grid.setListening(false);
     }
