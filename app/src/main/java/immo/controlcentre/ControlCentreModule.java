@@ -35,6 +35,61 @@ public final class ControlCentreModule extends Module {
     }
 
     /**
+     * 当前可见的页面是否是自定义控制中心。大时钟 Hook 用它把自己的通知中心版式限定在通知页，
+     * 避免头部下移等偏移串到控制中心磁贴页。
+     */
+    public static boolean isControlCenterVisible() {
+        ControlCentreModule module = sInstance;
+        if (module == null) return false;
+        try {
+            for (PanelSession session : module.sessions.values()) {
+                if (session != null && session.isControlCenterVisible()) return true;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return false;
+    }
+
+    /** 控制中心页是否已成为面板容器中唯一显示的前台页。 */
+    public static boolean isControlCenterForeground() {
+        ControlCentreModule module = sInstance;
+        if (module == null) return false;
+        try {
+            for (PanelSession session : module.sessions.values()) {
+                if (session != null && session.isControlCenterForeground()) return true;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return false;
+    }
+
+    /** 控制中心是否仍真正遮住通知页（尚未开始淡出或横向滑出返回通知页）。 */
+    public static boolean isControlCenterMaskingNotification() {
+        ControlCentreModule module = sInstance;
+        if (module == null) return false;
+        try {
+            for (PanelSession session : module.sessions.values()) {
+                if (session != null && session.isControlCenterMaskingNotification()) return true;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return false;
+    }
+
+    /** 通知页当前的横向位移（向右滑入时为负值逐渐回到0；向左滑出时为负值增大）。 */
+    public static float notificationPageTranslationX() {
+        ControlCentreModule module = sInstance;
+        if (module == null) return 0f;
+        try {
+            for (PanelSession session : module.sessions.values()) {
+                if (session != null) return session.notificationPageTranslationX();
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return 0f;
+    }
+
+    /**
      * 独立通知/控制中心模式把「设备空间」作为 QsPanelPlugin 注入（innerFake_device），
      * 它不在 personal/other 的 TileViewModel 列表里，所以旧自定义网格从未看见这张卡片。
      * 捕获已经注入 hostAbility 的系统插件实例，让 TileGrid 里的设备空间源复用真正的原生面板。

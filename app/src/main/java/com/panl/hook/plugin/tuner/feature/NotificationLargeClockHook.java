@@ -26,6 +26,8 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 
+import immo.controlcentre.ControlCentreModule;
+
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
@@ -196,6 +198,22 @@ public final class NotificationLargeClockHook {
         return !interactive || keyguard;
     }
 
+    /**
+     * 通知页向右过渡到控制中心的初期，控制中心页已开始显现，但原生时钟 scale 仍可能在 2.8 附近。
+     * 自定义大时钟与日期属于通知页的叠加/改写层，不能跟着这段过渡留在控制中心上。
+     * 一旦控制中心页可见就同步透明化；返回通知页后由正常绘制路径恢复各自的原生 alpha。
+     */
+    private static void hideClockLayerOnControlCenter(TextView source) {
+        Saved s = SAVED.get(source);
+        if (s != null && s.overlay != null && s.overlay.getAlpha() != 0f) s.overlay.setAlpha(0f);
+        TextView date = sDate == null ? null : sDate.get();
+        DateSaved d = date == null ? null : DATE_SAVED.get(date);
+        if (d != null) {
+            d.hiddenForControlCenter = true;
+            if (date.getAlpha() != 0f) date.setAlpha(0f);
+        }
+    }
+
     /** 屏幕关闭广播到达时同步还原，绝不等待 250ms Keeper；包含移除叠加层、恢复头部/列表/日期。 */
     private static void hideImmediately() {
         try {
@@ -300,6 +318,23 @@ public final class NotificationLargeClockHook {
             restore(source);
             TextView date = sDate == null ? null : sDate.get();
             if (date != null) restoreDate(date);
+            return;
+        }
+        // 控制中心页一旦可见，绝不能再调用 syncLayoutShifts：切页动画中两套头部会改变可见性，
+        // 若此时重新量取会把动画中的 translationY 误存为 base，并把控制中心原生头部也加上
+        // +720 的时钟让位。这里只同步通知页已有叠层；等控制中心成为唯一前台页后把头部落回。
+        if (ControlCentreModule.isControlCenterVisible()) {
+            boolean masking = ControlCentreModule.isControlCenterMaskingNotification();
+            if (masking) hideClockLayerOnControlCenter(source);
+            Saved current = SAVED.get(source);
+            if (masking && ControlCentreModule.isControlCenterForeground()) {
+                resetHeaderShift(current);
+                return;
+            }
+            // 仍在切页动画中：通知页的头部继续按原基准避让大时钟。进入时控制中心仍在遮蔽通知页，
+            // 大时钟/日期透明化；返回时根页正在淡出或向右滑出，立即恢复叠层与日期让其随通知页过渡。
+            // 两种情况都不触碰布局基准，也不在控制中心上创建新偏移。
+            if (current != null) syncNativeMotion(source, current);
             return;
         }
         if (source.getWidth() <= 0 || source.getHeight() <= 0) return;
@@ -407,9 +442,15 @@ public final class NotificationLargeClockHook {
     }
 
     /** 让运营商/状态图标行始终停在时钟下沿之外，不随大页脚的向下弹簧过冲进入通知卡片。 */
-    private static void syncHeaderMotion(Saved s) {
+    private static void syncHeaderMotion(TextView source, Saved s) {
+        if (s.headerShiftTarget == null) return;
+        // 控制中心与通知中心共用头部资源；进入控制中心磁贴页时必须撤回时钟版式的额外平移，
+        // 让“无网络覆盖”/状态图标回到原生顶部位置，不能压在蓝牙、媒体等磁贴标题上。
+        if (ControlCentreModule.isControlCenterForeground()) {
+            resetHeaderShift(s);
+            return;
+        }
         View target = s.headerShiftTarget;
-        if (target == null) return;
         float lift = 0f;
         View p = target.getParent() instanceof View ? (View) target.getParent() : null;
         for (int depth = 0; p != null && depth < 8; depth++) {
@@ -419,6 +460,13 @@ public final class NotificationLargeClockHook {
         }
         float desired = s.headerBaseY + INFO_DOWN_PX - lift;
         if (target.getTranslationY() != desired) target.setTranslationY(desired);
+    }
+
+    private static void resetHeaderShift(Saved s) {
+        View target = s == null ? null : s.headerShiftTarget;
+        if (target != null && target.getTranslationY() != s.headerBaseY) {
+            target.setTranslationY(s.headerBaseY);
+        }
     }
 
     /**
@@ -455,8 +503,12 @@ public final class NotificationLargeClockHook {
         if (big.getScaleY() != sy) big.setScaleY(sy);
         if (big.getTranslationX() != tx) big.setTranslationX(tx);
         if (big.getTranslationY() != ty) big.setTranslationY(ty);
-        if (big.getAlpha() != progress) big.setAlpha(progress);
-        syncHeaderMotion(s);
+        // 返回通知页时控制中心根页会先淡出（alpha<1）或横向右滑（translationX>0），此时必须立即恢复
+        // 叠层透明度，让大时钟跟随通知页的淡入/滑动过渡；若只等根页彻底隐藏才恢复，会延迟出现且无动画。
+        boolean maskedByControlCenter = ControlCentreModule.isControlCenterMaskingNotification();
+        float bigAlpha = maskedByControlCenter ? 0f : progress;
+        if (big.getAlpha() != bigAlpha) big.setAlpha(bigAlpha);
+        syncHeaderMotion(source, s);
     }
 
     /**
@@ -585,10 +637,25 @@ public final class NotificationLargeClockHook {
         if (isClockHidden(source.getContext())) return;
         DateSaved d = DATE_SAVED.get(date);
         if (d == null || !d.hasTarget) return;
+        // 控制中心真正遮住通知页（静止在控制中心、纵向进入控制中心、遮罩淡出）时隐藏日期，
+        // 避免日期残留在控制中心上。横向切页时通知页仍完全不透明、只是平移，日期应保留并
+        // 加上通知页的 translationX，与通知页内容一起滑入/滑出，既不硬消失也不横跨到控制中心上。
+        if (ControlCentreModule.isControlCenterMaskingNotification()) {
+            d.hiddenForControlCenter = true;
+            if (date.getAlpha() != 0f) date.setAlpha(0f);
+            return;
+        }
+        if (d.hiddenForControlCenter) {
+            date.setAlpha(d.baseAlpha);
+            d.hiddenForControlCenter = false;
+        }
         float progress = openProgress(source);
         float tx = d.baseTranslationX + (d.targetTx - d.baseTranslationX) * progress;
         float ty = d.baseTranslationY + (d.targetTy - d.baseTranslationY) * progress;
         ty -= footerSpring(source);
+        if (ControlCentreModule.isControlCenterVisible()) {
+            tx += ControlCentreModule.notificationPageTranslationX();
+        }
         if (date.getTranslationX() != tx) date.setTranslationX(tx);
         if (date.getTranslationY() != ty) date.setTranslationY(ty);
     }
@@ -598,6 +665,7 @@ public final class NotificationLargeClockHook {
         if (d == null) return;
         date.setTranslationX(d.baseTranslationX);
         date.setTranslationY(d.baseTranslationY);
+        if (date.getAlpha() != d.baseAlpha) date.setAlpha(d.baseAlpha);
     }
 
     private static View findAncestor(View view, String resourceName) {
@@ -621,12 +689,14 @@ public final class NotificationLargeClockHook {
     }
 
     private static final class DateSaved {
-        final float baseTranslationX, baseTranslationY;
+        final float baseTranslationX, baseTranslationY, baseAlpha;
         float targetTx, targetTy;
         boolean hasTarget;
+        boolean hiddenForControlCenter;
         DateSaved(TextView tv) {
             baseTranslationX = tv.getTranslationX();
             baseTranslationY = tv.getTranslationY();
+            baseAlpha = tv.getAlpha();
         }
     }
 

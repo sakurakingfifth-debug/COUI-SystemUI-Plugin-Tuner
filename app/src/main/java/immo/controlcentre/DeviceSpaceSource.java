@@ -195,9 +195,32 @@ final class DeviceSpaceSource implements TileSource {
             if (!(rowView instanceof android.view.ViewGroup)) return;
             android.view.ViewGroup row = (android.view.ViewGroup) rowView;
             java.util.ArrayList<View> cards = new java.util.ArrayList<>();
+            int repaired = 0;
             for (int i = 0; i < row.getChildCount(); i++) {
                 View card = row.getChildAt(i);
-                if (card.getVisibility() == View.VISIBLE && card.getWidth() > 0) cards.add(card);
+                if (card.getVisibility() != View.VISIBLE) continue;
+                if (card.getWidth() <= 0 && card.getHeight() > 0) {
+                    // ColorOS 插件有时把已填充的 SquareDeviceCardView 留在入场动画的起始宽度0px，
+                    // 原生行因此只剩空壳、旧对齐也因无法取比例而跳过。卡片的自然高度就是其方形边长；
+                    // 这里只把错误的0宽恢复为正方形固有宽度，随后由下面既有四列归一化缩放到网格单元。
+                    android.view.ViewGroup.LayoutParams lp = card.getLayoutParams();
+                    if (lp != null && lp.width <= 0) {
+                        lp.width = card.getHeight();
+                        card.setLayoutParams(lp);
+                        repaired++;
+                    }
+                } else if (card.getWidth() > 0) {
+                    cards.add(card);
+                }
+            }
+            if (repaired > 0) {
+                Log.i(ControlCentreModule.TAG, "DeviceSpace repaired zero-width native cards count="
+                        + repaired + " natural=" + row.getChildAt(0).getHeight() + " host="
+                        + host.getWidth() + "x" + host.getHeight());
+                row.requestLayout();
+                recycler.requestLayout();
+                host.requestLayout();
+                return;
             }
             if (cards.isEmpty()) return;
             cards.sort(java.util.Comparator.comparingInt(View::getLeft));

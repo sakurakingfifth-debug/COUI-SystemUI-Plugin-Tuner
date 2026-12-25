@@ -270,6 +270,60 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         return owner == controller && active && enabled;
     }
 
+    /** 供大时钟 Hook 判断当前显示的是否为控制中心页；通知中心页不会命中。 */
+    boolean isControlCenterVisible() {
+        return active && enabled && root.isShown() && tilePanel.isShown();
+    }
+
+    /**
+     * 控制中心页不仅仅是“可见”，还必须已经是 OplusPanelViewPager 中唯一显示的子页。
+     * 手势切换期间两页可能同时保持可见/绘制，此时通知页的版式必须继续有效；
+     * 等通知页子视图真正隐藏、只剩控制中心页时才撤销头部让位，避免切换中提前跳动。
+     */
+    boolean isControlCenterForeground() {
+        if (!isControlCenterVisible() || root.getVisibility() != View.VISIBLE) return false;
+        View parent = root.getParent() instanceof View ? (View) root.getParent() : null;
+        if (!(parent instanceof ViewGroup)) return true;
+        ViewGroup pager = (ViewGroup) parent;
+        for (int i = 0; i < pager.getChildCount(); i++) {
+            View sibling = pager.getChildAt(i);
+            if (sibling != root && sibling.getVisibility() == View.VISIBLE) return false;
+        }
+        return true;
+    }
+
+    /**
+     * 控制中心是否仍真正遮住通知页。返回通知页有两条系统动画：
+     * ① 纵向返回：控制中心根页保持显示但 alpha 从 1 降到 0，通知页在下方显现；
+     * ② 横向右滑：两页 alpha 都是 1，控制中心根页 translationX 向正方向滑出，通知页从左侧滑入。
+     * 两种情况下都应立即把通知页的大时钟/日期交还系统过渡，不能等控制中心根页彻底隐藏。
+     */
+    boolean isControlCenterMaskingNotification() {
+        if (!isControlCenterVisible() || root.getVisibility() != View.VISIBLE) return false;
+        if (root.getAlpha() < 0.999f || root.getTranslationX() > 0.5f) return false;
+        // 左右滑动的横向过渡中通知页本身仍完全不透明，只是随分页器平移；此时控制中心没有盖住它，
+        // 大时钟与日期应跟着通知页滑入/滑出，不能一滑动就被透明化。
+        View notificationPage = notificationPage();
+        return notificationPage == null || notificationPage.getVisibility() != View.VISIBLE
+                || notificationPage.getAlpha() < 0.999f;
+    }
+
+    private View notificationPage() {
+        if (!(root.getParent() instanceof ViewGroup)) return null;
+        ViewGroup pager = (ViewGroup) root.getParent();
+        for (int i = 0; i < pager.getChildCount(); i++) {
+            View child = pager.getChildAt(i);
+            if (child != root) return child;
+        }
+        return null;
+    }
+
+    /** 横向切页时通知页当前的 translationX；用于让独立定位的日期与通知页内容一起滑入/滑出。 */
+    float notificationPageTranslationX() {
+        View page = notificationPage();
+        return page == null ? 0f : page.getTranslationX();
+    }
+
     Object controller() { return controller; }
 
     boolean wantsGridSwipe(Object owner, MotionEvent event) {
