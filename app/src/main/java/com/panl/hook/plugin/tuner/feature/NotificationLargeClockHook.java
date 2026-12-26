@@ -143,6 +143,10 @@ public final class NotificationLargeClockHook {
     /** 横向落稳后短暂保留最近一帧字形快照，供紧接着的往返手势复用；过期后后台刷新。 */
     private static final long SNAPSHOT_REUSE_MS = 2000L;
     private static final long SNAPSHOT_RETRY_MS = 1000L;
+    /** 稳定态去抖：实时层刚恢复时先让它完成新 backdrop 绘制，再抓取横向快照。 */
+    private static final long SNAPSHOT_SETTLE_MS = 48L;
+    /** 无快照返程时，控制中心完全滑出后再等数帧，让系统先呈现完整的通知页再露出实时玻璃。 */
+    private static final long MISSING_HANDOFF_SETTLE_MS = 120L;
 
     private static final Runnable KEEPER = new Runnable() {
         @Override public void run() {
@@ -664,17 +668,33 @@ public final class NotificationLargeClockHook {
             } else {
                 // 快照首次抓取尚未完成或刚失败：允许原生继续收尾，但实时层保持隐藏，
                 // 绝不在控制中心磁贴上留下一个固定的大钟。抓取成功后会立刻接管。
-                if (horizontalMove || controlCenterVisible) {
-                    s.snapshotHoldUntil = now + SNAPSHOT_HANDOFF_MS;
-                }
                 Boolean nativeRunning = notificationAnimationRunning(s);
-                boolean moving = horizontalMove || controlCenterVisible
-                        || (nativeRunning != null ? nativeRunning.booleanValue()
-                        : now < s.snapshotHoldUntil);
+                boolean moving;
+                if (nativeRunning != null) {
+                    // 从桌面直接进控制中心再首次返回通知页时还没有快照。原生分页落稳后
+                    // nativeRunning 仍会为通知行的第二层弹簧保持 true 近一秒，但通知页本身
+                    // 已完整回到前景；继续据此隐藏实时层只会长时间露出壁纸里的淡影。
+                    // 以页面几何位置和控制中心是否仍占屏幕为准，不在控制中心根页残留时交还
+                    // 实时层，由 GlassClockView 重建 backdrop；若仍可见或正在滑走则继续隐藏。
+                    boolean ccStillCovering = controlCenterMasking
+                            || (controlCenterVisible && ControlCentreModule.isControlCenterForeground())
+                            || ControlCentreModule.isControlCenterOnScreen();
+                    moving = horizontalMove || ccStillCovering;
+                } else {
+                    if (horizontalMove || controlCenterVisible) {
+                        s.snapshotHoldUntil = now + SNAPSHOT_HANDOFF_MS;
+                    }
+                    moving = horizontalMove || controlCenterVisible || now < s.snapshotHoldUntil;
+                }
                 if (!moving) {
-                    s.snapshotWasActive = false;
-                    s.snapshotHoldUntil = 0L;
-                    s.snapshotStableSince = 0L;
+                    if (s.missingHandoffSince == 0L) s.missingHandoffSince = now;
+                    if (now - s.missingHandoffSince >= MISSING_HANDOFF_SETTLE_MS) {
+                        s.snapshotWasActive = false;
+                        s.snapshotHoldUntil = 0L;
+                        s.snapshotStableSince = 0L;
+                    }
+                } else {
+                    s.missingHandoffSince = 0L;
                 }
             }
         }
@@ -711,6 +731,13 @@ public final class NotificationLargeClockHook {
         if (snapshotShowing || (s.snapshotWasActive && s.horizontalSnapshot == null)) {
             visibleWeight = 0f;
         }
+        boolean liveSuppressed = visibleWeight <= 0f || snapshotShowing;
+        if (liveSuppressed) {
+            s.liveLayerSuspended = true;
+        } else if (s.liveLayerSuspended) {
+            s.liveLayerSuspended = false;
+            big.refreshLiveBackdrop();
+        }
         if (big.getScaleX() != scale) big.setScaleX(scale);
         if (big.getScaleY() != scale) big.setScaleY(scale);
         if (big.getTranslationY() != lift) big.setTranslationY(lift);
@@ -744,7 +771,7 @@ public final class NotificationLargeClockHook {
                 || now >= s.snapshotCacheUntil || snapshotTextChanged;
         if (snapshotStable && !s.snapshotWasActive && snapshotNeedsCapture && s.snapshotView != null) {
             if (s.snapshotStableSince == 0L) s.snapshotStableSince = now;
-            if (now - s.snapshotStableSince >= 48L) {
+            if (now - s.snapshotStableSince >= SNAPSHOT_SETTLE_MS) {
                 requestHorizontalSnapshot(s, source.getText().toString());
             }
         } else if (!snapshotStable || s.snapshotWasActive || !snapshotNeedsCapture) {
@@ -910,6 +937,7 @@ public final class NotificationLargeClockHook {
         s.snapshotWasActive = false;
         s.snapshotStableSince = 0L;
         s.snapshotHoldUntil = 0L;
+        s.missingHandoffSince = 0L;
         s.snapshotCacheUntil = now + SNAPSHOT_REUSE_MS;
         if (s.snapshotView != null) {
             s.snapshotView.setVisibility(View.GONE);
@@ -920,6 +948,7 @@ public final class NotificationLargeClockHook {
         s.snapshotWasActive = false;
         s.snapshotStableSince = 0L;
         s.snapshotHoldUntil = 0L;
+        s.missingHandoffSince = 0L;
         s.snapshotCacheUntil = Long.MAX_VALUE;
         s.snapshotClockText = null;
         if (s.snapshotView != null) {
@@ -1199,6 +1228,7 @@ public final class NotificationLargeClockHook {
         String snapshotClockText;
         long snapshotCacheUntil = Long.MAX_VALUE;
         boolean snapshotWasActive;
+        long missingHandoffSince;
         boolean snapshotInNativePage;
         long snapshotHoldUntil;
         long snapshotStableSince;
@@ -1219,6 +1249,7 @@ public final class NotificationLargeClockHook {
         float lastProgress;
         boolean retreating;
         boolean backdropWarmed;
+        boolean liveLayerSuspended;
         boolean horizontalActive;
         float horizontalExit;
         long horizontalLastTime;

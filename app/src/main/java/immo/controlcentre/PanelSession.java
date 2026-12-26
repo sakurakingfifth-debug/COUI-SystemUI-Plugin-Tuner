@@ -320,6 +320,14 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
                 || notificationPage.getAlpha() < 0.999f;
     }
 
+    /** 控制中心根页是否仍有像素留在屏幕内，包含横向滑出/滑入的过渡阶段。 */
+    boolean isControlCenterOnScreen() {
+        if (!active || !enabled || !root.isShown() || root.getVisibility() != View.VISIBLE
+                || root.getAlpha() <= 0.001f) return false;
+        Rect visible = new Rect();
+        return root.getGlobalVisibleRect(visible) && visible.width() > 0 && visible.height() > 0;
+    }
+
     private View notificationPage() {
         if (!(root.getParent() instanceof ViewGroup)) return null;
         ViewGroup pager = (ViewGroup) root.getParent();

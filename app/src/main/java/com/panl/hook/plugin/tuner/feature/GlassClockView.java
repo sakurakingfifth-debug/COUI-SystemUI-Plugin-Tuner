@@ -116,6 +116,17 @@ public final class GlassClockView extends FrameLayout {
         if (enabled && getAlpha() > 0f) postInvalidateOnAnimation();
     }
 
+    /**
+     * 实时层被控制中心或横向快照遮住后重新露出时，申请一份全新的 backdrop RenderEffect。
+     * 仅恢复 View alpha/继续 invalidate 时，RenderThread 可能继续复用遮挡前的淡态输出；
+     * 重新绑定效果会立即按当前完整背景着色，不等下一次分钟字形重建。
+     */
+    public void refreshLiveBackdrop() {
+        if (!mBackdropActive || getWidth() <= 0) return;
+        rebuildGlyphMasks("resume");
+        postInvalidateOnAnimation();
+    }
+
     /** 缩放实时玻璃字形本身；0表示不绘制任何字形，仍保留节点的预热帧。 */
     public void setGlyphScale(float scale) {
         scale = Math.max(0f, Math.min(1f, scale));

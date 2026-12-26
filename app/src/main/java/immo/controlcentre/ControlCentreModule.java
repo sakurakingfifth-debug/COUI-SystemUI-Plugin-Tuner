@@ -76,6 +76,19 @@ public final class ControlCentreModule extends Module {
         return false;
     }
 
+    /** 控制中心是否仍占屏幕任一部分，用于无快照返程时避免实时时钟叠到尚未完全滑出的磁贴上。 */
+    public static boolean isControlCenterOnScreen() {
+        ControlCentreModule module = sInstance;
+        if (module == null) return false;
+        try {
+            for (PanelSession session : module.sessions.values()) {
+                if (session != null && session.isControlCenterOnScreen()) return true;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return false;
+    }
+
     /** 通知页当前的横向位移；大时钟天然继承它，独立定位的日期也叠加同一值以同步滑入/滑出。 */
     public static float notificationPageTranslationX() {
         ControlCentreModule module = sInstance;
