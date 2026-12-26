@@ -485,6 +485,10 @@ public final class NotificationLargeClockHook {
         movingLayer.setFocusable(false);
         movingLayer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         movingLayer.setTranslationZ(1000f);
+        // 入场轻缩放只改外层容器，内部实时玻璃节点和固定字形模板保持原尺寸。
+        // 绕数字视觉中心缩放，避免绕整屏中心导致时钟位置漂移。
+        movingLayer.setPivotX(source.getResources().getDisplayMetrics().widthPixels * 0.5f);
+        movingLayer.setPivotY(OVERLAY_TOP_PX + GlassClockView.glyphPivotY());
         ((ViewGroup) host).addView(movingLayer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         ImageView snapshot = new ImageView(source.getContext());
@@ -890,9 +894,14 @@ public final class NotificationLargeClockHook {
         s.horizontalLastTime = now;
         float horizontalRetire = smoothStep(s.horizontalExit);
         // 普通通知呼出/退出时只做很轻的0.9↔1缩放；不把大钟独立缩成小图标。
+        // 缩放只作用于外层容器：字形模板和实时材质保持不动，避免每帧在主线程重录
+        // 1052x900 位图、做 CPU 盒式模糊并反复重建 RenderEffect。
         float glassPresence = smoothStep(s.clockGrow);
         float verticalGlyph = 0.9f + 0.1f * glassPresence;
-        big.setGlyphScale(verticalGlyph);
+        if (s.overlayLayer != null) {
+            if (s.overlayLayer.getScaleX() != verticalGlyph) s.overlayLayer.setScaleX(verticalGlyph);
+            if (s.overlayLayer.getScaleY() != verticalGlyph) s.overlayLayer.setScaleY(verticalGlyph);
+        }
         float scale = verticalScale;
         float visibleWeight = (controlCenterMasking || horizontalRetire >= 0.999f)
                 ? 0f : overlayWeight;

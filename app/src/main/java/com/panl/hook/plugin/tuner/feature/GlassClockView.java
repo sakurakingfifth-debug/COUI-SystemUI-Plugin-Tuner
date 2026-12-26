@@ -35,8 +35,9 @@ import de.robv.android.xposed.XposedBridge;
  * <p><b>实时取色：</b>不再读取壁纸、不截屏。Android 17 的
  * {@code View.setBackdropRenderEffect} 让 RenderThread 在节点身后直接取得实时合成
  * 画面；GPU Kawase 模糊后作为玻璃的 u_LiveBackdrop。可见时每次绘制预约显示帧，
- * 因而颜色随背景在呈现帧更新，而不是由 CPU 定时截图。节点只保存当前时刻的灰度字形
- * 模板；分钟变化或纵向入场/退场的轻微缩放变化时才重建。</p>
+ * 因而颜色随背景在呈现帧更新，而不是由 CPU 定时截图。节点只保存固定全尺寸的灰度字形
+ * 模板，仅在挂载或分钟变化时重建；纵向入场的轻微缩放由外层 View 变换承担，不再逐帧
+ * 重录字体、做 CPU 盒式模糊和重建 RenderEffect。</p>
  */
 public final class GlassClockView extends FrameLayout {
     private static final String TAG = "[FCT-GlassClock] ";
@@ -79,12 +80,6 @@ public final class GlassClockView extends FrameLayout {
     /** 送入原厂着色器 u_BlurClockTex 的柔化字形距离场，用于产生边缘折射与高光。 */
     private Bitmap mGlyphBlurMask;
     private boolean mGlyphMasksDirty = true;
-    /**
-     * 纵向入场/退场时只轻微改变字形模板内的缩放（约0.9↔1），不缩放带实时 backdrop RenderEffect
-     * 的 View。实测直接 setScaleX/Y会让 RenderEffect 仍按原尺寸输出并被较小图层裁掉下半截，
-     * 只剩局部笔画；模板内缩放则保持节点尺寸不变，整组数字的真实玻璃效果轻微同步缩放。
-     */
-    private float mGlyphScale = 1f;
     private boolean mBackdropActive;
     private boolean mHorizontalLive;
     private float mAppliedHorizontalOffset = Float.NaN;
@@ -121,6 +116,9 @@ public final class GlassClockView extends FrameLayout {
 
     public static int layoutWidth() { return VIEW_W; }
     public static int layoutHeight() { return VIEW_H; }
+    /** 固定全尺寸字形模板的视觉中心，供外层容器绕数字中心做入场轻缩放。 */
+    public static float glyphPivotX() { return VIEW_W * 0.5f; }
+    public static float glyphPivotY() { return DIGIT_Y + DIGIT_HEIGHT * 0.5f; }
     public int horizontalTravelLimit() { return mHorizontalTravelLimit; }
 
     /** 由通知栏动画状态控制是否逐帧刷新实时 backdrop。 */
@@ -137,7 +135,25 @@ public final class GlassClockView extends FrameLayout {
      */
     public void refreshLiveBackdrop() {
         if (!mBackdropActive || getWidth() <= 0) return;
-        rebuildGlyphMasks("resume");
+        if (mGlyphMasksDirty || mGlyphMask == null || mGlyphBlurMask == null) {
+            rebuildGlyphMasks("resume");
+        } else {
+            // 字形模板没有变化，只刷新实时 backdrop 绑定。原先这里重录整张1052x900位图、
+            // 再做三次CPU盒式模糊，但下次展开前模板早已就绪，这些工作完全是重复的。
+            long started = SystemClock.uptimeMillis();
+            try {
+                RuntimeShader shader = sLiveShader;
+                if (shader == null) throw new IllegalStateException("live shader unavailable");
+                RenderEffect fresh = createLiveBackdropEffect(shader);
+                if (!setBackdropEffect(this, fresh)) throw new IllegalStateException("backdrop apply failed");
+                sLiveEffect = fresh;
+                XposedBridge.log(TAG + "live backdrop rebound in "
+                        + (SystemClock.uptimeMillis() - started) + "ms");
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + "live backdrop rebind failed: " + t);
+                rebuildGlyphMasks("resume");
+            }
+        }
         postInvalidateOnAnimation();
     }
 
@@ -180,14 +196,6 @@ public final class GlassClockView extends FrameLayout {
         }
         postInvalidateOnAnimation();
         if (!active && mGlyphMasksDirty && getWidth() > 0) rebuildGlyphMasks("minute");
-    }
-
-    /** 缩放实时玻璃字形本身；0表示不绘制任何字形，仍保留节点的预热帧。 */
-    public void setGlyphScale(float scale) {
-        scale = Math.max(0f, Math.min(1f, scale));
-        if (Math.abs(scale - mGlyphScale) < 0.0005f) return;
-        mGlyphScale = scale;
-        if (mBackdropActive && getWidth() > 0) rebuildGlyphMasks("motion");
     }
 
     /** 同步原生分钟文本；五个真实 TextView 同时充当字形模板。 */
@@ -325,20 +333,11 @@ public final class GlassClockView extends FrameLayout {
         try {
             Bitmap mask = Bitmap.createBitmap(VIEW_W, VIEW_H, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(mask);
-            if (mGlyphScale > 0.0001f) {
+            for (int i = 0; i < 5; i++) {
+                TextView g = mGlyphs[i];
                 canvas.save();
-                float pivotX = VIEW_W * 0.5f;
-                float pivotY = DIGIT_Y + DIGIT_HEIGHT * 0.5f;
-                canvas.translate(pivotX, pivotY);
-                canvas.scale(mGlyphScale, mGlyphScale);
-                canvas.translate(-pivotX, -pivotY);
-                for (int i = 0; i < 5; i++) {
-                    TextView g = mGlyphs[i];
-                    canvas.save();
-                    canvas.translate(g.getLeft(), g.getTop());
-                    g.draw(canvas);
-                    canvas.restore();
-                }
+                canvas.translate(g.getLeft(), g.getTop());
+                g.draw(canvas);
                 canvas.restore();
             }
             RuntimeShader shader = sLiveShader;
@@ -359,8 +358,8 @@ public final class GlassClockView extends FrameLayout {
             mGlyphMask = mask;
             mGlyphBlurMask = blurredMask;
             mGlyphMasksDirty = false;
-            XposedBridge.log(TAG + "glyph template rebuilt (" + reason + "): scale=" + mGlyphScale
-                    + " in " + (SystemClock.uptimeMillis() - started) + "ms");
+            XposedBridge.log(TAG + "glyph template rebuilt (" + reason
+                    + ") in " + (SystemClock.uptimeMillis() - started) + "ms");
         } catch (Throwable t) {
             XposedBridge.log(TAG + "backdrop glyph template failed: " + t);
         }
