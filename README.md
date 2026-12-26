@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`52.9`（`versionCode 699`）。源码包文件名中的 `52.9` 不是构建元数据里的版本号。
+当前工程版本：`52.10`（`versionCode 700`）。源码包文件名中的 `52.10` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -60,6 +60,7 @@
 - **52.7** 去掉手表详情卡片底部重复的“手表连接与健康数据由 OHealth 管理”脚注，以及脚注下方的大段空白；底部内边距从92.7dp收紧为24dp，仅保留手势导航条安全距离，面板随实际内容自然收底。标题、电量与全智能/长续航徽标、真实表盘切换区、手表设置卡片全部保留。
 - **52.8** 手表详情卡片新增专用横屏布局：关闭/标题/更多合为一行，状态行紧接其下，手表主图与“我的表盘”并排成双列，底部保留整行“手表设置”，解决横屏沿用的竖屏纵向布局被原生弹层截断的问题。横屏左右内边距统一为26dp，所有内容首屏完整显示，竖屏布局与功能保持不变。
 - **52.9** 修复点击桌面手表卡片/桌面速览卡片仍提示“设备连接异常，请重新配对以恢复使用”的问题：只在桌面和速览进程拦截桥接手表发往 eBadge 的原厂设备详情启动，改由同一张原生 COUI 手表详情面板显示；关闭即回到原桌面，不影响其他设备的原生入口。
+- **52.10** 修复从控制中心打开手表卡片后旋转方向导致通知列表消失：透明宿主自行接管配置变化并在新方向原地重建对应竖屏/横屏手表详情，不再让 MyDevices 原配置回调误建“选择设备类型”页面；同时大时钟模块只在 SystemUI 窗口真正可见时测量通知列表，避免后台旋转时把隐藏态临时高度写成基准而把通知列表压到不可见。
 - 开关关闭、未找到匹配设备或非通用蓝牙提供者查询时完全放行原结果。`com.heytap.mydevices` 已加入 `res/values/arrays.xml` 的 `xposed_scope` 推荐应用列表，并更新模块内说明；LSPosed 已勾选的其他作用域不受影响。
 
 ### 系统软件精简 → 软件商店
@@ -309,6 +310,11 @@ $env:TMP = $env:TEMP
 
 - **52.9 桌面插件异常的根因与修复**：用户提供的两张截图分别是桌面“自选设备”堆叠中的手表卡片，以及桌面速览/搜索卡片流中的同款手表卡片。复现发现点击“查看设备”或卡片本身时，即时卡片的 JS 运行时打印 `jumpDeviceDetail=<手表哈希>`，由 `PantaCard.Lnch.InstantCardClient` 直接通过 `Instrumentation.execStartActivity` 启动 eBadge 的 `com.heytap.health.linkage.ui.DeviceDetailsActivity`。主屏路径由 `com.android.launcher` 发起；第二张截图在点击时则确认由 `com.coloros.assistantscreen` 进程发起。两者都完全没有经过此前接管的设备空间 `QuickAppCardUiActionImpl` 或控制中心 `DevicePanel`，因此仍进入没有 OHealth 会话的 eBadge，日志显示多次 `getBoundDeviceInfoByMac not find` 后页面立刻 `finish`，回到桌面并提示“设备连接异常”。`DeviceSpaceWatchBridge.installLaunchRouting()` 在 `Instrumentation.execStartActivity` 的三个运行时重载上做一次窄范围判断：动作必须为 `com.oplus.mydevices.ACTION_DEVICE_DETAILED_PANEL`、目标包为 `com.oplus.ebadge`、`device_type=watch`，并用 Intent 中的 `device_mac_info` 与 `device_id` 复算 `MD5("fct-intl-watch:" + 大写MAC)` 精确验证是本模块注入的卡片；桌面进程无需申请蓝牙权限。开关关闭或哈希不匹配时原 Intent 不变，其他耳机和原生 eBadge 设备继续走原入口。命中时复用同一个 `watchSheetHostIntent()`，启动 MyDevices 自带的透明宿主并由其再次确认开关和真实已配对设备，随后弹出原生 COUI 手表详情。
 - **52.9 实机验证**：最终 `52.9 / 699` 安装并重启桌面、速览、MyDevices 进程后，三个宿主均出现 `hooked watch-detail launch routing overloads=3`。主屏“自选设备”卡片：分别点击“查看设备”和卡片主体，日志均为 `desktop watch routed to native sheet id=5c55eee964417ce4719927ccc2e9a93c`，焦点进入 `SelectDeviceTypeActivity`，界面显示完整手表详情：电量81、已连接、全智能模式、真实表盘与当前选中环、“表盘中心 ›”和“手表设置/管理表盘、通知与健康数据”全部存在；点击后抓取 logcat 中 eBadge `DeviceDetailsActivity` 的启动数为0、`getBoundDeviceInfoByMac not find` 为0。速览卡片流：从桌面左缘右滑进入速览并滚动到 OnePlus Watch 3 卡片，点击其“查看设备”同样出现上述路由日志并直接显示完整详情，抓取窗口内 eBadge 启动和缺失绑定日志均为0；关闭后回到桌面。最终实际构建为回归主屏卡片主体点击再次通过，全程保持竖屏 `ROTATION_0`。未改动任何第三方应用、卡片内容、eBadge 安装或手表连接设置；测试截图仅保留裁剪后的手表详情面板。
+
+- **52.10 旋转导致通知列表消失：两个叠加的根因**：用户录屏显示从控制中心呼出手表卡片后切换方向再返回，会出现 MyDevices 原生“选择设备类型”页面、卡片横竖布局错位，随后通知栏只见模糊背景、通知行全部消失。实机逐项隔离：仅旋转桌面不打开卡片、打开并关闭卡片但不旋转，通知列表均正常；只有卡片打开期间发生旋转才复现，且在 `52.9` 上连续切换方向也能复现。
+- **52.10 透明宿主生命周期**：`SelectDeviceTypeActivity` 的 Manifest 声明自行处理 orientation/screenSize，因此旋转时不重建 Activity，而是回调原 `onConfigurationChanged`。透明宿主当初绕过了原 `onCreate`，但该回调仍会读取未初始化的原 Fragment 字段并执行 `reloadFragment/showPanelFragment`，弹出真正的设备类型选择页；旧的 `52.9` 复现中还因此触发系统安全警告。`DeviceSpaceWatchBridge.hookTransparentSheetHost` 现将 `onConfigurationChanged` 一并接管：仅对 `sTransparentSheetHosts` 中的面板宿主取消原回调并调用父类生命周期，再由 `WearableDetailSheet.rebuildForConfiguration` 静默移除旧方向对话框、用同一透明宿主和新 Configuration 重建正确的竖屏或横屏手表详情；保存当前手表名、电量与重试代次，使旧方向的延迟重试自动作废。关闭面板仍只结束一次宿主并返回原应用。
+- **52.10 通知列表被后台大时钟排版压扁**：`NotificationLargeClockHook` 的 Keeper 每250ms在后台调用 `apply`。当横屏打开的手表卡片位于前端时，SystemUI 窗口处于隐藏状态，原逻辑仍把隐藏态通知滚动容器当成排版基准并写入下移的 LayoutParams。修复前诊断日志：`capture scroller h=1104 margin=0 lpHeight=0 scale=1.0 progress=0.0 eased=0.0 shown=false vis=4 wvis=4 attached=true rootShown=false`；最终 SystemUI dump 的 `mStackScroller` 变成 `(0,1487)(1272,1854) 1272x367`，标记不可见，`mStackHeight=0.0`；通知服务里的记录仍在，只是 UI 被压成不可见。现 `apply` 在 source 已附加、其窗口 VISIBLE 且根视图 `isShown()` 之前直接返回（不能以被模块主动隐藏的小号时间为准），`syncLayoutShifts` 也只在根视图真实可见后才记录滚动容器基准；首次正常打开记录 `notification list baseline 2604px margin=0`。旋转回竖屏但卡片仍在前台时只等待，不抢跑排版；用户真正拉下通知栏后才建立正确基准。
+- **52.10 实机验证**：最终 `52.10 / 700` 安装并在干净 SystemUI 上测试。正常基线通知栏 `mStackScroller=(0,737)(1272,2604) 1272x1867`、`mStackHeight=1394.0`，大时钟与通知卡片均正常显示。反向（横屏打开卡片→转竖屏）：日志 `transparent watch host configChanged orientation=1`、`transparent watch sheet rebuilt orientation=1`，焦点一直在 MyDevices 透明宿主，未见“选择设备类型”或安全警告；关闭后展开通知栏，滚动容器恢复同样 `(0,737)(1272,2604) 1272x1867`、`mStackHeight=1394.0`，通知行清晰完整。正向（竖屏打开卡片→横屏→竖屏→横屏→竖屏连续四次）：每次均出现对应 `configChanged` 与 `rebuilt`（orientation 2/1/2/1），卡片竖屏和横屏布局各自正确；关闭后通知列表仍为 `1272x1867`、`mStackHeight=1394.0`，清晰完整。对照的无卡片旋转与无旋转开关卡片两轮也保持正常。测试结束已删除所有含私人通知内容的临时截图，只保留数值日志作为证据。
 
 ## 已知限制
 

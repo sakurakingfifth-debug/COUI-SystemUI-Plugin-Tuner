@@ -401,6 +401,12 @@ public final class NotificationLargeClockHook {
             if (date != null) restoreDate(date);
             return;
         }
+        // 透明宿主的横竖屏切换会改变后台 SystemUI 的配置，而大时钟 Keeper 仍会定时调用。
+        // 此时通知页处于 INVISIBLE/GONE，绝不能在后台按隐藏态的临时尺寸排版；等用户真正
+        // 拉下通知栏、视图可见后，再由 Keeper 正常测量并应用。
+        // 不能看 source.isShown()：原生小号时间正是由本模块主动隐藏的。改看所属窗口的根视图。
+        if (!source.isAttachedToWindow() || source.getWindowVisibility() != View.VISIBLE
+                || !source.getRootView().isShown()) return;
         if (source.getWidth() <= 0 || source.getHeight() <= 0) return;
         Saved s = SAVED.get(source);
         if (s == null) {
@@ -1213,13 +1219,18 @@ public final class NotificationLargeClockHook {
             ViewGroup.LayoutParams lp = sc.getLayoutParams();
             if (!(lp instanceof ViewGroup.MarginLayoutParams)) return;
             int screenHeight = source.getResources().getDisplayMetrics().heightPixels;
-            // 面板在收起/转场中会临时报告全屏高度；等打开后的真实视口高度稳定再改布局。
+            // 面板在收起、后台旋转或转场中会报告错误的临时高度（例如隐藏态1104px或
+            // 全屏高度）。只有通知页已真正可见且展开动画到位后才记录不可变的布局基准；
+            // 否则后续按 LIST_DOWN_PX 下移会把列表高度算成负数，通知行全部消失。
+            if (!source.getRootView().isShown()) return;
             if (sc.getHeight() <= 0 || sc.getHeight() >= screenHeight - 20) return;
             s.scroller = sc;
             s.scrollerBaseHeight = sc.getHeight();
             s.scrollerBaseTopMargin = ((ViewGroup.MarginLayoutParams) lp).topMargin;
             s.scrollerOriginalLpHeight = lp.height;
             s.notificationMaskEffect = createNotificationMaskEffect();
+            XposedBridge.log(TAG + "notification list baseline " + s.scrollerBaseHeight
+                    + "px margin=" + s.scrollerBaseTopMargin + " progress=" + openProgress(source));
         }
         syncScrollerMotion(s, glassEase(s));
     }

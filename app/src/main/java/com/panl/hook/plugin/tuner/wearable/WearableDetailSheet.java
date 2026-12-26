@@ -76,7 +76,9 @@ public final class WearableDetailSheet {
     /** onDismissed 仅用于控制中心的透明宿主：原生退出动画结束后关闭该宿主，不留下空窗口。 */
     public static boolean show(Context host, String rawName, int battery, Runnable onDismissed) {
         try {
-            Activity activity = findForegroundActivity();
+            // 控制中心透明宿主在配置变化后就地重建面板，必须继续使用原宿主 Activity；
+            // 其他入口传入的是 Application/设备空间 Context，仍按前台 Activity 查找。
+            Activity activity = host instanceof Activity ? (Activity) host : findForegroundActivity();
             if (activity == null) {
                 XposedBridge.log(TAG + "in-place sheet: no foreground Activity");
                 return false;
@@ -131,6 +133,27 @@ public final class WearableDetailSheet {
             XposedBridge.log(TAG + "in-place sheet failed: " + t);
             return false;
         }
+    }
+
+    /**
+     * 原生宿主自行处理旋转（configChanges 包含 orientation/screenSize），不会重建 Activity。
+     * 横竖屏的卡片结构不同，因此静默移除按旧方向构建的对话框，再用同一宿主与最新的
+     * Configuration 重建；旧对话框已经消费过一次性的宿主结束回调，替换时不能触发它。
+     */
+    public static boolean rebuildForConfiguration(Context host, String rawName, int battery,
+                                                  Runnable onDismissed) {
+        Dialog old = sDialog;
+        if (old != null) {
+            sDialog = null;
+            WatchFaceCardBridge.setListener(null);
+            try {
+                old.setOnDismissListener(null);
+                old.dismiss();
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + "replace sheet dialog failed: " + t);
+            }
+        }
+        return show(host, rawName, battery, onDismissed);
     }
 
     private static Dialog createNativeCouiDialog(Activity activity) {

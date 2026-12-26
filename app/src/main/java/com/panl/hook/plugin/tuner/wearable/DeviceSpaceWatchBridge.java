@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.ContentProviderClient;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.app.Instrumentation;
 import android.database.Cursor;
 import android.database.MatrixCursor;
@@ -33,6 +34,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -81,7 +83,21 @@ public final class DeviceSpaceWatchBridge {
     /** 当前进程里由本模块创建、只承载等待中面板的透明宿主。extra 消费后仍要按宿主生命周期处理。 */
     private static final Set<Activity> sTransparentSheetHosts =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<Activity, Boolean>()));
+    /** 透明宿主当前正在显示的手表与重建代次；旋转时据此在新方向重建同一张面板。 */
+    private static final Map<Activity, SheetSession> sSheetSessions =
+            Collections.synchronizedMap(new WeakHashMap<Activity, SheetSession>());
     private static final AtomicInteger sLogs = new AtomicInteger();
+
+    private static final class SheetSession {
+        final String name;
+        final int battery;
+        int generation;
+
+        SheetSession(String name, int battery) {
+            this.name = name;
+            this.battery = battery;
+        }
+    }
 
     private DeviceSpaceWatchBridge() {
     }
@@ -513,11 +529,48 @@ public final class DeviceSpaceWatchBridge {
                         }
                     });
                     hooks++;
+                } else if (m.getName().equals("onConfigurationChanged") && p.length == 1
+                        && p[0] == Configuration.class) {
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
+                        @Override protected void beforeHookedMethod(MethodHookParam param) {
+                            Activity activity = (Activity) param.thisObject;
+                            if (!sTransparentSheetHosts.contains(activity)) return;
+                            // 原实现会在这时创建它自己的设备选择 Fragment；透明宿主从未执行
+                            // 原 onCreate，绝不能放回原 onConfigurationChanged，否则会弹出
+                            // “选择设备类型”并把正常手表面板和系统通知界面带乱。
+                            param.setResult(null);
+                            try {
+                                invokeParentLifecycle(activity, "onConfigurationChanged", p, param.args);
+                            } catch (Throwable t) {
+                                log("transparent host config parent failed: " + t);
+                            }
+                            try {
+                                SheetSession session = sSheetSessions.get(activity);
+                                if (session == null || activity.isFinishing() || activity.isDestroyed()) return;
+                                session.generation++;
+                                int orientation = ((Configuration) param.args[0]).orientation;
+                                log("transparent watch host configChanged orientation=" + orientation);
+                                boolean rebuilt = WearableDetailSheet.rebuildForConfiguration(
+                                        activity, session.name, session.battery, activity::finish);
+                                if (rebuilt) {
+                                    log("transparent watch sheet rebuilt orientation=" + orientation);
+                                } else {
+                                    log("transparent watch sheet rebuild pending orientation=" + orientation);
+                                    showWatchSheetWhenReady(activity, session, 0, session.generation);
+                                }
+                            } catch (Throwable t) {
+                                log("transparent host config rebuild failed: " + t);
+                                try { activity.finish(); } catch (Throwable ignored) {}
+                            }
+                        }
+                    });
+                    hooks++;
                 } else if (m.getName().equals("onDestroy") && p.length == 0) {
                     XposedBridge.hookMethod(m, new XC_MethodHook() {
                         @Override protected void beforeHookedMethod(MethodHookParam param) {
                             Activity activity = (Activity) param.thisObject;
                             if (!sTransparentSheetHosts.remove(activity)) return;
+                            sSheetSessions.remove(activity);
                             try {
                                 // 原类 onDestroy 会回收其设备选择流程；本次根本没有启动该流程，只走父类清理。
                                 invokeParentLifecycle(activity, "onDestroy", p, param.args);
@@ -590,25 +643,33 @@ public final class DeviceSpaceWatchBridge {
             }
             final String name = target.optString("mDeviceName");
             final int battery = batteryLevelOf(target);
+            SheetSession session = new SheetSession(name, battery);
+            sSheetSessions.put(activity, session);
             log("control-centre transparent host ready; showing sheet");
+            final int generation = session.generation;
             new Handler(Looper.getMainLooper()).postDelayed(
-                    () -> showWatchSheetWhenReady(activity, name, battery, 0), 100L);
+                    () -> showWatchSheetWhenReady(activity, session, 0, generation), 100L);
         } catch (Throwable t) {
             log("control-centre launch consume failed: " + t);
         }
     }
 
-    private static void showWatchSheetWhenReady(Activity activity, String name, int battery, int attempt) {
+    private static void showWatchSheetWhenReady(Activity activity, SheetSession session,
+                                                int attempt, int generation) {
         try {
             if (activity.isFinishing() || activity.isDestroyed()) return;
-            boolean shown = WearableDetailSheet.show(activity, name, battery, activity::finish);
+            // 旋转会递增代次并立即重建；旧方向尚未执行的重试必须作废，不能重复弹窗。
+            if (session.generation != generation || sSheetSessions.get(activity) != session) return;
+            boolean shown = WearableDetailSheet.show(
+                    activity, session.name, session.battery, activity::finish);
             if (shown) {
-                log("control-centre one-shot sheet shown battery=" + battery + " attempt=" + attempt);
+                log("control-centre one-shot sheet shown battery=" + session.battery
+                        + " attempt=" + attempt + " generation=" + generation);
                 return;
             }
             if (attempt < 40) {
                 new Handler(Looper.getMainLooper()).postDelayed(
-                        () -> showWatchSheetWhenReady(activity, name, battery, attempt + 1), 100L);
+                        () -> showWatchSheetWhenReady(activity, session, attempt + 1, generation), 100L);
             } else {
                 log("control-centre one-shot sheet unavailable after retries");
                 // 备用退路：面板确实无法创建时关闭透明宿主，绝不把用户困在空窗口里。
