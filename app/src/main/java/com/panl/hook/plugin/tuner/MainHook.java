@@ -149,6 +149,8 @@ public class MainHook implements IXposedHookLoadPackage {
                 com.panl.hook.plugin.tuner.launcher.LauncherStackHaptic.install(lp.classLoader);
                 com.panl.hook.plugin.tuner.launcher.LauncherIconAlignment.install(lp.classLoader);
                 com.panl.hook.plugin.tuner.legacy.LauncherDrawerBackgroundHook.install(lp.classLoader);
+                // 桌面设备卡片点击原先直接启动 eBadge；仅将桥接手表的详情跳转改道到原生面板。
+                com.panl.hook.plugin.tuner.wearable.DeviceSpaceWatchBridge.installLaunchRouting();
             } catch (Throwable t) {
                 de.robv.android.xposed.XposedBridge.log("MainHook: LauncherStackHaptic failed — " + t);
             }
@@ -160,6 +162,8 @@ public class MainHook implements IXposedHookLoadPackage {
         }
         if ("com.coloros.assistantscreen".equals(lp.packageName)) {
             com.panl.hook.plugin.tuner.legacy.AssistantScreenBackgroundHook.install(lp.classLoader);
+            // 桌面搜索/速览中的设备快捷卡片由速览进程承载点击，同样只接管桥接手表的详情启动。
+            com.panl.hook.plugin.tuner.wearable.DeviceSpaceWatchBridge.installLaunchRouting();
             return;
         }
         if ("com.oplus.keyguard.clock.base".equals(lp.packageName)) {

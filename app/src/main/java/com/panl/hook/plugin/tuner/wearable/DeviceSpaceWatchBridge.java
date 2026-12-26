@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.ContentProviderClient;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.app.Instrumentation;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -63,6 +64,12 @@ public final class DeviceSpaceWatchBridge {
     private static final int WATCH_ICON_ID = 0x7f0f4242;
     private static boolean sInstalled;
     private static boolean sControlCentreInstalled;
+    private static boolean sLaunchRoutingInstalled;
+    /** 桌面即时卡片点击手表时发出的原厂 eBadge 详情 Intent。 */
+    private static final String E_BADGE_PACKAGE = "com.oplus.ebadge";
+    private static final String ACTION_DEVICE_DETAILED_PANEL =
+            "com.oplus.mydevices.ACTION_DEVICE_DETAILED_PANEL";
+    private static final String BRIDGED_ID_PREFIX = "fct-intl-watch:";
     /** 仅用于从控制中心启动设备空间的一次性指令，普通打开设备空间不会携带。 */
     private static final String EXTRA_SHOW_WATCH_SHEET_ONCE =
             "com.panl.hook.plugin.tuner.extra.SHOW_BRIDGED_WATCH_SHEET_ONCE";
@@ -138,13 +145,8 @@ public final class DeviceSpaceWatchBridge {
     private static boolean routeControlCentreClick(Context ctx, String deviceId) {
         for (JSONObject watch : pairedOplusWearables(ctx)) {
             if (!deviceId.equals(watch.optString("mDeviceId"))) continue;
-            Intent open = new Intent("com.oplus.mydevices.ACTION_SELECT_DEVICE_TYPE_ACTIVITY");
-            open.setComponent(new ComponentName("com.heytap.mydevices", SHEET_HOST_CLASS));
-            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-            open.putExtra(EXTRA_SHOW_WATCH_SHEET_ONCE, true);
-            open.putExtra(EXTRA_WATCH_SHEET_DEVICE_ID, deviceId);
             try {
-                ctx.startActivity(open);
+                ctx.startActivity(watchSheetHostIntent(deviceId));
             } catch (Throwable t) {
                 log("control-centre: start sheet host failed: " + t);
                 return false;
@@ -155,9 +157,103 @@ public final class DeviceSpaceWatchBridge {
         return false;
     }
 
+    private static Intent watchSheetHostIntent(String deviceId) {
+        Intent open = new Intent("com.oplus.mydevices.ACTION_SELECT_DEVICE_TYPE_ACTIVITY");
+        open.setComponent(new ComponentName("com.heytap.mydevices", SHEET_HOST_CLASS));
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        open.putExtra(EXTRA_SHOW_WATCH_SHEET_ONCE, true);
+        open.putExtra(EXTRA_WATCH_SHEET_DEVICE_ID, deviceId);
+        return open;
+    }
+
+    /**
+     * 桌面快捷卡片不是普通 AppWidget，而是桌面进程内的即时卡片运行时。点击“查看设备”时
+     * 运行时直接通过 Instrumentation 启动 com.oplus.ebadge.DeviceDetailsActivity，根本不
+     * 经过 MyDevices 进程，所以设备空间/控制中心里的几次接管都覆盖不到它。
+     *
+     * 在桌面进程（以及 MyDevices 自身）的执行边界识别该原厂 Intent：只放行目标是 eBadge
+     * 设备详情、动作是原厂详情，并且 device_id 正好等于本模块按卡片 MAC 加盐计算的哈希。
+     * 替换为同样的透明宿主启动，让 MyDevices 弹出原生手表详情；其他耳机、原生 eBadge
+     * 设备及没有命中哈希的点击一律保持原样。
+     */
+    public static void installLaunchRouting() {
+        if (sLaunchRoutingInstalled) return;
+        sLaunchRoutingInstalled = true;
+        int hooks = 0;
+        try {
+            for (final Method m : Instrumentation.class.getDeclaredMethods()) {
+                if (!"execStartActivity".equals(m.getName())) continue;
+                Class<?>[] types = m.getParameterTypes();
+                int intentArg = -1;
+                for (int i = 0; i < types.length; i++) {
+                    if (types[i] == Intent.class) {
+                        intentArg = i;
+                        break;
+                    }
+                }
+                if (intentArg < 0) continue;
+                final int idx = intentArg;
+                XposedBridge.hookMethod(m, new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam param) {
+                        try {
+                            Object value = param.args[idx];
+                            if (!(value instanceof Intent)) return;
+                            String clickedId = bridgedDesktopWatchId((Intent) value);
+                            if (clickedId == null) return;
+                            Context ctx = null;
+                            for (Object arg : param.args) {
+                                if (arg instanceof Context) {
+                                    ctx = (Context) arg;
+                                    break;
+                                }
+                            }
+                            if (ctx == null) ctx = AppCtx.current();
+                            if (ctx == null) {
+                                log("desktop watch: context unavailable");
+                                return;
+                            }
+                            // 桌面进程没有 BLUETOOTH_CONNECT，不能在这里扫已配对设备；
+                            // 由 Intent 自带的 MAC 复算桥接哈希即可精确识别，不依赖蓝牙权限。
+                            // 开关与真实配对仍在 MyDevices 弹出面板前再次校验。
+                            if (!enabled(ctx)) return;
+                            param.args[idx] = watchSheetHostIntent(clickedId);
+                            log("desktop watch routed to native sheet id=" + clickedId);
+                        } catch (Throwable t) {
+                            log("desktop watch launch route failed: " + t);
+                        }
+                    }
+                });
+                hooks++;
+            }
+            log("hooked watch-detail launch routing overloads=" + hooks);
+        } catch (Throwable t) {
+            log("watch-detail launch hook unavailable: " + t);
+        }
+    }
+
+    /** 返回桥接桌面卡片携带的手表 device_id；任何不是 eBadge 手表详情的 Intent 都返回 null。 */
+    private static String bridgedDesktopWatchId(Intent intent) {
+        if (intent == null || !ACTION_DEVICE_DETAILED_PANEL.equals(intent.getAction())) return null;
+        ComponentName target = intent.getComponent();
+        String targetPackage = target != null ? target.getPackageName() : intent.getPackage();
+        if (!E_BADGE_PACKAGE.equals(targetPackage)) return null;
+        String type = intent.getStringExtra("device_type");
+        if (type != null && !"watch".equalsIgnoreCase(type)) return null;
+        String id = intent.getStringExtra("device_id");
+        String mac = intent.getStringExtra("device_mac_info");
+        if (id == null || mac == null) return null;
+        try {
+            String expected = md5Hex(BRIDGED_ID_PREFIX + mac.trim().toUpperCase(Locale.ROOT));
+            return expected.equalsIgnoreCase(id) ? id : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     public static void install(ClassLoader cl) {
         if (sInstalled) return;
         sInstalled = true;
+        installLaunchRouting();
         WearableDetailSheet.attachClassLoader(cl);
         WatchFaceCardBridge.installClient();
         hookTransparentSheetHost(cl);
@@ -610,7 +706,7 @@ public final class DeviceSpaceWatchBridge {
      * 填入，无读数时留空不估算。连接/通知/表盘操作仍由 OHealth 原厂入口负责。
      */
     private static JSONObject buildCard(String name, String mac, long now, int batteryLevel) throws Exception {
-        String id = md5Hex("fct-intl-watch:" + mac);
+        String id = md5Hex(BRIDGED_ID_PREFIX + mac);
         JSONObject j = new JSONObject();
         j.put("autoSwitch", false);
         JSONArray batteryInfo = new JSONArray();

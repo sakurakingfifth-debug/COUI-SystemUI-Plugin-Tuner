@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`52.8`（`versionCode 698`）。源码包文件名中的 `52.8` 不是构建元数据里的版本号。
+当前工程版本：`52.9`（`versionCode 699`）。源码包文件名中的 `52.9` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -59,6 +59,7 @@
 - **52.6** 手表详情卡片在“电量 · 已连接”同一行右侧新增真实工作模式状态胶囊：当前手表在 OHealth 中为“全智能模式”时显示浅绿色“全智能模式”，进入“长续航模式”时显示暖橙色“长续航模式”，若 OHealth 报告“轻智能模式”则显示浅蓝色对应标签；模式直接旁听 OHealth 设备页原厂状态字段并轮询兜底，不是固定文案。
 - **52.7** 去掉手表详情卡片底部重复的“手表连接与健康数据由 OHealth 管理”脚注，以及脚注下方的大段空白；底部内边距从92.7dp收紧为24dp，仅保留手势导航条安全距离，面板随实际内容自然收底。标题、电量与全智能/长续航徽标、真实表盘切换区、手表设置卡片全部保留。
 - **52.8** 手表详情卡片新增专用横屏布局：关闭/标题/更多合为一行，状态行紧接其下，手表主图与“我的表盘”并排成双列，底部保留整行“手表设置”，解决横屏沿用的竖屏纵向布局被原生弹层截断的问题。横屏左右内边距统一为26dp，所有内容首屏完整显示，竖屏布局与功能保持不变。
+- **52.9** 修复点击桌面手表卡片/桌面速览卡片仍提示“设备连接异常，请重新配对以恢复使用”的问题：只在桌面和速览进程拦截桥接手表发往 eBadge 的原厂设备详情启动，改由同一张原生 COUI 手表详情面板显示；关闭即回到原桌面，不影响其他设备的原生入口。
 - 开关关闭、未找到匹配设备或非通用蓝牙提供者查询时完全放行原结果。`com.heytap.mydevices` 已加入 `res/values/arrays.xml` 的 `xposed_scope` 推荐应用列表，并更新模块内说明；LSPosed 已勾选的其他作用域不受影响。
 
 ### 系统软件精简 → 软件商店
@@ -305,6 +306,9 @@ $env:TMP = $env:TEMP
 
 - **52.8 横屏专用紧凑双列布局**：本机横屏为2772×1272px、密度3.5；原生 COUI 弹层居中，实测亮区约为 x442..2329、y145..1129（约539.4×281.4dp）。旧版直接复用竖屏纵向内容（约624dp高），在原生容器下沿被截断。`WearableDetailSheet.buildContent` 现按 Configuration 方向分派到 `buildLandscapeContent`：26dp 左右内边距、9dp 顶距、11dp 底距；第一行34dp高，放58×34dp“关闭”、25sp粗体设备名和34dp更多按钮；第二行24dp高，保留原生电池、数值、分隔线、绿点“已连接”及真实工作模式胶囊；第三行132dp高，左侧130dp宽真实手表主图，右侧 weight=1 的紧凑“我的表盘”卡片（58dp真实缩略图、绿色当前环、横滑与点击切换、表盘中心入口均复用原逻辑）；第四行46dp高整行手表设置，仍可点击进入 OHealth。横屏省略“通用设置”小标题和脚注，将设置入口、模式与表盘区全部收进首屏。竖屏继续使用原先的构建路径与原尺寸；方向在面板构建时判断，未实现面板打开期间的原地旋转重建。
 - **52.8 实机验证**：使用 KernelSU 界面作为横屏底层测试（未截取或保存任何私人页面），从控制中心手表圆环直接打开透明宿主，并用 `am force-stop com.heytap.mydevices` 清掉旧 `:cards` 进程后重新打开，确认加载最终安装版本。最终26dp版控件树中“关闭”为 x532..735（16dp初版 x497..700），“表盘中心 ›”右界2198（初版2233），“手表设置”标题左界588（初版553）：左右可见内容各自向内收约35px，即密度3.5下的10dp，与边距16→26dp一致。电量81、已连接、全智能模式、真实橙色当前大图、右侧一排真实表盘、设置标题与副标题全部完整显示在原生圆角卡片内，无截断或脚注。实机在表盘带横滑后节点由“红色运动数字/复杂组件/翠影之眸/陀飞轮/日月重光”变为“日月重光/臻墨格调/剪辑时间/宇宙虹吸/双时区/世界时区”，未误触切换；点关闭后焦点回到 KernelSU。最终恢复 `accelerometer_rotation=1`、`user_rotation=0`，确认 `ROTATION_0` 回到桌面并再次从控制中心竖屏打开卡片：电量81、全智能模式、真实表盘、通用设置标题、手表设置行均与52.7一致，竖屏脚注仍不存在。
+
+- **52.9 桌面插件异常的根因与修复**：用户提供的两张截图分别是桌面“自选设备”堆叠中的手表卡片，以及桌面速览/搜索卡片流中的同款手表卡片。复现发现点击“查看设备”或卡片本身时，即时卡片的 JS 运行时打印 `jumpDeviceDetail=<手表哈希>`，由 `PantaCard.Lnch.InstantCardClient` 直接通过 `Instrumentation.execStartActivity` 启动 eBadge 的 `com.heytap.health.linkage.ui.DeviceDetailsActivity`。主屏路径由 `com.android.launcher` 发起；第二张截图在点击时则确认由 `com.coloros.assistantscreen` 进程发起。两者都完全没有经过此前接管的设备空间 `QuickAppCardUiActionImpl` 或控制中心 `DevicePanel`，因此仍进入没有 OHealth 会话的 eBadge，日志显示多次 `getBoundDeviceInfoByMac not find` 后页面立刻 `finish`，回到桌面并提示“设备连接异常”。`DeviceSpaceWatchBridge.installLaunchRouting()` 在 `Instrumentation.execStartActivity` 的三个运行时重载上做一次窄范围判断：动作必须为 `com.oplus.mydevices.ACTION_DEVICE_DETAILED_PANEL`、目标包为 `com.oplus.ebadge`、`device_type=watch`，并用 Intent 中的 `device_mac_info` 与 `device_id` 复算 `MD5("fct-intl-watch:" + 大写MAC)` 精确验证是本模块注入的卡片；桌面进程无需申请蓝牙权限。开关关闭或哈希不匹配时原 Intent 不变，其他耳机和原生 eBadge 设备继续走原入口。命中时复用同一个 `watchSheetHostIntent()`，启动 MyDevices 自带的透明宿主并由其再次确认开关和真实已配对设备，随后弹出原生 COUI 手表详情。
+- **52.9 实机验证**：最终 `52.9 / 699` 安装并重启桌面、速览、MyDevices 进程后，三个宿主均出现 `hooked watch-detail launch routing overloads=3`。主屏“自选设备”卡片：分别点击“查看设备”和卡片主体，日志均为 `desktop watch routed to native sheet id=5c55eee964417ce4719927ccc2e9a93c`，焦点进入 `SelectDeviceTypeActivity`，界面显示完整手表详情：电量81、已连接、全智能模式、真实表盘与当前选中环、“表盘中心 ›”和“手表设置/管理表盘、通知与健康数据”全部存在；点击后抓取 logcat 中 eBadge `DeviceDetailsActivity` 的启动数为0、`getBoundDeviceInfoByMac not find` 为0。速览卡片流：从桌面左缘右滑进入速览并滚动到 OnePlus Watch 3 卡片，点击其“查看设备”同样出现上述路由日志并直接显示完整详情，抓取窗口内 eBadge 启动和缺失绑定日志均为0；关闭后回到桌面。最终实际构建为回归主屏卡片主体点击再次通过，全程保持竖屏 `ROTATION_0`。未改动任何第三方应用、卡片内容、eBadge 安装或手表连接设置；测试截图仅保留裁剪后的手表详情面板。
 
 ## 已知限制
 
