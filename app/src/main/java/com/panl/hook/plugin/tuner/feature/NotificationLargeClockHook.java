@@ -140,6 +140,9 @@ public final class NotificationLargeClockHook {
     private static final long HORIZONTAL_RETURN_MS = 160L;
     /** 无法读取原生动画状态时，页面 getter 归零后保留快照的定时兜底。 */
     private static final long SNAPSHOT_HANDOFF_MS = 500L;
+    /** 横向落稳后短暂保留最近一帧字形快照，供紧接着的往返手势复用；过期后后台刷新。 */
+    private static final long SNAPSHOT_REUSE_MS = 2000L;
+    private static final long SNAPSHOT_RETRY_MS = 1000L;
 
     private static final Runnable KEEPER = new Runnable() {
         @Override public void run() {
@@ -389,6 +392,8 @@ public final class NotificationLargeClockHook {
         s.snapshotCapturePending = false;
         s.snapshotRetryAt = 0L;
         s.snapshotFailureLogged = false;
+        s.snapshotClockText = null;
+        s.snapshotCacheUntil = Long.MAX_VALUE;
         s.snapshotWasActive = false;
         s.snapshotHoldUntil = 0L;
         if (s.overlayLayer != null && s.overlayLayer.getParent() instanceof ViewGroup) {
@@ -619,52 +624,62 @@ public final class NotificationLargeClockHook {
                 && ControlCentreModule.isControlCenterMaskingNotification();
         boolean horizontalMove = Math.abs(panelDx) > 0.5f && !controlCenterMasking;
         boolean snapshotShowing = false;
-        if (s.horizontalSnapshot != null && s.snapshotView != null) {
-            if (!s.snapshotWasActive && horizontalMove) {
-                s.snapshotWasActive = true;
-                s.snapshotHoldUntil = now + SNAPSHOT_HANDOFF_MS;
-            }
-            if (s.snapshotWasActive) {
-                // 横向手势中源时钟保持展开；开始纵向收回时让出，恢复原有玻璃淡出/回落。
-                boolean withdrawNow = s.retreating && progress < previousProgress - 0.001f
-                        && progress < 0.985f && !horizontalMove;
-                if (withdrawNow) {
-                    discardHorizontalSnapshot(s);
-                    if (s.snapshotView != null && s.snapshotView.getVisibility() != View.GONE) {
-                        s.snapshotView.setVisibility(View.GONE);
+        // 横向手势中源时钟保持展开；开始纵向收回时让出，恢复原有玻璃淡出/回落。
+        boolean withdrawNow = s.retreating && progress < previousProgress - 0.001f
+                && progress < 0.985f && !horizontalMove;
+        // 即使快照尚不可用也要锁存横向阶段，避免实时层以未平移的位置留在屏幕上。
+        if (!s.snapshotWasActive && horizontalMove && s.snapshotView != null) {
+            s.snapshotWasActive = true;
+            s.snapshotHoldUntil = now + SNAPSHOT_HANDOFF_MS;
+        }
+        if (s.snapshotWasActive && s.snapshotView != null) {
+            if (withdrawNow) {
+                discardHorizontalSnapshot(s);
+            } else if (s.horizontalSnapshot != null) {
+                // getter提前归零或控制中心页已占满时仍保持快照。真正落稳由 COUI
+                // 动画的 isRunning 决定；只有原生状态不可读取时才使用定时兜底。
+                if (horizontalMove || controlCenterVisible) {
+                    s.snapshotHoldUntil = now + SNAPSHOT_HANDOFF_MS;
+                }
+                Boolean nativeRunning = notificationAnimationRunning(s);
+                snapshotShowing = horizontalMove || controlCenterVisible
+                        || (nativeRunning != null ? nativeRunning.booleanValue()
+                        : now < s.snapshotHoldUntil);
+                if (snapshotShowing) {
+                    if (s.snapshotInNativePage) {
+                        float contentTx = notificationContentTranslationX(s);
+                        if (s.snapshotView.getTranslationX() != contentTx) {
+                            s.snapshotView.setTranslationX(contentTx);
+                        }
+                    } else if (s.snapshotView.getTranslationX() != panelDx) {
+                        s.snapshotView.setTranslationX(panelDx);
+                    }
+                    if (s.snapshotView.getVisibility() != View.VISIBLE) {
+                        s.snapshotView.setVisibility(View.VISIBLE);
                     }
                 } else {
-                    // getter提前归零或控制中心页已占满时仍保持快照。真正落稳由 COUI
-                    // 动画的 isRunning 决定；只有原生状态不可读取时才使用定时兜底。
-                    if (horizontalMove || controlCenterVisible) {
-                        s.snapshotHoldUntil = now + SNAPSHOT_HANDOFF_MS;
-                    }
-                    Boolean nativeRunning = notificationAnimationRunning(s);
-                    snapshotShowing = horizontalMove || controlCenterVisible
-                            || (nativeRunning != null ? nativeRunning.booleanValue()
-                            : now < s.snapshotHoldUntil);
-                    if (snapshotShowing) {
-                        if (s.snapshotInNativePage) {
-                            float contentTx = notificationContentTranslationX(s);
-                            if (s.snapshotView.getTranslationX() != contentTx) {
-                                s.snapshotView.setTranslationX(contentTx);
-                            }
-                        } else if (s.snapshotView.getTranslationX() != panelDx) {
-                            s.snapshotView.setTranslationX(panelDx);
-                        }
-                        if (s.snapshotView.getVisibility() != View.VISIBLE) {
-                            s.snapshotView.setVisibility(View.VISIBLE);
-                        }
-                    } else {
-                        discardHorizontalSnapshot(s);
-                        if (s.snapshotView != null && s.snapshotView.getVisibility() != View.GONE) {
-                            s.snapshotView.setVisibility(View.GONE);
-                        }
-                    }
+                    // 落稳交回实时层，但短暂保留最近快照，供用户立即再横滑时直接复用。
+                    releaseHorizontalSnapshot(s, now);
                 }
-            } else if (s.retreating || progress < 0.5f) {
-                discardHorizontalSnapshot(s);
+            } else {
+                // 快照首次抓取尚未完成或刚失败：允许原生继续收尾，但实时层保持隐藏，
+                // 绝不在控制中心磁贴上留下一个固定的大钟。抓取成功后会立刻接管。
+                if (horizontalMove || controlCenterVisible) {
+                    s.snapshotHoldUntil = now + SNAPSHOT_HANDOFF_MS;
+                }
+                Boolean nativeRunning = notificationAnimationRunning(s);
+                boolean moving = horizontalMove || controlCenterVisible
+                        || (nativeRunning != null ? nativeRunning.booleanValue()
+                        : now < s.snapshotHoldUntil);
+                if (!moving) {
+                    s.snapshotWasActive = false;
+                    s.snapshotHoldUntil = 0L;
+                    s.snapshotStableSince = 0L;
+                }
             }
+        }
+        if (!s.snapshotWasActive && (withdrawNow || progress < 0.5f)) {
+            discardHorizontalSnapshot(s);
         }
         long horizontalDt = s.horizontalLastTime == 0L ? 0L
                 : Math.max(0L, now - s.horizontalLastTime);
@@ -693,7 +708,9 @@ public final class NotificationLargeClockHook {
         float scale = verticalScale;
         float visibleWeight = (controlCenterMasking || horizontalRetire >= 0.999f)
                 ? 0f : overlayWeight;
-        if (snapshotShowing) visibleWeight = 0f;
+        if (snapshotShowing || (s.snapshotWasActive && s.horizontalSnapshot == null)) {
+            visibleWeight = 0f;
+        }
         if (big.getScaleX() != scale) big.setScaleX(scale);
         if (big.getScaleY() != scale) big.setScaleY(scale);
         if (big.getTranslationY() != lift) big.setTranslationY(lift);
@@ -721,18 +738,24 @@ public final class NotificationLargeClockHook {
         boolean snapshotStable = s.reveal >= 1f && s.clockGrow >= 0.999f && !s.retreating
                 && progress >= 0.999f && Math.abs(panelDx) <= 0.5f
                 && !ControlCentreModule.isControlCenterVisible();
-        if (snapshotStable && s.horizontalSnapshot == null) {
+        boolean snapshotTextChanged = s.horizontalSnapshot != null && s.snapshotClockText != null
+                && !s.snapshotClockText.contentEquals(source.getText());
+        boolean snapshotNeedsCapture = s.horizontalSnapshot == null
+                || now >= s.snapshotCacheUntil || snapshotTextChanged;
+        if (snapshotStable && !s.snapshotWasActive && snapshotNeedsCapture && s.snapshotView != null) {
             if (s.snapshotStableSince == 0L) s.snapshotStableSince = now;
-            if (now - s.snapshotStableSince >= 48L) requestHorizontalSnapshot(s);
-        } else if (!snapshotStable) {
+            if (now - s.snapshotStableSince >= 48L) {
+                requestHorizontalSnapshot(s, source.getText().toString());
+            }
+        } else if (!snapshotStable || s.snapshotWasActive || !snapshotNeedsCapture) {
             s.snapshotStableSince = 0L;
         }
     }
 
     /** 稳定态抓取实时玻璃节点已合成到窗口的实际画面；仅供横向翻页的短时平移使用。 */
-    private static void requestHorizontalSnapshot(final Saved s) {
+    private static void requestHorizontalSnapshot(final Saved s, final String clockText) {
         if (s.snapshotCapturePending || SystemClock.uptimeMillis() < s.snapshotRetryAt
-                || s.horizontalSnapshot != null || s.overlay == null) return;
+                || s.snapshotWasActive || s.overlay == null) return;
         s.snapshotCapturePending = true;
         final int w = GlassClockView.layoutWidth();
         final int h = GlassClockView.layoutHeight();
@@ -750,10 +773,19 @@ public final class NotificationLargeClockHook {
                         @Override public void onPixelCopyFinished(int result) {
                             s.snapshotCapturePending = false;
                             if (result == PixelCopy.SUCCESS && s.overlay != null && s.snapshotView != null) {
+                                Bitmap old = s.horizontalSnapshot;
+                                if (s.snapshotWasActive && old != null) {
+                                    // 手势恰好在异步抓取期间开始：继续用已缓存的快照，过期的目标图丢弃。
+                                    bitmap.recycle();
+                                    return;
+                                }
                                 s.overlay.applyGlyphAlpha(bitmap);
                                 s.horizontalSnapshot = bitmap;
                                 s.snapshotView.setImageBitmap(bitmap);
+                                s.snapshotClockText = clockText;
+                                s.snapshotCacheUntil = Long.MAX_VALUE;
                                 s.snapshotFailureLogged = false;
+                                if (old != null && old != bitmap) old.recycle();
                             } else {
                                 bitmap.recycle();
                                 retryHorizontalSnapshot(s);
@@ -777,7 +809,7 @@ public final class NotificationLargeClockHook {
     /** 旋转、解锁或 SystemUI 刚换绑窗口时 Surface 可能瞬时无效；保留稳定态重试，不永久放弃横滑跟随。 */
     private static void retryHorizontalSnapshot(Saved s) {
         s.snapshotCapturePending = false;
-        s.snapshotRetryAt = SystemClock.uptimeMillis() + 1000L;
+        s.snapshotRetryAt = SystemClock.uptimeMillis() + SNAPSHOT_RETRY_MS;
     }
 
     private static Object readHiddenField(Object target, String name) throws Exception {
@@ -873,10 +905,23 @@ public final class NotificationLargeClockHook {
         }
     }
 
+    /** 横向落稳后只交还实时层并保留最近位图，紧接着再滑动时可以零等待复用。 */
+    private static void releaseHorizontalSnapshot(Saved s, long now) {
+        s.snapshotWasActive = false;
+        s.snapshotStableSince = 0L;
+        s.snapshotHoldUntil = 0L;
+        s.snapshotCacheUntil = now + SNAPSHOT_REUSE_MS;
+        if (s.snapshotView != null) {
+            s.snapshotView.setVisibility(View.GONE);
+        }
+    }
+
     private static void discardHorizontalSnapshot(Saved s) {
         s.snapshotWasActive = false;
         s.snapshotStableSince = 0L;
         s.snapshotHoldUntil = 0L;
+        s.snapshotCacheUntil = Long.MAX_VALUE;
+        s.snapshotClockText = null;
         if (s.snapshotView != null) {
             s.snapshotView.setVisibility(View.GONE);
             s.snapshotView.setImageDrawable(null);
@@ -1151,6 +1196,8 @@ public final class NotificationLargeClockHook {
         boolean snapshotCapturePending;
         boolean snapshotFailureLogged;
         long snapshotRetryAt;
+        String snapshotClockText;
+        long snapshotCacheUntil = Long.MAX_VALUE;
         boolean snapshotWasActive;
         boolean snapshotInNativePage;
         long snapshotHoldUntil;
