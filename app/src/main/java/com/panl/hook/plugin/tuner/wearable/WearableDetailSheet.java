@@ -405,14 +405,18 @@ public final class WearableDetailSheet {
         art.setContentDescription(title + " 产品图");
         LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 225));
-        artLp.topMargin = dp(d, 1);
+        // watch_render.png 自带透明边距：225dp 高的视口内，表带顶部约缩进3.1dp、
+        // 底部约缩进3.9dp。上边距17dp + 透明3.1dp ≈ 可见留白20dp。
+        artLp.topMargin = dp(d, 17);
         sheet.addView(art, artLp);
 
         // “我的表盘”：直接复用 OHealth 已同步的真实预览图，点击即通过其原厂 BLE 通道切换。
         WatchFacesPanel faces = new WatchFacesPanel(activity, ctx, dialog, d, bold, semibold, art, watch, modeBadge, false);
         LinearLayout.LayoutParams facesLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        facesLp.topMargin = dp(d, 10);
+        // 白色表盘卡片距主图视口16dp，扣除表带底部约3.9dp透明边距，可见留白约19.9dp，
+        // 与上方可见留白20.1dp对齐；不再让表带顶部贴着状态胶囊、底部贴着手表盘卡片。
+        facesLp.topMargin = dp(d, 16);
         sheet.addView(faces.root, facesLp);
 
         // 下方白色设置入口：卡片自身只展开面板，用户主动点这里才进入 OHealth。
