@@ -312,6 +312,8 @@ public final class WearableDetailSheet {
             level.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             level.setTypeface(bold);
             level.setIncludeFontPadding(false);
+            // 与图标、分隔线和“已连接”共用同一视觉中线；缺省顶部对齐会让数字上浮约6px。
+            level.setGravity(Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams levelLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 18.5f));
             levelLp.leftMargin = dp(d, 3);
