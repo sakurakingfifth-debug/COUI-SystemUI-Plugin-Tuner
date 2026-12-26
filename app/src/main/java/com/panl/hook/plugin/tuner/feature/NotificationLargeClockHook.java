@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.ContentObserver;
 import android.graphics.RenderEffect;
@@ -19,8 +20,10 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.PixelCopy;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
@@ -59,8 +62,19 @@ import de.robv.android.xposed.XposedBridge;
  */
 public final class NotificationLargeClockHook {
     public static final String K_LARGE_CLOCK = "fct_cc_large_clock";
+    public static final String K_LARGE_CLOCK_OPEN_CLOCK = "fct_cc_large_clock_open_clock";
     private static final String OLD_KEY = "fct_cc_glass_clock";
     private static final String TAG = "[FCT-LargeClock] ";
+    /** 系统时钟应用的优先包名；ColorOS 为本机 com.coloros.alarmclock。 */
+    private static final String[] CLOCK_PACKAGES = {
+            "com.coloros.alarmclock", "com.oplus.alarmclock",
+            "com.coloros.deskclock", "com.android.deskclock", "com.google.android.deskclock"
+    };
+    private static final View.OnClickListener CLOCK_TAP_LISTENER = new View.OnClickListener() {
+        @Override public void onClick(View v) {
+            launchSystemClock(v.getContext());
+        }
+    };
 
     /** 展开稳定态的基准缩放；手势中会叠加极小的呼吸收缩，最终回到1。 */
     private static final float OVERLAY_SCALE_X = 1f;
@@ -216,6 +230,51 @@ public final class NotificationLargeClockHook {
         }
     }
 
+    /** 仅在大时钟已启用时读取“点击打开时钟”子开关。 */
+    private static boolean clockTapEnabled(Context c) {
+        try {
+            return enabled(c) && Settings.Global.getInt(
+                    c.getContentResolver(), K_LARGE_CLOCK_OPEN_CLOCK, 0) != 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 真实跳转由系统时钟包的首个可启动 Activity 完成，并先收起通知/控制中心面板。 */
+    private static void launchSystemClock(Context context) {
+        if (context == null || !clockTapEnabled(context)) return;
+        collapsePanels(context);
+        try {
+            PackageManager pm = context.getPackageManager();
+            Intent launch = null;
+            for (String pkg : CLOCK_PACKAGES) {
+                launch = pm.getLaunchIntentForPackage(pkg);
+                if (launch != null) break;
+            }
+            if (launch == null) {
+                XposedBridge.log(TAG + " clock tap: no system clock activity found");
+                return;
+            }
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            context.startActivity(launch);
+            XposedBridge.log(TAG + " clock tap launched " + launch.getComponent());
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " clock tap launch failed: " + t);
+        }
+    }
+
+    private static void collapsePanels(Context context) {
+        try {
+            Object statusBar = context.getSystemService("statusbar");
+            if (statusBar != null) {
+                statusBar.getClass().getMethod("collapsePanels").invoke(statusBar);
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " clock tap collapse fallback: " + t);
+        }
+    }
+
     private static boolean isKeyguardLocked(Context c) {
         try {
             KeyguardManager km = (KeyguardManager) c.getSystemService(Context.KEYGUARD_SERVICE);
@@ -293,6 +352,8 @@ public final class NotificationLargeClockHook {
             };
             app.getContentResolver().registerContentObserver(
                     Settings.Global.getUriFor(K_LARGE_CLOCK), false, observer);
+            app.getContentResolver().registerContentObserver(
+                    Settings.Global.getUriFor(K_LARGE_CLOCK_OPEN_CLOCK), false, observer);
             try {
                 IntentFilter filter = new IntentFilter();
                 filter.addAction(Intent.ACTION_SCREEN_OFF);
@@ -387,7 +448,12 @@ public final class NotificationLargeClockHook {
         if (!(host instanceof ViewGroup)) return null;
         if (s.overlay != null && s.overlay.getParent() == s.overlayLayer
                 && s.overlayLayer != null && s.overlayLayer.getParent() == host
-                && s.snapshotView != null && s.snapshotView.getParent() == s.snapshotHost) return host;
+                && s.snapshotView != null && s.snapshotView.getParent() == s.snapshotHost
+                && s.clockTapTarget != null && s.clockTapTarget.getParent() == s.snapshotHost) return host;
+        if (s.clockTapTarget != null && s.clockTapTarget.getParent() instanceof ViewGroup) {
+            ((ViewGroup) s.clockTapTarget.getParent()).removeView(s.clockTapTarget);
+        }
+        s.clockTapTarget = null;
         if (s.snapshotView != null && s.snapshotView.getParent() instanceof ViewGroup) {
             ((ViewGroup) s.snapshotView.getParent()).removeView(s.snapshotView);
         }
@@ -443,6 +509,67 @@ public final class NotificationLargeClockHook {
         s.nativeProgressiveHelper = null;
         s.progressiveReadFailed = false;
         s.snapshotView = snapshot;
+        // 透明点击目标与快照同挂原生通知页，继承原生页面平移；按钮自身按 touch slop
+        // 区分原地点击与拖动。它只在开关开启且玻璃完整显示时 VISIBLE，其余时刻 GONE。
+        View tapTarget = new View(source.getContext());
+        tapTarget.setBackgroundColor(0);
+        tapTarget.setClickable(true);
+        tapTarget.setFocusable(false);
+        tapTarget.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        tapTarget.setContentDescription("点击打开系统时钟");
+        tapTarget.setOnClickListener(CLOCK_TAP_LISTENER);
+        final int touchSlop = ViewConfiguration.get(source.getContext()).getScaledTouchSlop();
+        tapTarget.setOnTouchListener(new View.OnTouchListener() {
+            private float downX;
+            private float downY;
+            private boolean dragged;
+            private boolean dismissRequested;
+
+            @Override public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getRawX();
+                        downY = event.getRawY();
+                        dragged = false;
+                        dismissRequested = false;
+                        return false;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = Math.abs(event.getRawX() - downX);
+                        float dy = event.getRawY() - downY;
+                        if (!dragged && (dx > touchSlop || Math.abs(dy) > touchSlop)) {
+                            dragged = true;
+                            v.setPressed(false);
+                        }
+                        // 透明目标覆盖在时钟上，不能把从钟面起手向上滑动的原生收势吞掉；
+                        // 明显向上拖动即交还系统收起面板，与从通知区上滑退出的结果一致。
+                        if (!dismissRequested && dy < -touchSlop * 2f && -dy > dx) {
+                            dismissRequested = true;
+                            collapsePanels(v.getContext());
+                        }
+                        return false;
+                    case MotionEvent.ACTION_UP:
+                        // 位移超过系统 touch slop 的是一段拖动（纵向收起、回弹等），
+                        // 不让它落成 click；只有真正原地点击才由 View.performClick 打开时钟。
+                        boolean wasDrag = dragged;
+                        dragged = false;
+                        return wasDrag;
+                    case MotionEvent.ACTION_CANCEL:
+                        dragged = false;
+                        dismissRequested = false;
+                        return false;
+                    default:
+                        return false;
+                }
+            }
+        });
+        tapTarget.setVisibility(View.GONE);
+        tapTarget.setTranslationZ(1002f);
+        FrameLayout.LayoutParams tapLp = new FrameLayout.LayoutParams(
+                GlassClockView.layoutWidth(), GlassClockView.layoutHeight());
+        tapLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        tapLp.topMargin = OVERLAY_TOP_PX;
+        ((ViewGroup) snapshotHost).addView(tapTarget, tapLp);
+        s.clockTapTarget = tapTarget;
         GlassClockView big = new GlassClockView(source.getContext());
         big.setClockText(source.getText());
         // 根层的其它通知/面板子视图可能带 elevation；抬高层级确保玻璃大钟始终盖在通知卡片上方，
@@ -565,6 +692,18 @@ public final class NotificationLargeClockHook {
         if (target != null && target.getTranslationY() != s.headerBaseY) {
             target.setTranslationY(s.headerBaseY);
         }
+    }
+
+    /**
+     * 透明点击目标挂在原生通知页内部，只有开关开启且玻璃实时层已完整显示时才 VISIBLE；
+     * 其余时刻立即 GONE，绝不在收起、锁屏或控制中心磁贴上留下热区。
+     */
+    private static void syncClockTapTarget(Saved s, boolean ready) {
+        View target = s.clockTapTarget;
+        if (target == null) return;
+        int visibility = ready && clockTapEnabled(target.getContext())
+                ? View.VISIBLE : View.GONE;
+        if (target.getVisibility() != visibility) target.setVisibility(visibility);
     }
 
     /**
@@ -778,6 +917,9 @@ public final class NotificationLargeClockHook {
         if (big.getAlpha() != drawAlpha) big.setAlpha(drawAlpha);
         if (source.getAlpha() != 0f) source.setAlpha(0f);
         if (source.getVisibility() != View.INVISIBLE) source.setVisibility(View.INVISIBLE);
+        boolean clockTapReady = drawAlpha >= 0.99f && visibleWeight >= 0.99f
+                && glassPresence >= 0.99f;
+        syncClockTapTarget(s, clockTapReady);
         if (!controlCenterMasking) {
             syncHeaderMotion(source, s);
             syncScrollerMotion(s, layoutWeight);
@@ -1148,6 +1290,10 @@ public final class NotificationLargeClockHook {
             ((ViewGroup) s.overlayLayer.getParent()).removeView(s.overlayLayer);
         }
         s.overlayLayer = null;
+        if (s.clockTapTarget != null && s.clockTapTarget.getParent() instanceof ViewGroup) {
+            ((ViewGroup) s.clockTapTarget.getParent()).removeView(s.clockTapTarget);
+        }
+        s.clockTapTarget = null;
         if (s.snapshotView != null && s.snapshotView.getParent() instanceof ViewGroup) {
             ((ViewGroup) s.snapshotView.getParent()).removeView(s.snapshotView);
         }
@@ -1263,6 +1409,7 @@ public final class NotificationLargeClockHook {
         final float alpha;
         GlassClockView overlay;
         FrameLayout overlayLayer;
+        View clockTapTarget;
         ImageView snapshotView;
         View snapshotHost;
         Object nativeHorizontalAnimation;

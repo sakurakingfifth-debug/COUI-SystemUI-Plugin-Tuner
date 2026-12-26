@@ -1142,6 +1142,9 @@ internal fun ControlCentreSection() {
     val largeClockToggle = remember {
         PrefToggleState(Prefs.getInt(ctx, com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_LARGE_CLOCK, 0) != 0)
     }
+    val clockTapToggle = remember {
+        PrefToggleState(Prefs.getInt(ctx, com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_LARGE_CLOCK_OPEN_CLOCK, 0) != 0)
+    }
     Column {
         PuiGroup(title = null) {
             PuiSwitchRow(
@@ -1209,8 +1212,26 @@ internal fun ControlCentreSection() {
                         if (largeClockToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
                     }
                 },
-                showDivider = false,
+                showDivider = true,
                 enabled = true
+            )
+            PuiSwitchRow(
+                icon = null,
+                title = stringResource(R.string.lbl_cc_clock_click),
+                subtitle = stringResource(R.string.sub_cc_clock_click),
+                checked = clockTapToggle.checked,
+                onChange = { want ->
+                    val token = clockTapToggle.request(want)
+                    Prefs.putGlobalAsync(
+                        ctx,
+                        com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_LARGE_CLOCK_OPEN_CLOCK,
+                        if (want) 1 else 0
+                    ) { r ->
+                        if (clockTapToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                    }
+                },
+                showDivider = false,
+                enabled = largeClockToggle.checked
             )
         }
 
