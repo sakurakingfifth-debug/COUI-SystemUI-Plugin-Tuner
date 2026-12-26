@@ -1474,6 +1474,9 @@ internal fun DesktopSection() {
     val ctx = LocalContext.current
     val appCtx = ctx.applicationContext
     val onToggle = remember { PrefToggleState(Prefs.getBool(ctx, "fct_desktop_on", false)) }
+    val iconAlignToggle = remember {
+        PrefToggleState(Prefs.getBool(ctx, Const.K_DESKTOP_ICON_ALIGN, false))
+    }
     var num by remember { mutableIntStateOf(Prefs.getInt(ctx, "fct_desktop_num", 3)) }
 
     Column {
@@ -1508,6 +1511,22 @@ internal fun DesktopSection() {
                 Prefs.putGlobalAsync(ctx, "fct_desktop_num", it)
             }
         }
-
+        Spacer(Modifier.height(20.dp))
+        PuiGroup(title = null) {
+            PuiSwitchRow(
+                icon = null,
+                vector = com.panl.pui.PuiKanban,
+                title = stringResource(R.string.desktop_icon_align),
+                subtitle = stringResource(R.string.desktop_icon_align_sub),
+                checked = iconAlignToggle.checked,
+                onChange = { want ->
+                    val token = iconAlignToggle.request(want)
+                    Prefs.putGlobalAsync(ctx, Const.K_DESKTOP_ICON_ALIGN, if (want) 1 else 0) { r ->
+                        if (iconAlignToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                    }
+                },
+                showDivider = false
+            )
+        }
     }
 }

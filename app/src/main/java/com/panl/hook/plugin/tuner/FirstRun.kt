@@ -24,6 +24,7 @@ object FirstRun {
         "backstyle_pill_blur_on",
         "backstyle_pill_sidebar",
         "fct_desktop_on",
+        Const.K_DESKTOP_ICON_ALIGN,
         "fct_pop_camera",
         "fct_pop_gallery",
         "fct_cc_enabled",

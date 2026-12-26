@@ -14,6 +14,8 @@ public final class Const {
     public static final String K_BACK_CAPSULE = "fct_back_capsule";
     /** 相机大师模式的调色盘入口（实验）：1 = 显示，0 = 关闭；默认关闭。 */
     public static final String K_CAMERA_PALETTE = "fct_camera_palette_entry";
+    /** 有字桌面大图标/文件夹对齐：缺失或0保持原厂；只由用户在系统桌面设置页手动开启。 */
+    public static final String K_DESKTOP_ICON_ALIGN = "fct_desktop_icon_align";
     /**
      * 旧芯片专场：两个开关都只在用户首次手动开启时写入 1，之后才记住 0/1。
      * 缺失或读取失败一律按 0 处理；不要加入 FirstRun 的默认关闭列表。
