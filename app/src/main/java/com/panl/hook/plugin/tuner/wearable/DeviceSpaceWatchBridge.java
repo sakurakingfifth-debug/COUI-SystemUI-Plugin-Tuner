@@ -296,7 +296,9 @@ public final class DeviceSpaceWatchBridge {
                 try { mac = d.getAddress(); } catch (Throwable ignored) {}
                 if (mac == null || !isOplusWearableName(name)) continue;
                 log("matched bonded wearable name=" + name);
-                out.add(buildCard(name.trim(), mac.toUpperCase(Locale.ROOT), now));
+                int battery = systemBatteryLevel(d);
+                log("card battery for " + name + " = " + battery);
+                out.add(buildCard(name.trim(), mac.toUpperCase(Locale.ROOT), now, battery));
             }
         } catch (SecurityException e) {
             log("Bluetooth permission unavailable: " + e.getMessage());
@@ -308,14 +310,22 @@ public final class DeviceSpaceWatchBridge {
 
     /**
      * 克隆设备空间原生通用蓝牙卡片（EBadgeProvider 返回的 DeviceModel JSON）的字段集合，
-     * 仅改为 WATCH 类型及该手表的名称/MAC/哈希ID。不填电池百分比，避免把其他来源读数
-     * 伪装成实时电量；连接/通知/表盘操作仍由 OHealth 原厂入口负责。
+     * 仅改为 WATCH 类型及该手表的名称/MAC/哈希ID；有真实系统电量时按原生 BatteryInfo
+     * 填入，无读数时留空不估算。连接/通知/表盘操作仍由 OHealth 原厂入口负责。
      */
-    private static JSONObject buildCard(String name, String mac, long now) throws Exception {
+    private static JSONObject buildCard(String name, String mac, long now, int batteryLevel) throws Exception {
         String id = md5Hex("fct-intl-watch:" + mac);
         JSONObject j = new JSONObject();
         j.put("autoSwitch", false);
-        j.put("mBatteryInfoList", new JSONArray());
+        JSONArray batteryInfo = new JSONArray();
+        if (batteryLevel >= 0 && batteryLevel <= 100) {
+            // 与设备空间原生 DeviceModel 相同的 BatteryInfo 结构；SINGLE 表示手表整体电量。
+            // 电量来自系统 BluetoothDevice.getBatteryLevel()（OHealth/系统蓝牙维护的真实值）。
+            // 该读取在本机 ColorOS 上不返回充电状态，因此不伪造充电图标，charge=false。
+            batteryInfo.put(new JSONObject().put("batteryType", "SINGLE")
+                    .put("charge", false).put("value", batteryLevel));
+        }
+        j.put("mBatteryInfoList", batteryInfo);
         j.put("cardStyle", 0);
         j.put("connectProtocol", 2);
         JSONObject conn = new JSONObject();
@@ -355,7 +365,9 @@ public final class DeviceSpaceWatchBridge {
         action.put("mMenuName", "");
         j.put("mActionMenuList", new JSONArray().put(action));
         j.put("mAuthority", E_BADGE_URI);
-        j.put("mBatteryList", new JSONArray());
+        // 原生旧字段布局：可显示设备为 [0]，真正的数值由 mBatteryInfoList 的 value 提供。
+        j.put("mBatteryList", batteryLevel >= 0 && batteryLevel <= 100
+                ? new JSONArray().put(0) : new JSONArray());
         j.put("mConnectState", "CONNECTED");
         j.put("mConnectTime", 0);
         j.put("mDeviceIcon", 0);
@@ -373,6 +385,19 @@ public final class DeviceSpaceWatchBridge {
         j.put("versionCode", 1);
         j.put("videoUrl", "");
         return j;
+    }
+
+    /** 读取系统蓝牙缓存的真实设备电量；不发起连接、不干扰 OHealth 的配对/数据通道。 */
+    private static int systemBatteryLevel(BluetoothDevice device) {
+        try {
+            Method gbl = BluetoothDevice.class.getDeclaredMethod("getBatteryLevel");
+            gbl.setAccessible(true);
+            Object value = gbl.invoke(device);
+            return value instanceof Integer ? (Integer) value : -1;
+        } catch (Throwable t) {
+            log("system battery level unavailable: " + t);
+            return -1;
+        }
     }
 
     private static String md5Hex(String s) throws Exception {
