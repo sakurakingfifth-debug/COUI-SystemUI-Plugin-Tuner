@@ -2,7 +2,6 @@ package com.panl.hook.plugin.tuner.wearable;
 
 import android.app.Activity;
 import android.app.Dialog;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
@@ -10,14 +9,13 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
 import android.graphics.Paint;
-import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Looper;
@@ -90,8 +88,12 @@ public final class WearableDetailSheet {
             FrameLayout root = new FrameLayout(activity);
             root.setBackgroundColor(Color.TRANSPARENT);
             root.setOnClickListener(v -> dialog.dismiss());
+            // Dialog 的内容坐标从状态栏下方开始；补上状态栏高度，使面板可见上沿落在
+            // 与原生详情相同的屏幕 y（本机 674px），而不是被状态栏整体推低。
+            int sheetHeight = Math.round(599.3f * activity.getResources().getDisplayMetrics().density)
+                    + statusBarHeight(activity);
             root.addView(content, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+                    ViewGroup.LayoutParams.MATCH_PARENT, sheetHeight, Gravity.BOTTOM));
             dialog.setContentView(root, new ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             dialog.setOnDismissListener(d -> { if (sDialog == d) sDialog = null; });
@@ -215,6 +217,10 @@ public final class WearableDetailSheet {
     private static View buildContent(Activity activity, Context ctx, Context module, String title,
                                      Bitmap watch, int battery, Dialog dialog) {
         final float d = ctx.getResources().getDisplayMetrics().density;
+        // 原生设备详情使用 OPPO Sans 4.0；模块已携带其可变字体，按原生字重实例化。
+        Typeface regular = oppoSans(module, 400);
+        Typeface semibold = oppoSans(module, 600);
+        Typeface bold = oppoSans(module, 700);
         LinearLayout sheet = new LinearLayout(ctx);
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setGravity(Gravity.TOP);
@@ -226,7 +232,9 @@ public final class WearableDetailSheet {
         bg.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
         sheet.setBackground(bg);
         sheet.setClipToOutline(true);
-        sheet.setPadding(dp(d, 16), dp(d, 16), dp(d, 16), dp(d, 112));
+        sheet.setPadding(dp(d, 16), dp(d, 16), dp(d, 16), dp(d, 83));
+        // 与同机原生底部详情同高：底边固定在屏幕底部，面板上沿落在约 193dp。
+        sheet.setMinimumHeight(dp(d, 599.3f));
 
         // 顶部：原生同款左侧“关闭”药丸与右侧圆形更多按钮。
         FrameLayout header = new FrameLayout(ctx);
@@ -234,8 +242,8 @@ public final class WearableDetailSheet {
         TextView close = new TextView(ctx);
         close.setText("关闭");
         close.setTextColor(INK);
-        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21);
-        close.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        close.setTypeface(bold);
         close.setGravity(Gravity.CENTER);
         close.setIncludeFontPadding(false);
         close.setBackground(rippleButton(d, 24, 0xFFFAFAFA));
@@ -263,15 +271,16 @@ public final class WearableDetailSheet {
         TextView name = new TextView(ctx);
         name.setText(title);
         name.setTextColor(INK);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32);
-        name.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        name.setLetterSpacing(-0.025f);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        name.setTypeface(bold);
+        name.setGravity(Gravity.CENTER_VERTICAL);
         name.setIncludeFontPadding(false);
         name.setMaxLines(1);
+        name.setMaxWidth(dp(d, 331f));
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nameLp.topMargin = dp(d, 21);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 37.45f));
+        nameLp.topMargin = dp(d, 22);
         sheet.addView(name, nameLp);
 
         // 电量与连接状态：真实系统蓝牙读数。
@@ -281,16 +290,16 @@ public final class WearableDetailSheet {
         if (battery >= 0 && battery <= 100) {
             BatteryGlyph glyph = new BatteryGlyph(ctx, battery);
             glyph.setContentDescription("手表电量 " + battery + "%");
-            info.addView(glyph, new LinearLayout.LayoutParams(dp(d, 26), dp(d, 18)));
+            info.addView(glyph, new LinearLayout.LayoutParams(dp(d, 16), dp(d, 11)));
             TextView level = new TextView(ctx);
             level.setText(battery + "%");
             level.setTextColor(INK);
-            level.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
-            level.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            level.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            level.setTypeface(bold);
             level.setIncludeFontPadding(false);
             LinearLayout.LayoutParams levelLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            levelLp.leftMargin = dp(d, 6);
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 18.5f));
+            levelLp.leftMargin = dp(d, 3);
             info.addView(level, levelLp);
             View divider = new View(ctx);
             divider.setBackgroundColor(0xFFB7B7B7);
@@ -310,13 +319,15 @@ public final class WearableDetailSheet {
         TextView status = new TextView(ctx);
         status.setText("已连接");
         status.setTextColor(INK);
-        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
-        status.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        status.setTypeface(bold);
         status.setIncludeFontPadding(false);
-        info.addView(status);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        info.addView(status, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 18.5f)));
         LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        infoLp.topMargin = dp(d, 6);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 18.5f));
+        infoLp.topMargin = dp(d, 1.7f);
         infoLp.leftMargin = dp(d, 2);
         sheet.addView(info, infoLp);
 
@@ -326,19 +337,20 @@ public final class WearableDetailSheet {
         art.setScaleType(ImageView.ScaleType.FIT_CENTER);
         art.setContentDescription(title + " 产品图");
         LinearLayout.LayoutParams artLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 216));
-        artLp.topMargin = dp(d, 4);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 225));
+        artLp.topMargin = dp(d, 1);
         sheet.addView(art, artLp);
 
         // 下方白色设置入口：卡片自身只展开面板，用户主动点这里才进入 OHealth。
         TextView group = new TextView(ctx);
         group.setText("通用设置");
         group.setTextColor(0xFF6B6B6B);
-        group.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        group.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        group.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        group.setTypeface(bold);
         group.setIncludeFontPadding(false);
+        group.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams groupLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 16.3f));
         groupLp.topMargin = dp(d, 12);
         groupLp.leftMargin = dp(d, 16);
         sheet.addView(group, groupLp);
@@ -346,51 +358,73 @@ public final class WearableDetailSheet {
         LinearLayout action = new LinearLayout(ctx);
         action.setOrientation(LinearLayout.HORIZONTAL);
         action.setGravity(Gravity.CENTER_VERTICAL);
-        action.setPadding(dp(d, 16), dp(d, 16), dp(d, 16), dp(d, 16));
-        action.setBackground(rippleButton(d, 27, CARD_BG));
+        action.setBackground(insetRippleCard(d, 20, CARD_BG, 16));
+        // setBackground 会把内缩背景的 16dp padding 写回 View；随后覆盖为原生文字内边距。
+        action.setPadding(dp(d, 32), 0, dp(d, 20), 0);
         action.setClickable(true);
         action.setFocusable(true);
         action.setContentDescription("手表设置，管理表盘、通知与健康数据，在 OHealth 中打开");
         action.setOnClickListener(v -> openOHealth(activity, dialog));
         LinearLayout texts = new LinearLayout(ctx);
         texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setGravity(Gravity.CENTER_VERTICAL);
         TextView actionTitle = new TextView(ctx);
         actionTitle.setText("手表设置");
         actionTitle.setTextColor(INK);
-        actionTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23);
-        actionTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        actionTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        actionTitle.setTypeface(bold);
         actionTitle.setIncludeFontPadding(false);
-        texts.addView(actionTitle);
+        actionTitle.setGravity(Gravity.CENTER_VERTICAL);
+        texts.addView(actionTitle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 21.7f)));
         TextView actionSub = new TextView(ctx);
         actionSub.setText("管理表盘、通知与健康数据");
         actionSub.setTextColor(SECONDARY);
-        actionSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        actionSub.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        actionSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.6f);
+        actionSub.setTypeface(semibold);
         actionSub.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(d, 6);
-        texts.addView(actionSub, subLp);
-        action.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        actionSub.setGravity(Gravity.CENTER_VERTICAL);
+        texts.addView(actionSub, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 17.7f)));
+        action.addView(texts, new LinearLayout.LayoutParams(0, dp(d, 39.45f), 1f));
         ChevronView chevron = new ChevronView(ctx);
         chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         action.addView(chevron, new LinearLayout.LayoutParams(dp(d, 22), dp(d, 32)));
         LinearLayout.LayoutParams actionLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        actionLp.topMargin = dp(d, 11);
+        actionLp.topMargin = dp(d, 8);
+        actionLp.height = dp(d, 63.45f);
+        // 原生整行点击区从屏幕左缘到右缘；抵消面板统一的 16dp 横向内容留白。
+        actionLp.leftMargin = -dp(d, 16);
+        actionLp.rightMargin = -dp(d, 16);
         sheet.addView(action, actionLp);
 
         TextView footnote = new TextView(ctx);
         footnote.setText("手表连接与健康数据由 OHealth 管理");
         footnote.setTextColor(0xFF808080);
-        footnote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        footnote.setGravity(Gravity.CENTER);
+        footnote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        footnote.setTypeface(regular);
         footnote.setIncludeFontPadding(false);
+        footnote.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        footLp.topMargin = dp(d, 17);
+        footLp.topMargin = dp(d, 30);
         sheet.addView(footnote, footLp);
+        // 显式底部留白撑起面板总高，使上沿固定在同机原生详情的 y=674px。
+        View bottomSpace = new View(ctx);
+        bottomSpace.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        sheet.addView(bottomSpace, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 41)));
         return sheet;
+    }
+
+    private static int statusBarHeight(Context context) {
+        try {
+            int id = context.getResources().getIdentifier("status_bar_height", "dimen", "android");
+            return id > 0 ? context.getResources().getDimensionPixelSize(id) : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
     }
 
     private static void openOHealth(Activity activity, Dialog dialog) {
@@ -403,6 +437,22 @@ public final class WearableDetailSheet {
         }
     }
 
+    private static Typeface oppoSans(Context module, int weight) {
+        try {
+            Typeface.Builder builder = new Typeface.Builder(
+                    module.getAssets(), "fonts/oppo_sans_4_0_vf.ttf");
+            builder.setWeight(weight);
+            // 可变字体必须显式指定 wght 轴；仅 setWeight 在本机只返回默认 Regular 字形。
+            builder.setFontVariationSettings("'wght' " + weight);
+            builder.setItalic(false);
+            return builder.build();
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "OPPO Sans weight " + weight + " failed: " + t);
+            return Typeface.create("sans-serif",
+                    weight >= 600 ? Typeface.BOLD : Typeface.NORMAL);
+        }
+    }
+
     private static Drawable rippleButton(float d, float radiusDp, int color) {
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
@@ -410,6 +460,16 @@ public final class WearableDetailSheet {
         float r = dp(d, radiusDp);
         bg.setCornerRadius(r);
         return new RippleDrawable(ColorStateList.valueOf(0x24111111), bg, null);
+    }
+
+    /** 原生尺寸的整行可点击卡片：点击区铺满屏幕宽，白色胶囊背景左右各内缩 16dp。 */
+    private static Drawable insetRippleCard(float d, float radiusDp, int color, float insetDp) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setColor(color);
+        bg.setCornerRadius(dp(d, radiusDp));
+        InsetDrawable inset = new InsetDrawable(bg, dp(d, insetDp), 0, dp(d, insetDp), 0);
+        return new RippleDrawable(ColorStateList.valueOf(0x24111111), inset, null);
     }
 
     private static Drawable ovalButton(float d, int color) {
@@ -420,10 +480,6 @@ public final class WearableDetailSheet {
     }
 
     private static int dp(float density, float value) {
-        return Math.round(value * density);
-    }
-
-    private static int sp(float density, float value) {
         return Math.round(value * density);
     }
 
@@ -440,8 +496,8 @@ public final class WearableDetailSheet {
             float d = getResources().getDisplayMetrics().density;
             float cx = getWidth() / 2f;
             float cy = getHeight() / 2f;
-            float radius = dp(d, 2.25f);
-            float gap = dp(d, 6.3f);
+            float radius = dp(d, 1.75f);
+            float gap = dp(d, 7.1f);
             canvas.drawCircle(cx, cy - gap, radius, paint);
             canvas.drawCircle(cx, cy, radius, paint);
             canvas.drawCircle(cx, cy + gap, radius, paint);
@@ -466,28 +522,28 @@ public final class WearableDetailSheet {
             float d = getResources().getDisplayMetrics().density;
             float w = getWidth();
             float h = getHeight();
-            float stroke = dp(d, 2.0f);
-            float capW = dp(d, 2.4f);
-            float right = w - capW - dp(d, 1.2f);
+            float stroke = dp(d, 1.5f);
+            float capW = dp(d, 1.8f);
+            float right = w - capW - dp(d, 0.7f);
             // 右侧电极帽。
-            cap.set(right + dp(d, 1.0f), h * 0.34f, w, h * 0.66f);
+            cap.set(right + dp(d, 0.7f), h * 0.34f, w, h * 0.66f);
             paint.setStyle(Paint.Style.FILL);
-            canvas.drawRoundRect(cap, dp(d, 1.0f), dp(d, 1.0f), paint);
+            canvas.drawRoundRect(cap, dp(d, 0.7f), dp(d, 0.7f), paint);
             // 电池轮廓。
             body.set(stroke / 2f, stroke / 2f, right, h - stroke / 2f);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(stroke);
-            float radius = dp(d, 5.2f);
+            float radius = dp(d, 2.6f);
             canvas.drawRoundRect(body, radius, radius, paint);
             // 内部真实电量填充。
-            float innerLeft = stroke + dp(d, 2.7f);
-            float innerRight = right - stroke - dp(d, 2.7f);
-            float innerTop = stroke + dp(d, 2.7f);
-            float innerBottom = h - stroke - dp(d, 2.7f);
+            float innerLeft = stroke + dp(d, 1.9f);
+            float innerRight = right - stroke - dp(d, 1.9f);
+            float innerTop = stroke + dp(d, 1.9f);
+            float innerBottom = h - stroke - dp(d, 1.9f);
             paint.setStyle(Paint.Style.FILL);
             if (level > 0) {
                 fill.set(innerLeft, innerTop, innerLeft + (innerRight - innerLeft) * level / 100f, innerBottom);
-                canvas.drawRoundRect(fill, dp(d, 1.4f), dp(d, 1.4f), paint);
+                canvas.drawRoundRect(fill, dp(d, 1.2f), dp(d, 1.2f), paint);
             }
         }
     }
