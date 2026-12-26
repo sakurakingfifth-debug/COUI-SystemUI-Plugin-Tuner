@@ -45,6 +45,8 @@ public final class GlassClockView extends FrameLayout {
     private static final String LIVE_SHADER_ASSET = "clock_glass/clock_live_backdrop.agsl";
     private static final int VIEW_W = 1052;
     private static final int VIEW_H = 900;
+    /** 节点最多横移到屏幕边缘，剩余位移交给着色器；这样 RenderEffect 始终完整位于屏内。 */
+    private final int mHorizontalTravelLimit;
     private static final int[] DIGIT_X = {58, 267, 476, 557, 766};
     private static final int[] DIGIT_WIDTH = {227, 227, 99, 227, 227};
     private static final int DIGIT_Y = 182;
@@ -62,6 +64,9 @@ public final class GlassClockView extends FrameLayout {
      * 完全由原生视图正常绘制，保持锐利；大号玻璃数字实际笔画从局部 y≈190 才开始，不受影响。
      */
     private static final int LIVE_GLYPH_CLIP_TOP = 120;
+    /** 横滑时仅保留字形实际占据的窄矩形，避免不透明背景填充遮挡正在进入的相邻页面。 */
+    private static final int LIVE_GLYPH_CLIP_LEFT = 24;
+    private static final int LIVE_GLYPH_CLIP_RIGHT = 1028;
 
     private static volatile boolean sInitialized;
     private static volatile RuntimeShader sLiveShader;
@@ -81,11 +86,15 @@ public final class GlassClockView extends FrameLayout {
      */
     private float mGlyphScale = 1f;
     private boolean mBackdropActive;
+    private boolean mHorizontalLive;
+    private float mAppliedHorizontalOffset = Float.NaN;
     /** 通知栏下拉/收起时主动逐帧推进；完全收起后只保留一次预热绘制，不再空转 GPU。 */
     private boolean mLiveInvalidation = true;
 
     public GlassClockView(Context context) {
         super(context);
+        int screenWidth = context.getResources().getDisplayMetrics().widthPixels;
+        mHorizontalTravelLimit = Math.max(0, (Math.max(VIEW_W, screenWidth) - VIEW_W) / 2);
         setWillNotDraw(false);
         setClipChildren(false);
         setClipToPadding(false);
@@ -112,6 +121,7 @@ public final class GlassClockView extends FrameLayout {
 
     public static int layoutWidth() { return VIEW_W; }
     public static int layoutHeight() { return VIEW_H; }
+    public int horizontalTravelLimit() { return mHorizontalTravelLimit; }
 
     /** 由通知栏动画状态控制是否逐帧刷新实时 backdrop。 */
     public void setLiveInvalidation(boolean enabled) {
@@ -129,6 +139,47 @@ public final class GlassClockView extends FrameLayout {
         if (!mBackdropActive || getWidth() <= 0) return;
         rebuildGlyphMasks("resume");
         postInvalidateOnAnimation();
+    }
+
+    /** 是否可用同一实时 backdrop 节点在屏幕内平移字形，替代冻结的透明位图。 */
+    public boolean supportsHorizontalLiveMotion() {
+        return mBackdropActive && sLiveShader != null;
+    }
+
+    /**
+     * 横滑时节点最多平移到屏幕边缘，超出部分通过着色器字形坐标继续移动。RenderEffect
+     * 始终完整位于屏内，颜色和折射样本也仍按字形当前所在的屏幕位置读取实时 backdrop。
+     */
+    public void setHorizontalLiveMotion(boolean active, float offsetX) {
+        RuntimeShader shader = sLiveShader;
+        if (!mBackdropActive || shader == null) return;
+        if (Float.isNaN(offsetX) || Float.isInfinite(offsetX)) offsetX = 0f;
+        boolean modeChanged = mHorizontalLive != active;
+        mHorizontalLive = active;
+        float applied = active ? offsetX : 0f;
+        boolean offsetChanged = Float.isNaN(mAppliedHorizontalOffset)
+                || Math.abs(applied - mAppliedHorizontalOffset) > 0.5f;
+        if (offsetChanged) {
+            mAppliedHorizontalOffset = applied;
+            shader.setFloatUniform("u_LiveHorizontalOffset", applied);
+            try {
+                // RuntimeShader.setFloatUniform 后，RenderThread 中已绑定的RenderEffect不会主动
+                // 重新获取新坐标；重新创建并绑定效果才会在下一帧按新的字形位置采样实时背景。
+                RenderEffect fresh = createLiveBackdropEffect(shader);
+                if (setBackdropEffect(this, fresh)) sLiveEffect = fresh;
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + " live horizontal effect update failed: " + t);
+            }
+        }
+        if (modeChanged || offsetChanged) {
+            int dx = Math.round(applied);
+            setClipBounds(active
+                    ? new Rect(LIVE_GLYPH_CLIP_LEFT + dx, LIVE_GLYPH_CLIP_TOP,
+                            LIVE_GLYPH_CLIP_RIGHT + dx, VIEW_H)
+                    : new Rect(0, LIVE_GLYPH_CLIP_TOP, VIEW_W, VIEW_H));
+        }
+        postInvalidateOnAnimation();
+        if (!active && mGlyphMasksDirty && getWidth() > 0) rebuildGlyphMasks("minute");
     }
 
     /** 缩放实时玻璃字形本身；0表示不绘制任何字形，仍保留节点的预热帧。 */
@@ -152,14 +203,13 @@ public final class GlassClockView extends FrameLayout {
         }
         if (changed) {
             mGlyphMasksDirty = true;
-            if (mBackdropActive && getWidth() > 0) rebuildGlyphMasks("minute");
+            if (mBackdropActive && !mHorizontalLive && getWidth() > 0) rebuildGlyphMasks("minute");
         }
     }
 
     /**
-     * 把稳定态窗口快照裁成仅含玻璃字形的透明位图：像素颜色保留 RenderThread 已合成的玻璃结果，
-     * alpha 使用当前字形模板覆盖率，字形外的旧背景全部去掉。横滑时标准ImageView带着它平移，
-     * 不会出现实时RenderEffect节点越界冻结，也不会拖动一块不透明的矩形底图。
+     * 兼容回退：把稳定态窗口快照裁成仅含玻璃字形的透明位图，供实时横滑不可用时由普通
+     * ImageView承载。其颜色是抓取瞬间的静态结果，正常路径已改用实时着色器内位移。
      */
     public void applyGlyphAlpha(Bitmap snapshot) {
         Bitmap mask = mGlyphMask;
@@ -209,6 +259,7 @@ public final class GlassClockView extends FrameLayout {
             setLinearFilter(placeholderShader);
             live.setInputShader("u_ClockTex", placeholderShader);
             live.setInputShader("u_BlurClockTex", placeholderShader);
+            live.setFloatUniform("u_LiveHorizontalOffset", 0f);
             RenderEffect liveEffect = createLiveBackdropEffect(live);
             sLiveShader = live;
             sLiveEffect = liveEffect;
@@ -435,6 +486,12 @@ public final class GlassClockView extends FrameLayout {
         }
         mBackdropActive = false;
         if (live) {
+            RuntimeShader shader = sLiveShader;
+            if (shader != null) {
+                mHorizontalLive = false;
+                mAppliedHorizontalOffset = 0f;
+                shader.setFloatUniform("u_LiveHorizontalOffset", 0f);
+            }
             mBackdropActive = setBackdropEffect(this, sLiveEffect);
             if (mBackdropActive) {
                 setClipBounds(new Rect(0, LIVE_GLYPH_CLIP_TOP, VIEW_W, VIEW_H));
@@ -450,6 +507,8 @@ public final class GlassClockView extends FrameLayout {
             setClipBounds(null);
             mBackdropActive = false;
         }
+        mHorizontalLive = false;
+        mAppliedHorizontalOffset = Float.NaN;
         super.onDetachedFromWindow();
     }
 }

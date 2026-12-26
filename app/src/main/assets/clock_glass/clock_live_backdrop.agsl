@@ -5,6 +5,10 @@ uniform shader u_BlurClockTex;
 uniform shader u_ClockTex;
 uniform shader u_LiveBackdrop;
 
+// 51.80 horizontal live motion: residual glyph displacement inside the still-visible RenderNode.
+// Colour lookups add this offset back, so they always use the glyph's current screen position.
+uniform float u_LiveHorizontalOffset;
+
 uniform float2 u_resolution;
 uniform float2 u_ScreenResolution;
 
@@ -163,11 +167,15 @@ float sampleSDF(float2 fragCoord) {
     return u_BlurClockTex.eval(fragCoord).a;
 }
 
+float2 liveSceneCoord(float2 designCoord) {
+    return designCoord + float2(u_LiveHorizontalOffset, 0.0);
+}
+
 float3 sampleFromWallpaper(float2 fragCoord) {
     // Dynamic backdrop behind the notification sheet is dimmed and softened by the system
     // scrim. Recover a vivid low-frequency colour field on the GPU before the original
     // liquid-glass blend; every displayed frame still reads the current live scene.
-    float3 c = clamp(float4(u_LiveBackdrop.eval(fragCoord)).rgb, 0.0, 1.0);
+    float3 c = clamp(float4(u_LiveBackdrop.eval(liveSceneCoord(fragCoord))).rgb, 0.0, 1.0);
     float l = dot(c, LUM_COEFF);
     c = mix(float3(l), c, 2.08);
     c = pow(max(c, float3(0.0)), float3(0.78));
@@ -517,7 +525,7 @@ float4 composeWithInnerShadow(
 // Live backdrop fill: outside glyph coverage this opaque area replaces the raw backdrop
 // snapshot that RenderNode exposes inside the view bounds, using the same live scene.
 float3 liveBackdropFill(float2 fragCoord) {
-    float3 c = float3(u_LiveBackdrop.eval(fragCoord).rgb);
+    float3 c = float3(u_LiveBackdrop.eval(liveSceneCoord(fragCoord)).rgb);
     return clamp(c, 0.0, 1.0);
 }
 
@@ -526,12 +534,16 @@ half4 liveOpaque(half4 premultipliedGlass, float2 fragCoord) {
     return half4(premultipliedGlass.rgb + bg * (1.0 - premultipliedGlass.a), 1.0);
 }
 
-half4 main(float2 fragCoord) {
+half4 liveFill(float2 fragCoord) {
+    return half4(liveBackdropFill(fragCoord), 1.0);
+}
+
+half4 glassMain(float2 fragCoord) {
     if (u_OnlyViewContext >= 0.9999) return half4(sampleClock(fragCoord));
     if (u_ShowSDF >= 0.9999) return half4(float3(sampleSDF(fragCoord)), 1.0);
 
     float sdfAlpha = sampleSDF(fragCoord);
-    if (sdfAlpha <= 0.0001) return half4(liveBackdropFill(fragCoord), 1.0);
+    if (sdfAlpha <= 0.0001) return liveFill(fragCoord);
 
     float sdfLeft = sampleSDF(fragCoord - float2(1.0, 0.0));
     float sdfRight = sampleSDF(fragCoord + float2(1.0, 0.0));
@@ -540,7 +552,7 @@ half4 main(float2 fragCoord) {
     float2 pixelGrad = float2((sdfRight - sdfLeft) * 0.5, (sdfDown - sdfUp) * 0.5);
 
     float shadowSdfAlpha = clamp(sdfAlpha + dot(pixelGrad, -u_ShadowOffset), 0.0, 1.0);
-    if (shadowSdfAlpha <= 0.0001) return half4(liveBackdropFill(fragCoord), 1.0);
+    if (shadowSdfAlpha <= 0.0001) return liveFill(fragCoord);
 
     float4 clockColor = sampleClock(fragCoord);
     float rawAlpha = clockColor.a;
@@ -575,7 +587,7 @@ half4 main(float2 fragCoord) {
     }
 
     if (u_HasColonMix <= 0.001 && match0 + match1 + match2 + match3 < 0.5 && shadowSdfAlpha <= 0.0001) {
-        return half4(liveBackdropFill(fragCoord), 1.0);
+        return liveFill(fragCoord);
     }
 
     float isFallback = max(matchColon, 1.0 - min(1.0, match0 + match1 + match2 + match3));
@@ -628,4 +640,15 @@ half4 main(float2 fragCoord) {
     float digitEffectWeight = min(abs(currentBlendMode - 1.0), 1.0);
     
     return liveOpaque(composeWithInnerShadow(finalColor, rawAlpha, shadowSdfAlpha, digitEffectWeight), fragCoord);
+}
+
+half4 main(float2 viewportCoord) {
+    float2 designCoord = viewportCoord - float2(u_LiveHorizontalOffset, 0.0);
+    if (designCoord.x < 0.0 || designCoord.y < 0.0
+            || designCoord.x >= u_resolution.x || designCoord.y >= u_resolution.y) {
+        // Backdrop RenderEffect exposes raw scene where shader alpha is zero. Always replace the
+        // complete on-screen node rectangle with the live, blurred scene while the node is shifted.
+        return half4(liveBackdropFill(designCoord), 1.0);
+    }
+    return glassMain(designCoord);
 }

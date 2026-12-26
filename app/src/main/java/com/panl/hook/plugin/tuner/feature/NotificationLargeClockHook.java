@@ -630,6 +630,8 @@ public final class NotificationLargeClockHook {
                 && ControlCentreModule.isControlCenterMaskingNotification();
         boolean horizontalMove = Math.abs(panelDx) > 0.5f && !controlCenterMasking;
         boolean snapshotShowing = false;
+        boolean liveHorizontalSupported = big.supportsHorizontalLiveMotion();
+        boolean liveHorizontalShowing = false;
         // 横向手势中源时钟保持展开；开始纵向收回时让出，恢复原有玻璃淡出/回落。
         boolean withdrawNow = s.retreating && progress < previousProgress - 0.001f
                 && progress < 0.985f && !horizontalMove;
@@ -641,6 +643,31 @@ public final class NotificationLargeClockHook {
         if (s.snapshotWasActive && s.snapshotView != null) {
             if (withdrawNow) {
                 discardHorizontalSnapshot(s);
+            } else if (liveHorizontalSupported) {
+                // 实时节点先平移到屏幕边缘，剩余位移由着色器内字形坐标继续承载；节点始终
+                // 完整留在屏内，着色器按字形当前屏幕像素读取实时背景，因此全程持续动态取色。
+                // 原PixelCopy快照保留作旧系统/异常时的兼容回退，不再参与正常显示。
+                if (horizontalMove || controlCenterVisible) {
+                    s.snapshotHoldUntil = now + SNAPSHOT_HANDOFF_MS;
+                }
+                Boolean liveNativeRunning = notificationAnimationRunning(s);
+                liveHorizontalShowing = horizontalMove || controlCenterVisible
+                        || (liveNativeRunning != null ? liveNativeRunning.booleanValue()
+                        : now < s.snapshotHoldUntil);
+                if (liveHorizontalShowing) {
+                    float liveContentTx = notificationContentTranslationX(s);
+                    float liveDx = panelDx + liveContentTx;
+                    float travelLimit = big.horizontalTravelLimit();
+                    float nodeTx = Math.max(-travelLimit, Math.min(travelLimit, liveDx));
+                    big.setTranslationX(nodeTx);
+                    big.setHorizontalLiveMotion(true, liveDx - nodeTx);
+                    if (s.snapshotView.getVisibility() != View.GONE) {
+                        s.snapshotView.setVisibility(View.GONE);
+                    }
+                } else {
+                    releaseHorizontalSnapshot(s, now);
+                    big.setTranslationX(0f);
+                }
             } else if (s.horizontalSnapshot != null) {
                 // getter提前归零或控制中心页已占满时仍保持快照。真正落稳由 COUI
                 // 动画的 isRunning 决定；只有原生状态不可读取时才使用定时兜底。
@@ -730,13 +757,15 @@ public final class NotificationLargeClockHook {
         float scale = verticalScale;
         float visibleWeight = (controlCenterMasking || horizontalRetire >= 0.999f)
                 ? 0f : overlayWeight;
-        if (snapshotShowing || (s.snapshotWasActive && s.horizontalSnapshot == null)) {
+        boolean liveHorizontalOwned = s.snapshotWasActive && liveHorizontalSupported && liveHorizontalShowing;
+        if (snapshotShowing || (s.snapshotWasActive && s.horizontalSnapshot == null
+                && !liveHorizontalSupported)) {
             visibleWeight = 0f;
         }
-        boolean liveSuppressed = visibleWeight <= 0f || snapshotShowing;
+        boolean liveSuppressed = snapshotShowing || (!liveHorizontalOwned && visibleWeight <= 0f);
         if (liveSuppressed) {
             s.liveLayerSuspended = true;
-        } else if (s.liveLayerSuspended) {
+        } else if (s.liveLayerSuspended && !liveHorizontalOwned) {
             s.liveLayerSuspended = false;
             s.liveResumedAt = now;
             big.refreshLiveBackdrop();
@@ -789,7 +818,7 @@ public final class NotificationLargeClockHook {
         }
     }
 
-    /** 稳定态抓取实时玻璃节点已合成到窗口的实际画面；仅供横向翻页的短时平移使用。 */
+    /** 兼容回退：仅当实时横滑不可用时，抓取稳定态画面作为横向翻页的透明字形快照。 */
     private static void requestHorizontalSnapshot(final Saved s, final String clockText) {
         if (s.snapshotCapturePending || SystemClock.uptimeMillis() < s.snapshotRetryAt
                 || s.snapshotWasActive || s.overlay == null) return;
@@ -949,6 +978,10 @@ public final class NotificationLargeClockHook {
         s.snapshotHoldUntil = 0L;
         s.missingHandoffSince = 0L;
         s.snapshotCacheUntil = now + SNAPSHOT_REUSE_MS;
+        if (s.overlay != null) {
+            s.overlay.setHorizontalLiveMotion(false, 0f);
+            s.overlay.setTranslationX(0f);
+        }
         if (s.snapshotView != null) {
             s.snapshotView.setVisibility(View.GONE);
         }
@@ -961,6 +994,10 @@ public final class NotificationLargeClockHook {
         s.missingHandoffSince = 0L;
         s.snapshotCacheUntil = Long.MAX_VALUE;
         s.snapshotClockText = null;
+        if (s.overlay != null) {
+            s.overlay.setHorizontalLiveMotion(false, 0f);
+            s.overlay.setTranslationX(0f);
+        }
         if (s.snapshotView != null) {
             s.snapshotView.setVisibility(View.GONE);
             s.snapshotView.setImageDrawable(null);
