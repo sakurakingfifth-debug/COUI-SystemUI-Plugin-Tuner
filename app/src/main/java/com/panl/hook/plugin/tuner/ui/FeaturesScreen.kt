@@ -1281,12 +1281,6 @@ internal fun ControlCentreSection() {
                     value
                 )
             }
-            Text(
-                stringResource(R.string.sub_cc_swipe_more_range),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
-            )
         }
 
     }
