@@ -159,7 +159,7 @@ internal fun FeatureCompletionSection() {
             PuiSwitchRow(
                 icon = null,
                 title = "识别国际版 OHealth 穿戴设备",
-                subtitle = "让设备空间显示已与手机配对的一加、OPPO、realme 手表或手环；请在 LSPosed 勾选设备空间，开启后重新打开设备空间。",
+                subtitle = "让设备空间显示已与手机配对的一加、OPPO、realme 手表或手环。",
                 checked = watchBridge.checked,
                 onChange = { want ->
                     val token = watchBridge.request(want)
