@@ -1114,6 +1114,8 @@ internal fun scopeAppLabel(pkg: String): String = when (pkg) {
     "com.oplus.wallpapers" -> "壁纸"
     "com.oplus.uxdesign" -> "壁纸与个性化"
     "com.heytap.market" -> "软件商店"
+    "com.heytap.mydevices" -> "设备空间"
+    "com.heytap.health.international" -> "健康（OHealth）"
     else -> pkg
 }
 

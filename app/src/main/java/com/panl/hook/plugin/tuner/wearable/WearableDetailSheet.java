@@ -11,6 +11,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -22,6 +23,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -33,6 +35,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.util.List;
 import java.util.Map;
 
 import de.robv.android.xposed.XposedBridge;
@@ -83,6 +86,7 @@ public final class WearableDetailSheet {
                 return false;
             }
             if (sDialog != null) {
+                WatchFaceCardBridge.setListener(null);
                 try { sDialog.dismiss(); } catch (Throwable ignored) {}
                 sDialog = null;
             }
@@ -107,7 +111,10 @@ public final class WearableDetailSheet {
             invokeOptional(dialog, "setDraggable", false);
             invokeOptional(dialog, "setCanPullUp", false);
             dialog.setOnDismissListener(d -> {
-                if (sDialog == d) sDialog = null;
+                if (sDialog == d) {
+                    sDialog = null;
+                    WatchFaceCardBridge.setListener(null);
+                }
                 if (onDismissed != null) {
                     try { onDismissed.run(); } catch (Throwable t) {
                         XposedBridge.log(TAG + "sheet onDismiss failed: " + t);
@@ -118,6 +125,7 @@ public final class WearableDetailSheet {
             sDialog = dialog;
             return true;
         } catch (Throwable t) {
+            WatchFaceCardBridge.setListener(null);
             XposedBridge.log(TAG + "in-place sheet failed: " + t);
             return false;
         }
@@ -364,6 +372,13 @@ public final class WearableDetailSheet {
         artLp.topMargin = dp(d, 1);
         sheet.addView(art, artLp);
 
+        // “我的表盘”：直接复用 OHealth 已同步的真实预览图，点击即通过其原厂 BLE 通道切换。
+        WatchFacesPanel faces = new WatchFacesPanel(activity, ctx, dialog, d, bold, semibold, art, watch);
+        LinearLayout.LayoutParams facesLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        facesLp.topMargin = dp(d, 10);
+        sheet.addView(faces.root, facesLp);
+
         // 下方白色设置入口：卡片自身只展开面板，用户主动点这里才进入 OHealth。
         TextView group = new TextView(ctx);
         group.setText("通用设置");
@@ -526,6 +541,227 @@ public final class WearableDetailSheet {
 
     private static int dp(float density, float value) {
         return Math.round(value * density);
+    }
+
+    private static final class WatchFacesPanel {
+        private final Context ctx;
+        private final Activity activity;
+        private final Dialog dialog;
+        private final float d;
+        private final ImageView art;
+        private final Bitmap baseWatch;
+        private Bitmap composedFrom;
+        private final LinearLayout root;
+        private final LinearLayout row;
+        private final HorizontalScrollView scroller;
+        private final TextView placeholder;
+        private final TextView link;
+
+        WatchFacesPanel(Activity activity, Context ctx, Dialog dialog, float d,
+                        Typeface bold, Typeface semibold, ImageView heroView, Bitmap watchRender) {
+            this.activity = activity;
+            this.ctx = ctx;
+            this.dialog = dialog;
+            this.d = d;
+            this.art = heroView;
+            this.baseWatch = watchRender;
+            root = new LinearLayout(ctx);
+            root.setOrientation(LinearLayout.VERTICAL);
+            GradientDrawable card = new GradientDrawable();
+            card.setShape(GradientDrawable.RECTANGLE);
+            card.setColor(CARD_BG);
+            card.setCornerRadius(dp(d, 20));
+            root.setBackground(card);
+            root.setPadding(dp(d, 14), dp(d, 10), dp(d, 14), dp(d, 12));
+
+            LinearLayout header = new LinearLayout(ctx);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = new TextView(ctx);
+            title.setText("我的表盘");
+            title.setTextColor(INK);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            title.setTypeface(bold);
+            title.setIncludeFontPadding(false);
+            title.setGravity(Gravity.CENTER_VERTICAL);
+            header.addView(title, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 27)));
+            View spacer = new View(ctx);
+            header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+            link = new TextView(ctx);
+            link.setText("表盘中心 ›");
+            link.setTextColor(0xFF666666);
+            link.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            link.setTypeface(semibold);
+            link.setIncludeFontPadding(false);
+            link.setGravity(Gravity.CENTER_VERTICAL);
+            link.setPadding(dp(d, 8), 0, 0, 0);
+            link.setClickable(true);
+            link.setFocusable(true);
+            header.addView(link, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 27)));
+            root.addView(header, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 27)));
+
+            scroller = new HorizontalScrollView(ctx);
+            scroller.setHorizontalScrollBarEnabled(false);
+            scroller.setVerticalScrollBarEnabled(false);
+            scroller.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+            scroller.setClipToPadding(false);
+            row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            scroller.addView(row, new HorizontalScrollView.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            LinearLayout.LayoutParams scrollerLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 66));
+            scrollerLp.topMargin = dp(d, 8);
+            root.addView(scroller, scrollerLp);
+
+            placeholder = new TextView(ctx);
+            placeholder.setTextColor(SECONDARY);
+            placeholder.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f);
+            placeholder.setTypeface(semibold);
+            placeholder.setIncludeFontPadding(false);
+            placeholder.setGravity(Gravity.CENTER_VERTICAL);
+            placeholder.setSingleLine(true);
+            placeholder.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams phLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 66));
+            phLp.topMargin = dp(d, 8);
+            root.addView(placeholder, phLp);
+
+            link.setOnClickListener(v -> {
+                if (WatchFaceCardBridge.pendingId() != null) return;
+                if (!WatchFaceCardBridge.items().isEmpty()) {
+                    WatchFaceCardBridge.openCenter(ctx);
+                    dialog.dismiss();
+                } else {
+                    openOHealth(activity, dialog);
+                }
+            });
+
+            WatchFaceCardBridge.setListener(this::render);
+            render();
+            WatchFaceCardBridge.requestRefresh(ctx);
+        }
+
+        void render() {
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                root.post(this::render);
+                return;
+            }
+            updateHero();
+            List<WatchFaceCardBridge.Item> items = WatchFaceCardBridge.items();
+            boolean loading = WatchFaceCardBridge.isLoading();
+            String pending = WatchFaceCardBridge.pendingId();
+
+            if (pending != null) {
+                link.setText("正在切换…");
+                link.setTextColor(0xFF999999);
+                link.setClickable(false);
+            } else if (items.isEmpty() && loading) {
+                link.setText("读取中…");
+                link.setTextColor(0xFF999999);
+                link.setClickable(false);
+            } else if (!items.isEmpty()) {
+                link.setText("表盘中心 ›");
+                link.setTextColor(0xFF666666);
+                link.setClickable(true);
+            } else {
+                link.setText("打开 OHealth ›");
+                link.setTextColor(0xFF666666);
+                link.setClickable(true);
+            }
+
+            if (items.isEmpty()) {
+                scroller.setVisibility(View.GONE);
+                placeholder.setVisibility(View.VISIBLE);
+                if (loading) {
+                    placeholder.setText("正在读取我的表盘…");
+                } else {
+                    String error = WatchFaceCardBridge.lastError();
+                    if (error == null || error.isEmpty()) {
+                        error = WatchFaceCardBridge.loadedOnce() ? "暂无可用表盘" : "表盘列表暂不可用";
+                    }
+                    placeholder.setText(error);
+                }
+                return;
+            }
+
+            scroller.setVisibility(View.VISIBLE);
+            placeholder.setVisibility(View.GONE);
+            row.removeAllViews();
+            for (int i = 0; i < items.size(); i++) {
+                final WatchFaceCardBridge.Item item = items.get(i);
+                boolean selected = item.current;
+                boolean switchingThis = pending != null && pending.equals(item.id);
+                FrameLayout tile = new FrameLayout(ctx);
+                GradientDrawable ring = new GradientDrawable();
+                ring.setShape(GradientDrawable.OVAL);
+                ring.setColor(Color.TRANSPARENT);
+                if (selected) {
+                    ring.setStroke(dp(d, 2), 0xFF19C15B);
+                } else if (switchingThis) {
+                    ring.setStroke(dp(d, 2), 0xFF9A9A9A);
+                }
+                tile.setBackground(ring);
+                int inset = dp(d, 3);
+                tile.setPadding(inset, inset, inset, inset);
+                ImageView face = new ImageView(ctx);
+                face.setImageBitmap(item.thumbnail);
+                face.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                tile.addView(face, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                tile.setClickable(true);
+                tile.setFocusable(true);
+                tile.setContentDescription(item.name + (selected ? "，当前表盘"
+                        : switchingThis ? "，正在切换" : "，点击切换表盘"));
+                if (!selected && pending == null) {
+                    tile.setOnClickListener(v -> WatchFaceCardBridge.switchTo(ctx, item));
+                }
+                if (switchingThis) tile.setAlpha(0.55f);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(d, 66), dp(d, 66));
+                if (i > 0) lp.leftMargin = dp(d, 8);
+                row.addView(tile, lp);
+            }
+        }
+
+        /**
+         * 大图不是固定展示默认橙色表盘：OHealth 提供的当前表盘 RGBA 预览被原尺寸缩放、
+         * 透明 Alpha 叠加到官方手表外壳渲染的屏幕区域（源图672×806，屏幕圆心336,388，
+         * 直径422）。与 OHealth 设备页切换后同步更新主图的效果一致。
+         */
+        private void updateHero() {
+            Bitmap face = WatchFaceCardBridge.currentFace();
+            if (face == composedFrom) return;
+            composedFrom = face;
+            if (face == null || baseWatch == null || art == null) {
+                if (art != null && baseWatch != null) art.setImageBitmap(baseWatch);
+                return;
+            }
+            try {
+                int bw = baseWatch.getWidth();
+                int bh = baseWatch.getHeight();
+                Bitmap composed = baseWatch.copy(Bitmap.Config.ARGB_8888, true);
+                if (composed == null) {
+                    art.setImageBitmap(baseWatch);
+                    return;
+                }
+                Canvas canvas = new Canvas(composed);
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+                float diameter = 422f * (bw / 672f);
+                float left = (bw - diameter) / 2f;
+                float top = 388f * (bh / 806f) - diameter / 2f;
+                canvas.drawBitmap(face, null,
+                        new RectF(left, top, left + diameter, top + diameter), paint);
+                art.setImageBitmap(composed);
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + "live watch hero failed: " + t);
+                art.setImageBitmap(baseWatch);
+            }
+        }
     }
 
     private static final class DotsView extends View {

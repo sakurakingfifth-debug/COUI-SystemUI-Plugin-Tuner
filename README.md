@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`52.4`（`versionCode 694`）。源码包文件名中的 `52.4` 不是构建元数据里的版本号。
+当前工程版本：`52.5`（`versionCode 695`）。源码包文件名中的 `52.5` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -23,7 +23,7 @@
 | 系统软件精简 → 软件商店 | “我的”“应用更新”“下载管理”三处推荐区独立隐藏并阻断对应推荐/广告联网；可选解除国家/地区切换限制 |
 | 杂项/设置 | DPI、导航模式、重启/重新优化、在线更新、多语言等 |
 
-主 APK 包名 `com.panl.hook.plugin.tuner`，Xposed 入口是 `com.panl.hook.plugin.tuner.MainHook`。LSPosed 推荐作用域（`res/values/arrays.xml` 的 `xposed_scope`）：系统界面 `com.android.systemui`、系统界面插件 `com.oplus.systemui.plugins`、相机 `com.oplus.camera`、相册 `com.coloros.gallery3d`、系统框架 `android`、多窗口 `com.oplus.pscanvas`、系统桌面 `com.android.launcher`、速览/负一屏 `com.coloros.assistantscreen`、软件商店 `com.heytap.market`；按实际需要勾选。
+主 APK 包名 `com.panl.hook.plugin.tuner`，Xposed 入口是 `com.panl.hook.plugin.tuner.MainHook`。LSPosed 推荐作用域（`res/values/arrays.xml` 的 `xposed_scope`）：系统界面 `com.android.systemui`、系统界面插件 `com.oplus.systemui.plugins`、相机 `com.oplus.camera`、相册 `com.coloros.gallery3d`、系统框架 `android`、多窗口 `com.oplus.pscanvas`、系统桌面 `com.android.launcher`、速览/负一屏 `com.coloros.assistantscreen`、软件商店 `com.heytap.market`、设备空间 `com.heytap.mydevices`、健康（OHealth）`com.heytap.health.international`；按实际需要勾选。其中设备空间用于识别国际版 OHealth 手表，OHealth 作用域用于把真实表盘列表和原厂表盘切换接进详情卡片。
 
 ### 系统桌面 → 有字桌面图标对齐（51.89 起）
 
@@ -55,6 +55,7 @@
 - **52.2** 面板容器改用设备空间进程自身已打包的 OPPO 原生 `com.coui.appcompat.panel.COUIBottomSheetDialog`，按原生 `COUIBottomSheetDialogFragment` 的 `DefaultBottomSheetDialog` 样式和配置启动。呼出时的底部上滑/弹簧阻尼/回弹、遮罩渐暗与背景模糊、退出时的下滑加速和遮罩恢复全部由 COUI 原生窗口实现，模块没有自绘任何动画帧或自写补间。
 - **52.3** 电量行所有元素统一到同一视觉中线：修复电量数字 TextView 的缺省顶部对齐导致 OPPO Sans 数字上浮约6px；实际墨迹中心现为系统电池图标1116.5、数字83为1116.0、分隔线1115.5、绿点1115.5、“已连接”约1116，误差不超过1px。
 - **52.4** 控制中心“设备空间”里的桥接手表圆环磁贴点击后直接浮出同一张原生 COUI 手表详情：在 SystemUI 只接管 `DevicePanel` 点击处理器中精确匹配桥接手表哈希的 WATCH 任务，不再转给会报“设备连接异常”的 ebadge；使用 MyDevices 自带的透明主题 Activity 作为纯宿主，在原有应用/桌面之上直接显示面板，不打开设备空间列表。点关闭、返回或面板外只收起面板并回到原画面；点“手表设置”才打开 OHealth。普通打开设备空间、点击其中卡片、其他设备/磁贴均保持原逻辑。
+- **52.5** 手表详情卡片内新增真实“我的表盘”横向切换区：读取 OHealth 已同步到手机的 20 个真实表盘预览和中文名称，当前表盘用绿色圆角环标记；点另一个表盘即调用 OHealth 自己的原厂表盘切换通道应用到真实手表，成功后大图同步换成所选表盘、列表选中环移动并提示“表盘已切换”。右上“表盘中心 ›”直接进入 OHealth 原生表盘中心。此功能需要同时在 LSPosed 勾选 `健康（OHealth）`，模块已把它加入推荐作用域；未启用时卡片会显示明确提示，不影响其他功能。
 - 开关关闭、未找到匹配设备或非通用蓝牙提供者查询时完全放行原结果。`com.heytap.mydevices` 已加入 `res/values/arrays.xml` 的 `xposed_scope` 推荐应用列表，并更新模块内说明；LSPosed 已勾选的其他作用域不受影响。
 
 ### 系统软件精简 → 软件商店
@@ -287,6 +288,11 @@ $env:TMP = $env:TEMP
 - **52.4 透明宿主与生命周期**：该 Activity 原本用于设备类型选择，但主题 `AppNoTitleTheme.transparent.SelectDeviceType` 是原生透明窗口。模块只对带一次性 extra 的实例跳过它自己的 `onCreate`、`onResume`、`onDestroy`，改用 `MethodHandles.findSpecial`（invokespecial 语义）调用父类生命周期，避免普通反射虚分派再次回到被 Hook 子类；没有设备类型选择页或设备空间列表被绘制。`onResume` 时立即从 Activity 的 Intent 移除 extra 并按 ID 重新读取真实名称/电量，随后仍在同一个进程、同一个 `WearableDetailSheet` 中实例化 OHealth 外已有验证的 `COUIBottomSheetDialog`。它只作为底部浮层，背后的原桌面/应用保持可见并随原生遮罩/背景模糊变暗；退出动画结束后关闭透明宿主并回到原画面。普通打开设备类型选择、设备空间、设备空间卡片或蓝牙面板均无此 extra，不受影响；非 WATCH 磁贴根本不触发蓝牙扫描。
 - **52.4 实机验证**：先在桌面上方打开控制中心，点击坐标 `(249,1630)` 的手表圆环。日志确认 SystemUI 识别出桥接手表哈希、启动透明宿主，MyDevices 在约 0.25 秒内完成原生面板显示；没有出现 ebadge 的 `DeviceDetailsActivity`、错误提示、`DeviceCardHomeActivity` 或“10个设备”列表。实机控件树只有“关闭 / OnePlus Watch 3 / 原生电量83 / 已连接 / 通用设置 / 手表设置”等与原面板一致的元素，没有设备空间列表节点。录屏逐帧确认两种状态：①直接覆盖在模糊变暗的原桌面上，背后仍是桌面时钟和壁纸；②点击关闭后面板下滑并回到原桌面，再打开控制中心点手表仍在原桌面上方直接弹层，呼出段约0.50秒，与52.2复用的原生 COUI 动效一致。隐藏的透明宿主窗口焦点在 MyDevices，面板关闭后立即回到 Launcher，无残留宿主。
 - **52.4 去掉第二层圆角背景**：透明宿主让原生 COUI 面板的半透明磨砂背景完整显露后，视觉上发现面板上沿多了一圈灰色圆角层。根因是 `buildContent` 的根 `LinearLayout` 仍自绘了52.0时的 `GradientDrawable`（`#F0F0F0`、顶部圆角27dp、`clipToOutline=true`），它位于原生 `COUIBottomSheetDialog` 自己的面板背景之内，顶部留出了一段原生底色。52.4 删除内层背景与裁剪，背景、圆角、顶部拖拽把手区域完全交给原生；最终实机画面只有一层原生磨砂背景，不再有双边缘或灰色夹层。字体、字号、坐标、原生电池、电量83、文案、点击、原生呼出/退出动效均未改动。实测关闭按钮、点击面板外、返回键三种关闭方式均以原生退出动效回到原桌面，透明宿主立即销毁；普通打开设备空间仍显示完整的“10 个设备”列表且不会自动弹层，点击其中手表卡片及返回设备空间也保持原行为。
+
+- **52.5 把真实表盘切换放进卡片**：用户提供 OHealth 设备页截图，圈出“我的表盘”缩略图轮播和“表盘中心”，要求把表盘切换也放进原生手表详情卡片。排查确认 OHealth 主进程的 `DeviceWatchFaceItem` 使用 `WatchFaceAdapter` 展示真实表盘；OHealth 本地 `files/WatchFace/<设备>/previews` 已存有全部 20 张 466×466 RGBA 预览，运行时数据管理器 `BaseWatchFaceBean` 还提供每张表盘的 `wfUnique`、中文名、`styleIndex` 和 `isCurrent`。因此模块新增 `WatchFaceCardBridge`，在 OHealth 主进程（仅主进程，不注入 `:transport` 等）和 MyDevices `:cards` 进程之间通过本模块的显式包名广播传递真实数据，不下载任何线上表盘、不复制或伪造 OHealth 的账号/蓝牙协议。
+- **52.5 卡片界面与交互**：`WearableDetailSheet` 在现有手表大图下方、通用设置上方加入白色圆角“我的表盘”区，保留已经校准的原生磨砂背景、标题、电量、手表图和设置入口；面板随内容向上加高，但仍低于状态栏、全部位于屏内。横向 `HorizontalScrollView` 显示真实圆形预览，当前表盘有绿色细环，其他项可横向滑动和点击；服务端返回的 180px JPEG 缩略图总负载约 247 KB，单次广播在 Binder 限制内。未启用 OHealth 作用域时显示“表盘服务未连接，请启用 OHealth 作用域”，读取期间显示“正在读取我的表盘…”，不会留下空窗口。OHealth 作用域已在 `res/values/arrays.xml` 推荐列表与模块“优化作用域”中文名称中补充为“健康（OHealth）”；启用后重启 OHealth 即可，以后由 OHealth 常驻主进程的桥接接收器响应。
+- **52.5 真切换与大图同步**：点击非当前缩略图后，MyDevices 只向 OHealth 发送该表盘 ID；OHealth 主进程先确认该 ID 属于当前真实表盘集合，再订阅原厂 `com.oplus.aiunit.vision.mop.w(wfUnique, styleIndex)` 返回的 Observable。该调用就是 OHealth 原生 `WatchFaceStyleChangePresenter.e0()` 的按钮路径，由 OHealth 自己组 `WfBaseEventMessage`、发送给真实手表并处理后端回调；模块不直接操作 GATT/蓝牙，不修改 OHealth 数据库。成功回调后返回所选表盘的原始 RGBA PNG，卡片大图用透明 Alpha 合成进官方手表外壳渲染中的屏幕区域（672×806 源图的屏幕圆心约336,388、直径422px），与 OHealth 设备页切换后的主图保持一致；同时选中环移动并 Toast“表盘已切换”。失败/超时则保留原表盘并提示确认手表已连接。
+- **52.5 实机验证**：OHealth 主进程日志确认桥接在 `Application.attach` 注册接收器、挂接 `WatchFaceAdapter`；从控制中心打开卡片后收到 `list reply count=20 current=1 hero=83889`，界面显示 20 个真实表盘中的可横滑预览和当前绿色选中环。实机在卡片点选红色运动表盘 `d66a97ceff374140beb319370659933e`：OHealth 原厂回调 `native apply callback ... ok=true`，MyDevices 收到成功及新主图，卡片大图立即由橙色默认表盘变成红色运动表盘，绿色环移到第二项并显示“表盘已切换”；同时 OHealth 自己的设备页也更新为该红色表盘并显示相同的切换成功提示，证明是原厂真实切换而不只是模块换图。随后通过同一桥接恢复原始橙色表盘 `1733ee475be34d71c821a6284ee743c8`，回调同样成功；最终重新打开卡片确认当前选中项为原始橙色表盘，设备停在桌面。横向滑动表盘带后正确露出后续真实表盘（如臻墨格调、剪辑时间、宇宙虹吸等），未误触切换；另实机点击卡片右上“表盘中心 ›”成功进入 OHealth 原生 `WatchFaceHomeActivity`。普通设备空间入口、卡片点击、透明宿主直接浮层及单层原生背景保持正常。
 
 ## 已知限制
 

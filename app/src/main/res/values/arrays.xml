@@ -26,5 +26,7 @@
         <item>com.heytap.market</item>
         <!-- 设备空间：识别国际版 OHealth 已配对的欧加手表/手环 -->
         <item>com.heytap.mydevices</item>
+        <!-- 表盘切换：从 OHealth 读取真实表盘并通过原厂通道应用 -->
+        <item>com.heytap.health.international</item>
     </string-array>
 </resources>

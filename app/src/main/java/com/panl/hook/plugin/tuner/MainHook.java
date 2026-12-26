@@ -94,6 +94,13 @@ public class MainHook implements IXposedHookLoadPackage {
             com.panl.hook.plugin.tuner.wearable.DeviceSpaceWatchBridge.install(lp.classLoader);
             return;
         }
+        // OHealth：为手表详情卡片提供真实的“我的表盘”列表和原厂切换通道。
+        if ("com.heytap.health.international".equals(lp.packageName)) {
+            if (lp.processName == null || !lp.processName.contains(":")) {
+                com.panl.hook.plugin.tuner.wearable.WatchFaceCardBridge.installOHealth(lp.classLoader);
+            }
+            return;
+        }
         // POP 实况照片（来自 X10PM-POP）：相机 / 相册两个进程
         if (com.revo.livephoto6s.hook.HookConfig.PKG_CAMERA.equals(lp.packageName)
                 || com.revo.livephoto6s.hook.HookConfig.PKG_GALLERY.equals(lp.packageName)) {
