@@ -50,6 +50,8 @@ import de.robv.android.xposed.XposedBridge;
 public final class DeviceSpaceWatchBridge {
     private static final String TAG = "[FCT-WatchBridge] ";
     private static final String E_BADGE_URI = "com.oplus.ebadge.WatchProvider";
+    /** 自定义图标资源标记；由 DeviceIconConverter.q 钩子映射到模块内真实手表外观图。 */
+    private static final int WATCH_ICON_ID = 0x7f0f4242;
     private static boolean sInstalled;
     private static final AtomicInteger sLogs = new AtomicInteger();
 
@@ -114,8 +116,8 @@ public final class DeviceSpaceWatchBridge {
             } else log("ContentProviderClient.query not found");
             // 设备空间 UI 实际点击入口（R8 名 aa.a10，源码名 QuickAppCardUiActionImpl）：
             // jumpDeviceDetail 把请求交给设备的 IDeviceController，桥接手表会交给没有
-            // OHealth 会话的 ebadge 控制器。仅在 ID 等于桥接手表时直接打开 OHealth
-            // 原生设备页并返回该 API 约定的空 Bundle，不再调用 ebadge。
+            // OHealth 会话的 ebadge 控制器。仅在 ID 等于桥接手表时留在设备空间，弹出
+            // 原生样式底部详情面板；用户只在面板内主动点“手表设置”才进入 OHealth。
             try {
                 Class<?> quick = Class.forName("aa.a10", false, cl);
                 int quickHooks = 0;
@@ -136,13 +138,20 @@ public final class DeviceSpaceWatchBridge {
                                             if (app instanceof Context) ctx = (Context) app;
                                         }
                                         if (ctx == null) { log("click OHealth: context unavailable"); return; }
-                                        Intent open = oHealthDeviceIntent();
-                                        ctx.startActivity(open);
+                                        int level = batteryLevelOf(watch);
+                                        boolean shown = WearableDetailSheet.show(ctx,
+                                                watch.optString("mDeviceName"), level);
                                         param.setResult(new Bundle());
-                                        log("click routed directly to OHealth id=" + clickedId);
+                                        if (!shown) {
+                                            // 面板异常时保持旧版可用路径，避免点击无响应。
+                                            ctx.startActivity(oHealthDeviceIntent());
+                                            log("in-place sheet unavailable; fallback OHealth id=" + clickedId);
+                                        } else {
+                                            log("click opened in-place watch sheet id=" + clickedId + " battery=" + level);
+                                        }
                                         return;
                                     }
-                                } catch (Throwable t) { log("click OHealth failed: " + t); }
+                                } catch (Throwable t) { log("click watch sheet failed: " + t); }
                             }
                         });
                         quickHooks++;
@@ -150,6 +159,35 @@ public final class DeviceSpaceWatchBridge {
                 }
                 log("hooked quick-card jumpDeviceDetail=" + quickHooks);
             } catch (Throwable t) { log("quick-card hook unavailable: " + t); }
+            // 卡片图片：设备空间用 DeviceIconConverter.q(资源ID,提供者包,文件) 从提供者
+            // APK 提取图标。桥接卡片写入专用资源标记，仅在该标记出现时把模块 assets 中
+            // 由 OHealth 真实手表页面提取的产品外观交给原生图标缓存，不替换其他设备图标。
+            try {
+                Class<?> iconConverter = Class.forName(
+                        "com.heytap.mydevices.core.converter.product.DeviceIconConverter", false, cl);
+                int iconHooks = 0;
+                for (Method cm : iconConverter.getDeclaredMethods()) {
+                    Class<?>[] cp = cm.getParameterTypes();
+                    if (cm.getName().equals("q") && cp.length == 3 && cp[0] == int.class
+                            && cp[1] == String.class && cp[2] == java.io.File.class) {
+                        XposedBridge.hookMethod(cm, new XC_MethodHook() {
+                            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                                int iconId = (Integer) param.args[0];
+                                if (iconId != WATCH_ICON_ID) return;
+                                try {
+                                    java.io.File dest = (java.io.File) param.args[2];
+                                    boolean ok = WearableDetailSheet.writeWatchArt(AppCtx.current(), dest);
+                                    param.setResult(ok);
+                                    log("watch card art hooked id=" + iconId + " ok=" + ok
+                                            + " provider=" + param.args[1]);
+                                } catch (Throwable t) { log("watch card art hook failed: " + t); }
+                            }
+                        });
+                        iconHooks++;
+                    }
+                }
+                log("hooked watch card artwork converter=" + iconHooks);
+            } catch (Throwable t) { log("watch artwork hook unavailable: " + t); }
             Class<?> query = Class.forName("aa.zo", false, cl);
             boolean all = false;
             boolean one = false;
@@ -249,13 +287,21 @@ public final class DeviceSpaceWatchBridge {
         }
     }
 
-    private static Intent oHealthDeviceIntent() {
+    static Intent oHealthDeviceIntent() {
         Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(
                 "healthap://app/path=100?extra_launch_type=7&tab=3"));
         open.setComponent(new ComponentName("com.heytap.health.international",
                 "com.heytap.health.router.RouterActivity"));
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         return open;
+    }
+
+    private static int batteryLevelOf(JSONObject card) {
+        try {
+            JSONArray list = card.optJSONArray("mBatteryInfoList");
+            if (list != null && list.length() > 0) return list.getJSONObject(0).optInt("value", -1);
+        } catch (Throwable ignored) {}
+        return -1;
     }
 
     /** 欧加系穿戴的蓝牙名称（不依赖地区/账号），排除手机、耳机、配件。 */
@@ -370,7 +416,7 @@ public final class DeviceSpaceWatchBridge {
                 ? new JSONArray().put(0) : new JSONArray());
         j.put("mConnectState", "CONNECTED");
         j.put("mConnectTime", 0);
-        j.put("mDeviceIcon", 0);
+        j.put("mDeviceIcon", WATCH_ICON_ID);
         j.put("mIsSupportAudioConnect", false);
         j.put("mIsSupportMultiConnect", false);
         j.put("mPriority", 0);

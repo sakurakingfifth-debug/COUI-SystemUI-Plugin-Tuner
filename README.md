@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`51.98`（`versionCode 688`）。源码包文件名中的 `51.98` 不是构建元数据里的版本号。
+当前工程版本：`51.99`（`versionCode 689`）。源码包文件名中的 `51.99` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -47,8 +47,9 @@
 
 - ColorOS 17 的 `com.heytap.mydevices` 是 domesticRelease：只扫描大陆版 `com.heytap.health` 的 `oplus.devicecards.provider`；国际版 `com.heytap.health.international`（OHealth）不含该 provider/协议。因此非大陆版的一加/OPPO/realme 手表/手环即使在 OHealth 已配对并在线，设备空间也不会出现卡片。实机确认了列表9个设备、OHealth 显示已连接 OnePlus Watch3，而设备空间默认查询不到。
 - 51.92 的 `DeviceSpaceWatchBridge` 在设备空间进程内挂接其通用蓝牙设备提供者的读取出口。仅在开关开启时，用 Android 标准 `BluetoothAdapter.getBondedDevices()` 找出**蓝牙已配对且名称属于一加/OPPO/realme 的 Watch/Band/手表/手环**，按原生 `DeviceModel` JSON 格式追加 `WATCH` 卡片；ID取该 MAC 的稳定哈希，名称/MAC 来自真实已配设备，不修改 OHealth、不伪造配对、不改云端或健康数据。健康数据不填造；通知、表盘、固件、运动健康数据仍由原版 OHealth 管理。
-- 51.95 起实际注入点是框架必经的 `ContentProviderClient.query` 返回 Cursor；51.96 将卡片型号映射为设备空间白名单中的 `OWW242`。**51.97** 修复卡片点击：设备空间的 `QuickAppCardUiActionImpl`（R8 名 `aa.a10`）会把点击交给 ebadge 的 `IDeviceController`，而桥接卡片没有 ebadge 会话。现在仅当点击 ID 等于桥接手表的稳定哈希时，在该入口直接打开国际版 OHealth 的 `RouterActivity` 设备页（`healthap://app/path=100?extra_launch_type=7&tab=3`），并返回原接口约定的空 Bundle；其他原生设备点击不受影响。实机点击设备空间首行 OnePlus Watch 卡片后，前台从 `com.heytap.mydevices` 切到 `com.heytap.health.international` 设备页，显示真实连接模式、电量、表盘、通知等入口。
+- 51.95 起实际注入点是框架必经的 `ContentProviderClient.query` 返回 Cursor；51.96 将卡片型号映射为设备空间白名单中的 `OWW242`。**51.97** 修复卡片点击：设备空间的 `QuickAppCardUiActionImpl`（R8 名 `aa.a10`）会把点击交给 ebadge 的 `IDeviceController`，而桥接卡片没有 ebadge 会话；仅当点击 ID 等于桥接手表的稳定哈希时才接管，并返回原接口约定的空 Bundle，其他原生设备点击不受影响。**51.99** 进一步把接管后的行为改为留在设备空间弹出底部详情面板，只有用户点面板内“手表设置”才打开国际版 OHealth 的 `RouterActivity` 设备页（`healthap://app/path=100?extra_launch_type=7&tab=3`）。
 - **51.98** 起卡片显示真实电量：从系统 `BluetoothDevice.getBatteryLevel()` 读取该已配对手表由蓝牙/OHealth 维护的电量缓存，按原生 `mBatteryInfoList` 的 `BatteryInfo { batteryType: SINGLE, value, charge }` 填入；无有效读数时留空，不估算。当前系统只公开电量值、未提供该手表的充电标志，因此不伪造充电状态；重新打开/重新查询设备空间时刷新读数。
+- **51.99** 起详情面板与真实外观图：`WearableDetailSheet` 在设备空间当前 Activity 上显示与原生耳机详情一致语言的底部面板（20% 遮罩、浅色圆角面板、顶部关闭与更多按钮、粗体产品名、真实电量与连接状态、真实手表外观、白色“手表设置”入口）；点关闭、返回、面板外空白处均只收起面板。设备空间原本按 `DeviceModel.mDeviceIcon` 从提供者 APK 提取图标，桥接卡片写入专用资源标记后，仅对该标记通过原生 `DeviceIconConverter.q` 缓存流程提供模块 assets 中从本机 OHealth 设备页提取的 OnePlus Watch 3 透明底真实外观；不修改其他设备图标。
 - 开关关闭、未找到匹配设备或非通用蓝牙提供者查询时完全放行原结果。`com.heytap.mydevices` 已加入 `res/values/arrays.xml` 的 `xposed_scope` 推荐应用列表，并更新模块内说明；LSPosed 已勾选的其他作用域不受影响。
 
 ### 系统软件精简 → 软件商店
@@ -266,6 +267,8 @@ $env:TMP = $env:TEMP
 - **51.97 修复手表卡片点击仍提示设备连接异常**：用户反馈仍不可用，实机点击复现发现 51.96 的 deepLinks 动作没有被主列表点击使用。日志显示 `QuickAppCardUiActionImpl: Jumped to device detail: 5c**a93c`，随后启动的是 `com.oplus.ebadge/...DeviceDetailsActivity`，而该页面属于原生 OPPO Bubble，没有国际版手表会话，很快关闭并提示异常。排查还确认 Activity 启动发生在厂商设备控制器内部，普通 `ContextWrapper`、`Activity`、`ContextImpl` 启动钩子均未命中。51.97 在 `aa.a10.jumpDeviceDetail(String)` 的实际点击入口识别桥接 deviceId，仅对桥接手表直接启动国际版 `RouterActivity` 的设备页深链，并返回原接口的空 Bundle，不再进入 ebadge。最终包实机冷启设备空间、点击首行 OnePlus Watch 卡片：日志出现 `click routed directly to OHealth id=5c55…`，无 `DeviceDetailsActivity` 启动，前台和截图均为 `com.heytap.health.international/...MainActivity` 的真实 OnePlus Watch 3 设备页（真实模式/电量/表盘/通知入口），不是设备空间首页或异常弹窗。测试开关保持开启。
 
 - **51.98 设备空间手表卡片显示真实电量**：用户截图反馈卡片只有名称和“已连接”，不显示手表电量。原桥接把 `mBatteryInfoList`/`mBatteryList` 留空。排查系统缓存确认 `BluetoothDevice.getBatteryLevel()` 实机返回 **84**，与 OHealth 设备页同一时刻的 **84%** 一致，且读取不会新建连接或干扰 OHealth。51.98 按原生 ebadge 卡片结构写入 `mBatteryInfoList=[{"batteryType":"SINGLE","charge":false,"value":84}]`（无有效值时保持空列表，不填估算值），保留旧的 `mBatteryList=[0]` 布局，并在每次扫描/查询时读取最新系统缓存。实机重新打开设备空间，首行 OnePlus Watch 卡片名称下方实际显示电池图标与 **84**，不再是“已连接”；同时回归点击可正常进入 OHealth，页面显示同一电量 84%。测试开关保持开启。
+
+- **51.99 手表卡片改用原生样式底部详情并显示真实产品图**：用户反馈卡片点开不应直接跳 OHealth，而应像原生 OPPO Enco Clip2 一样在原页面弹出底部详情，同时卡片一直显示通用蓝色占位图。设备空间原生 `mDeviceIcon=0` 会回退 `icon_default_device`（蓝白矩形）；改为专用 `mDeviceIcon` 标记并在原生 `DeviceIconConverter.q` 资源提取处提供模块内透明底 OnePlus Watch 3 外观图，设备空间自己的缓存与卡片/面板加载流程继续生效，未覆写其他设备图片。点击桥接手表 ID 时由 `WearableDetailSheet` 在当前 MyDevices Activity 上显示底部面板：真实电量 84%、已连接、真实外观、关闭/更多按钮和“手表设置”入口；面板内“手表设置”或右上更多按钮才打开 OHealth。实机验证：卡片已显示真实手表外观与84；点卡片后焦点仍是 `com.heytap.mydevices`，面板节点包含“关闭”“OnePlus Watch 3”“84%”“已连接”“手表设置”；面板关闭按钮与外部空白点击均只收起面板并停留在设备空间；再次打开后点“手表设置”成功进入 OHealth 的真实手表页，无致命异常或 WindowLeaked 日志。最终面板主要控件坐标与同机原生 Enco 参考面板对齐。
 
 ## 已知限制
 
