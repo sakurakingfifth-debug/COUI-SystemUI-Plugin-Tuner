@@ -209,6 +209,7 @@ public final class ControlCentreModule extends Module {
                         Object self = param.thisObject;
                         Object frameValue = frameField.get(self);
                         if (!(frameValue instanceof View frame)) return;
+                        trackDetailVisibility(frame);
                         if (!adjustableTilesEnabled(frame)) return;
                         android.view.ViewGroup.LayoutParams raw = frame.getLayoutParams();
                         if (!(raw instanceof android.widget.LinearLayout.LayoutParams lp)) return;
@@ -325,6 +326,39 @@ public final class ControlCentreModule extends Module {
     }
 
     private static final WeakHashMap<View, Boolean> sDetailSizeWatchers = new WeakHashMap<>();
+    /** 当前可能承载磁贴二级页的视图；是否正在显示以其真实附着/可见状态为准，不依赖固定时长。 */
+    private static final WeakHashMap<View, Boolean> sDetailVisibilityCandidates = new WeakHashMap<>();
+    private static volatile boolean sLastReportedDetailVisible;
+
+    private static void trackDetailVisibility(View candidate) {
+        if (candidate == null) return;
+        synchronized (sDetailVisibilityCandidates) {
+            sDetailVisibilityCandidates.put(candidate, Boolean.TRUE);
+        }
+    }
+
+    /**
+     * 是否有任意磁贴二级页正在显示。ColorOS 17 的蓝牙、WLAN、互传等使用 ViewDialog，
+     * 其余旧式磁贴详情走 OplusQSDetail；两个入口的容器视图都会登记到这里。只读取视图树
+     * 的真实可见性，详情打开动画第一帧即生效，关闭/移除后立即解除，不用固定延时猜测。
+     */
+    public static boolean isDetailPageVisible() {
+        boolean visible = false;
+        synchronized (sDetailVisibilityCandidates) {
+            for (View candidate : sDetailVisibilityCandidates.keySet()) {
+                if (candidate != null && candidate.isAttachedToWindow() && candidate.isShown()
+                        && candidate.getWindowVisibility() == View.VISIBLE) {
+                    visible = true;
+                    break;
+                }
+            }
+        }
+        if (visible != sLastReportedDetailVisible) {
+            sLastReportedDetailVisible = visible;
+            XposedBridge.log("[ControlCentreGrid] tile detail visible=" + visible);
+        }
+        return visible;
+    }
 
     /**
      * ColorOS 17 的蓝牙/WLAN/热点使用新的 ViewDialog：detail_container是普通LinearLayout，
@@ -334,6 +368,7 @@ public final class ControlCentreModule extends Module {
      */
     private static void watchViewDialogContent(View observed) {
         if (observed == null) return;
+        trackDetailVisibility(observed);
         synchronized (sDetailSizeWatchers) {
             if (sDetailSizeWatchers.containsKey(observed)) return;
             sDetailSizeWatchers.put(observed, Boolean.TRUE);

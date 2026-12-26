@@ -413,7 +413,8 @@ public final class NotificationLargeClockHook {
         // 但在横向分页手势中两页同时可见，叠层仍需保留在原位由滑入页自然遮盖，绝不能退回小钟。
         boolean controlCenterMasking = ControlCentreModule.isControlCenterVisible()
                 && ControlCentreModule.isControlCenterMaskingNotification();
-        if (!controlCenterMasking) {
+        boolean detailShowing = ControlCentreModule.isDetailPageVisible();
+        if (!controlCenterMasking && !detailShowing) {
             syncNotificationSettingsButton(source, s);
             syncLayoutShifts(source, s);
         }
@@ -771,6 +772,11 @@ public final class NotificationLargeClockHook {
         boolean controlCenterVisible = ControlCentreModule.isControlCenterVisible();
         boolean controlCenterMasking = controlCenterVisible
                 && ControlCentreModule.isControlCenterMaskingNotification();
+        // 任意磁贴二级页都会把原生磁贴网格隐藏，此时 ControlCenterVisible 会变 false，
+        // 但根窗口仍在屏幕上。必须单独以详情页的真实可见性挂起大时钟，否则它会重新出现
+        // 并盖在蓝牙/WLAN/互传等详情内容上；关闭详情返回磁贴页后仍由上面两项决定显隐。
+        boolean detailShowing = ControlCentreModule.isDetailPageVisible();
+        boolean overlaySuppressed = controlCenterMasking || detailShowing;
         boolean horizontalMove = Math.abs(panelDx) > 0.5f && !controlCenterMasking;
         boolean snapshotShowing = false;
         boolean liveHorizontalSupported = big.supportsHorizontalLiveMotion();
@@ -903,7 +909,7 @@ public final class NotificationLargeClockHook {
             if (s.overlayLayer.getScaleY() != verticalGlyph) s.overlayLayer.setScaleY(verticalGlyph);
         }
         float scale = verticalScale;
-        float visibleWeight = (controlCenterMasking || horizontalRetire >= 0.999f)
+        float visibleWeight = (overlaySuppressed || horizontalRetire >= 0.999f)
                 ? 0f : overlayWeight;
         boolean liveHorizontalOwned = s.snapshotWasActive && liveHorizontalSupported && liveHorizontalShowing;
         if (snapshotShowing || (s.snapshotWasActive && s.horizontalSnapshot == null
@@ -929,15 +935,15 @@ public final class NotificationLargeClockHook {
         boolean clockTapReady = drawAlpha >= 0.99f && visibleWeight >= 0.99f
                 && glassPresence >= 0.99f;
         syncClockTapTarget(s, clockTapReady);
-        if (!controlCenterMasking) {
+        if (!overlaySuppressed) {
             syncHeaderMotion(source, s);
             syncScrollerMotion(s, layoutWeight);
         }
-        boolean fallbackRecovering = !horizontalMove && !controlCenterMasking
+        boolean fallbackRecovering = !horizontalMove && !overlaySuppressed
                 && !s.horizontalActive && s.horizontalExit > 0f;
-        boolean animating = visibleWeight > 0f || (progress > 0f && s.reveal < 1f)
-                || fallbackRecovering;
-        boolean verticalAnimating = s.reveal >= 1f && s.clockGrow > 0f
+        boolean animating = !detailShowing && (visibleWeight > 0f || (progress > 0f && s.reveal < 1f)
+                || fallbackRecovering);
+        boolean verticalAnimating = !detailShowing && s.reveal >= 1f && s.clockGrow > 0f
                 && (s.clockGrow < 1f || (s.retreating && progress > 0f));
         if (fallbackRecovering || verticalAnimating) postMotionTick(source, s);
         big.setLiveInvalidation(animating);
