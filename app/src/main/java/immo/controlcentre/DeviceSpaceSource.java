@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -45,11 +46,8 @@ final class DeviceSpaceSource implements TileSource {
     private boolean countKnown;
     private int lastObservedCount = -1;
     private int stableCountTicks;
-    /** 标准1×1卡片边长（竖屏216、横屏200），由稳定后的外层host宽度反推；缩窄时卡片绝不被压小。 */
-    private int standardCell;
-    /** 取样标准边长时连续两次观察到的host宽度，过滤旋转/改宽过程中的旧方向测量值。 */
-    private int cellProbeWidth = -1;
-    private int lastOrientation = -1;
+    /** resizeView改列数后、外层host尚未按新外框宽度完成布局的短暂窗口。 */
+    private long hostResizePendingSince;
     private static final State SPACE_STATE =
             new State("设备空间", "", null, "", 0xff2f80ed, 2, false, false);
     private final Runnable ensureAttached = new Runnable() {
@@ -176,6 +174,15 @@ final class DeviceSpaceSource implements TileSource {
             host.setClipToPadding(false);
             // 独立通知/控制中心使用 separate 面板；确保原插件只向这一个宿主挂载。
             hostView = host;
+            // 旋转会先改变外层TileView宽度，原生卡片仍保留旧方向的缩放和位移。
+            // 外框尺寸一变就按已经完成的实际布局重新贴合，不等下一次400ms看门狗。
+            host.addOnLayoutChangeListener((v, left, top, right, bottom,
+                    oldLeft, oldTop, oldRight, oldBottom) -> {
+                if (right - left == oldRight - oldLeft && bottom - top == oldBottom - oldTop) return;
+                hostResizePendingSince = 0L;
+                lastAlignment = null;
+                alignNativeRow();
+            });
             attachPlugin(host, TileLayout.Span.FULL_WIDE);
             attachAttempts = 0;
             main.removeCallbacks(ensureAttached);
@@ -290,29 +297,14 @@ final class DeviceSpaceSource implements TileSource {
             int hostWidth = host.getWidth();
             int hostHeight = host.getHeight();
             if (hostWidth <= 0 || hostHeight <= 0) return;
-            int orientation = context.getResources().getConfiguration().orientation;
-            if (orientation != lastOrientation) {
-                lastOrientation = orientation;
-                standardCell = 0;
-                cellProbeWidth = -1;
+            if (hostResizePendingSince != 0L) {
+                if (SystemClock.uptimeMillis() - hostResizePendingSince < 200L) return;
+                hostResizePendingSince = 0L;
             }
             int columns = Math.max(1, Math.min(4, currentSpan.columns()));
             int gap = Math.round(12f * context.getResources().getDisplayMetrics().density);
             int cell = (hostWidth - gap * (columns - 1)) / columns;
             if (cell <= 0) return;
-            // resizeView 已把 currentSpan 切到新列数，但父 TileGrid 可能还没完成下一轮
-            // measure/layout；此时 hostWidth 仍是旧宽度，反推的 cell 会暂时偏大/偏小。
-            // 用四列标准边长做闸门，等外框真正变成732/474px后才落位，期间不缩放卡片。
-            if (standardCell == 0) {
-                // 旋转/首次进入时不能在旧的host宽度上锁死标准单元：等同一宽度连续两次
-                // 看门狗读数一致，确认外层已按新方向完成measure，再由此派生cell/pitch。
-                if (hostWidth != cellProbeWidth) {
-                    cellProbeWidth = hostWidth;
-                    return;
-                }
-                standardCell = cell;
-            } else if (Math.abs(cell - standardCell) > 4) return;
-            cell = standardCell;
             int pitch = cell + gap;
             StringBuilder signature = new StringBuilder("host=").append(hostWidth)
                     .append(" span=1x").append(columns).append(" cell=").append(cell);
@@ -405,6 +397,7 @@ final class DeviceSpaceSource implements TileSource {
         if (next.equals(currentSpan)) return;
         currentSpan = next;
         lastAlignment = null;
+        hostResizePendingSince = SystemClock.uptimeMillis();
         // 不调用原生 setNewSize：ColorOS 的 SysUiPluginService 只上报4×1有效尺寸，盲传
         // 3×1/2×1可能被拒绝或触发原生重新测量。保持原生内部4列、原始216px方卡尺寸，
         // 仅让外层 TileView 变成1×3/1×2，由 alignNativeRow 把卡片重新映射到标准单元并排位。
