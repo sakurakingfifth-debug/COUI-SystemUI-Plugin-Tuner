@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`52.3`（`versionCode 693`）。源码包文件名中的 `52.3` 不是构建元数据里的版本号。
+当前工程版本：`52.4`（`versionCode 694`）。源码包文件名中的 `52.4` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -54,6 +54,7 @@
 - **52.1** 删除自绘电池轮廓/填充，直接加载同机系统设备详情包 `com.oplus.melody` 的原生素材：23×12dp `melody_ui_battery_style_default_frame` 矢量描边 + `melody_ui_pop_battery_progressbar_progress_drawable` 进度填充，使用系统 horizontal `ProgressBar` 按真实百分比裁切并采用相同前景/进度着色；电量数字也和系统一样只显示数值，不再追加 `%`。模块内不再存在电池图形自绘代码。
 - **52.2** 面板容器改用设备空间进程自身已打包的 OPPO 原生 `com.coui.appcompat.panel.COUIBottomSheetDialog`，按原生 `COUIBottomSheetDialogFragment` 的 `DefaultBottomSheetDialog` 样式和配置启动。呼出时的底部上滑/弹簧阻尼/回弹、遮罩渐暗与背景模糊、退出时的下滑加速和遮罩恢复全部由 COUI 原生窗口实现，模块没有自绘任何动画帧或自写补间。
 - **52.3** 电量行所有元素统一到同一视觉中线：修复电量数字 TextView 的缺省顶部对齐导致 OPPO Sans 数字上浮约6px；实际墨迹中心现为系统电池图标1116.5、数字83为1116.0、分隔线1115.5、绿点1115.5、“已连接”约1116，误差不超过1px。
+- **52.4** 控制中心“设备空间”里的桥接手表圆环磁贴点击后直接浮出同一张原生 COUI 手表详情：在 SystemUI 只接管 `DevicePanel` 点击处理器中精确匹配桥接手表哈希的 WATCH 任务，不再转给会报“设备连接异常”的 ebadge；使用 MyDevices 自带的透明主题 Activity 作为纯宿主，在原有应用/桌面之上直接显示面板，不打开设备空间列表。点关闭、返回或面板外只收起面板并回到原画面；点“手表设置”才打开 OHealth。普通打开设备空间、点击其中卡片、其他设备/磁贴均保持原逻辑。
 - 开关关闭、未找到匹配设备或非通用蓝牙提供者查询时完全放行原结果。`com.heytap.mydevices` 已加入 `res/values/arrays.xml` 的 `xposed_scope` 推荐应用列表，并更新模块内说明；LSPosed 已勾选的其他作用域不受影响。
 
 ### 系统软件精简 → 软件商店
@@ -281,6 +282,11 @@ $env:TMP = $env:TEMP
 - **52.2 面板呼出/退出改为系统 COUI 原生底部弹层动效**：用户提供原生 Enco 面板录屏，要求动画直接使用系统实现。逐帧检查参考录屏：面板从底部弹入约0.504–0.532s，关闭下滑约0.248s，背景在整个过渡中由亮变暗/反向恢复。确认 `com.oplus.melody` 的 `OneSpaceDetailActivity` 实际由 `COUIBottomSheetDialogFragment` 启动 `COUIBottomSheetDialog`，且相同类已内置于设备空间 `com.heytap.mydevices`。52.2 不再使用普通 `android.app.Dialog` 或手动设置窗口位置，而是从 MyDevices 的 ClassLoader 反射实例化其内置的 `COUIBottomSheetDialog(Activity, R.style.DefaultBottomSheetDialog, Float.MIN_VALUE, Float.MIN_VALUE)`，调用与原生 fragment 一致的 `setShowInDialogFragment(true)` / `setBackgroundBlur(true)` / 边缘贴合 / 禁止拖拽配置，仅把自有的内容 View 交给原生容器承载。原生容器负责呼出、退出、遮罩和弹簧曲线，模块无任何动画代码。实机 screenrecord 逐帧测量本机结果：呼出0.510–0.511s、退出0.220–0.227s，与参考原生的0.504–0.532s / 0.248s一致；下滑时面板顶边序列与参考同向同节奏，遮罩恢复到原亮度。最终静止布局、真实电池素材及点击交互均保持正常。
 
 - **52.3 修正电量行垂直错位**：用户圈出电量与连接状态行反馈不在同一水平面。对最终51/52.x渲染截图逐项测量像素：系统原生 ProgressBar 电池图标暗色范围 y1097..1136（中心1116.5）、分隔线中心1115.5、绿点中心1115.5、“已连接”文字中心约1116，但数字“83”墨迹为 y1093..1127（中心1110），明显偏高。原因是电量数字 TextView 虽与状态同样固定65px高且设了 `includeFontPadding=false`，却漏设 `Gravity.CENTER_VERTICAL`，数字按顶部排版。52.3仅为电量数字补上垂直居中，不改系统电池素材、字号、字重、坐标或原生 COUI 动画；复测数字墨迹 y1099..1133（中心1116.0），与图标/分隔线/绿点/状态文字中心误差≤1px，视觉回归对齐。
+
+- **52.4 控制中心手表磁贴直接弹原生面板**：用户先反馈控制中心绿色手表圆环点击后回到应用并弹出“设备连接异常，请重新配对以恢复使用”，随后明确要求不要先进入设备空间再弹卡片，而应像原生 Enco 磁贴一样直接在上一屏浮出详情。排查 SystemUI 内混淆类 `com.oplus.deviceplugin.sdk.ui.adapter.g`：其 `a(PanelDevice)` 仍负责收起控制中心并投递 `g$$ExternalSyntheticLambda0.run()`，后者解析设备点击事件并启动没有 OHealth 会话的 ebadge。52.4 仅在 SystemUI 的该 Runnable 上挂钩，先过滤 `deviceType=WATCH`，再以真实已配对欧加手表生成的哈希 `mDeviceId` 精确比对；匹配时取消原 ebadge 启动，以 `FLAG_ACTIVITY_NEW_TASK|FLAG_ACTIVITY_NO_ANIMATION` 启动 MyDevices 已导出的透明主题宿主 `com.oplus.mydevices.deviceui.devicetypes.SelectDeviceTypeActivity`，并在 Intent 携带一次性的内部 extra。
+- **52.4 透明宿主与生命周期**：该 Activity 原本用于设备类型选择，但主题 `AppNoTitleTheme.transparent.SelectDeviceType` 是原生透明窗口。模块只对带一次性 extra 的实例跳过它自己的 `onCreate`、`onResume`、`onDestroy`，改用 `MethodHandles.findSpecial`（invokespecial 语义）调用父类生命周期，避免普通反射虚分派再次回到被 Hook 子类；没有设备类型选择页或设备空间列表被绘制。`onResume` 时立即从 Activity 的 Intent 移除 extra 并按 ID 重新读取真实名称/电量，随后仍在同一个进程、同一个 `WearableDetailSheet` 中实例化 OHealth 外已有验证的 `COUIBottomSheetDialog`。它只作为底部浮层，背后的原桌面/应用保持可见并随原生遮罩/背景模糊变暗；退出动画结束后关闭透明宿主并回到原画面。普通打开设备类型选择、设备空间、设备空间卡片或蓝牙面板均无此 extra，不受影响；非 WATCH 磁贴根本不触发蓝牙扫描。
+- **52.4 实机验证**：先在桌面上方打开控制中心，点击坐标 `(249,1630)` 的手表圆环。日志确认 SystemUI 识别出桥接手表哈希、启动透明宿主，MyDevices 在约 0.25 秒内完成原生面板显示；没有出现 ebadge 的 `DeviceDetailsActivity`、错误提示、`DeviceCardHomeActivity` 或“10个设备”列表。实机控件树只有“关闭 / OnePlus Watch 3 / 原生电量83 / 已连接 / 通用设置 / 手表设置”等与原面板一致的元素，没有设备空间列表节点。录屏逐帧确认两种状态：①直接覆盖在模糊变暗的原桌面上，背后仍是桌面时钟和壁纸；②点击关闭后面板下滑并回到原桌面，再打开控制中心点手表仍在原桌面上方直接弹层，呼出段约0.50秒，与52.2复用的原生 COUI 动效一致。隐藏的透明宿主窗口焦点在 MyDevices，面板关闭后立即回到 Launcher，无残留宿主。
+- **52.4 去掉第二层圆角背景**：透明宿主让原生 COUI 面板的半透明磨砂背景完整显露后，视觉上发现面板上沿多了一圈灰色圆角层。根因是 `buildContent` 的根 `LinearLayout` 仍自绘了52.0时的 `GradientDrawable`（`#F0F0F0`、顶部圆角27dp、`clipToOutline=true`），它位于原生 `COUIBottomSheetDialog` 自己的面板背景之内，顶部留出了一段原生底色。52.4 删除内层背景与裁剪，背景、圆角、顶部拖拽把手区域完全交给原生；最终实机画面只有一层原生磨砂背景，不再有双边缘或灰色夹层。字体、字号、坐标、原生电池、电量83、文案、点击、原生呼出/退出动效均未改动。实测关闭按钮、点击面板外、返回键三种关闭方式均以原生退出动效回到原桌面，透明宿主立即销毁；普通打开设备空间仍显示完整的“10 个设备”列表且不会自动弹层，点击其中手表卡片及返回设备空间也保持原行为。
 
 ## 已知限制
 

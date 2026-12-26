@@ -3,6 +3,7 @@ package com.panl.hook.plugin.tuner.wearable;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
+import android.app.Activity;
 import android.content.Context;
 import android.content.ContentProviderClient;
 import android.content.ComponentName;
@@ -11,6 +12,8 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 
 import com.panl.hook.plugin.tuner.AppCtx;
@@ -20,16 +23,22 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.lang.reflect.Method;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
+import de.robv.android.xposed.XposedHelpers;
 
 /**
  * 设备空间（com.heytap.mydevices）识别非中国大陆 OHealth 已配对的欧加手表/手环。
@@ -53,6 +62,18 @@ public final class DeviceSpaceWatchBridge {
     /** 自定义图标资源标记；由 DeviceIconConverter.q 钩子映射到模块内真实手表外观图。 */
     private static final int WATCH_ICON_ID = 0x7f0f4242;
     private static boolean sInstalled;
+    private static boolean sControlCentreInstalled;
+    /** 仅用于从控制中心启动设备空间的一次性指令，普通打开设备空间不会携带。 */
+    private static final String EXTRA_SHOW_WATCH_SHEET_ONCE =
+            "com.panl.hook.plugin.tuner.extra.SHOW_BRIDGED_WATCH_SHEET_ONCE";
+    private static final String EXTRA_WATCH_SHEET_DEVICE_ID =
+            "com.panl.hook.plugin.tuner.extra.BRIDGED_WATCH_SHEET_DEVICE_ID";
+    /** MyDevices 自带的透明 Activity，原生蓝牙插件面板也用它承载 COUI BottomSheet。 */
+    private static final String SHEET_HOST_CLASS =
+            "com.oplus.mydevices.deviceui.devicetypes.SelectDeviceTypeActivity";
+    /** 当前进程里由本模块创建、只承载等待中面板的透明宿主。extra 消费后仍要按宿主生命周期处理。 */
+    private static final Set<Activity> sTransparentSheetHosts =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<Activity, Boolean>()));
     private static final AtomicInteger sLogs = new AtomicInteger();
 
     private DeviceSpaceWatchBridge() {
@@ -62,10 +83,83 @@ public final class DeviceSpaceWatchBridge {
         if (sLogs.incrementAndGet() <= 40) XposedBridge.log(TAG + s);
     }
 
+    /**
+     * 仅安装到 SystemUI 主进程。控制中心的设备空间磁贴通过 DevicePlugin 的点击处理器
+     * 启动 ebadge；桥接手表没有 ebadge 配对会话，最终会报“设备连接异常”。这里只替换
+     * 真正执行点击 Runnable 的任务，保留原始的处理输入法/解锁/收起控制中心流程。
+     */
+    public static boolean installControlCentre(ClassLoader cl) {
+        if (sControlCentreInstalled) return true;
+        try {
+            Class<?> clickRunnable = Class.forName(
+                    "com.oplus.deviceplugin.sdk.ui.adapter.g$$ExternalSyntheticLambda0", false, cl);
+            Method run = null;
+            for (Method m : clickRunnable.getDeclaredMethods()) {
+                if (m.getName().equals("run") && m.getParameterTypes().length == 0) {
+                    run = m;
+                    break;
+                }
+            }
+            if (run == null) {
+                XposedBridge.log(TAG + "control-centre click runnable not found");
+                return false;
+            }
+            XposedBridge.hookMethod(run, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        Object device = XposedHelpers.getObjectField(param.thisObject, "f$0");
+                        if (device == null) return;
+                        // 非手表磁贴完全不扫描蓝牙，直接走系统原逻辑（例如 Enco 原生详情）。
+                        Object type = XposedHelpers.callMethod(device, "getDeviceType");
+                        if (!"WATCH".equals(String.valueOf(type))) return;
+                        Object id = XposedHelpers.callMethod(device, "getDeviceId");
+                        if (!(id instanceof String)) return;
+                        Context ctx = AppCtx.current();
+                        if (ctx == null) {
+                            log("control-centre: context unavailable");
+                            return;
+                        }
+                        if (routeControlCentreClick(ctx, (String) id)) param.setResult(null);
+                    } catch (Throwable t) {
+                        log("control-centre watch route failed: " + t);
+                    }
+                }
+            });
+            sControlCentreInstalled = true;
+            log("hooked control-centre watch click runnable=1");
+            return true;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "control-centre hook unavailable: " + t);
+            return false;
+        }
+    }
+
+    /** 只接管与真实已配对欧加手表哈希相等的点击；返回 true 表示已替换 ebadge。 */
+    private static boolean routeControlCentreClick(Context ctx, String deviceId) {
+        for (JSONObject watch : pairedOplusWearables(ctx)) {
+            if (!deviceId.equals(watch.optString("mDeviceId"))) continue;
+            Intent open = new Intent("com.oplus.mydevices.ACTION_SELECT_DEVICE_TYPE_ACTIVITY");
+            open.setComponent(new ComponentName("com.heytap.mydevices", SHEET_HOST_CLASS));
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            open.putExtra(EXTRA_SHOW_WATCH_SHEET_ONCE, true);
+            open.putExtra(EXTRA_WATCH_SHEET_DEVICE_ID, deviceId);
+            try {
+                ctx.startActivity(open);
+            } catch (Throwable t) {
+                log("control-centre: start sheet host failed: " + t);
+                return false;
+            }
+            log("control-centre watch tile routed id=" + deviceId);
+            return true;
+        }
+        return false;
+    }
+
     public static void install(ClassLoader cl) {
         if (sInstalled) return;
         sInstalled = true;
         WearableDetailSheet.attachClassLoader(cl);
+        hookTransparentSheetHost(cl);
         try {
             // aa.zo 的方法被 ART/R8 内联，直接 hook 其方法体不会命中；改挂它必经的
             // framework Binder 边界 ContentProviderClient.query（系统类不会被内联）。
@@ -279,6 +373,156 @@ public final class DeviceSpaceWatchBridge {
         }
     }
 
+    /**
+     * 复用设备空间自带的透明主题 Activity（原生蓝牙详情面板的宿主）承载同一张 COUI 面板。
+     * 只接管带一次性 extra 的启动：跳过该 Activity 原本的设备类型选择页面，只执行父类的
+     * FragmentActivity 生命周期，使窗口保持透明、上一屏保持原样；面板退出时关闭这个透明宿主。
+     * 普通打开设备类型选择、设备空间或蓝牙面板完全不携带 extra，原逻辑不受影响。
+     */
+    private static void hookTransparentSheetHost(ClassLoader cl) {
+        try {
+            Class<?> host = Class.forName(SHEET_HOST_CLASS, false, cl);
+            int hooks = 0;
+            for (final Method m : host.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (m.getName().equals("onCreate") && p.length == 1 && p[0] == Bundle.class) {
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
+                        @Override protected void beforeHookedMethod(MethodHookParam param) {
+                            Activity activity = (Activity) param.thisObject;
+                            if (!hasSheetLaunch(activity)) return;
+                            sTransparentSheetHosts.add(activity);
+                            try {
+                                invokeParentLifecycle(activity, "onCreate", p, param.args);
+                                param.setResult(null);
+                                log("transparent sheet host created");
+                            } catch (Throwable t) {
+                                log("transparent sheet host create failed: " + t);
+                            }
+                        }
+                    });
+                    hooks++;
+                } else if (m.getName().equals("onResume") && p.length == 0) {
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
+                        @Override protected void beforeHookedMethod(MethodHookParam param) {
+                            Activity activity = (Activity) param.thisObject;
+                            if (!sTransparentSheetHosts.contains(activity)) return;
+                            try {
+                                invokeParentLifecycle(activity, "onResume", p, param.args);
+                                param.setResult(null);
+                                if (hasSheetLaunch(activity)) consumeSheetLaunch(activity, activity.getIntent());
+                            } catch (Throwable t) {
+                                log("transparent sheet host resume failed: " + t);
+                            }
+                        }
+                    });
+                    hooks++;
+                } else if (m.getName().equals("onDestroy") && p.length == 0) {
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
+                        @Override protected void beforeHookedMethod(MethodHookParam param) {
+                            Activity activity = (Activity) param.thisObject;
+                            if (!sTransparentSheetHosts.remove(activity)) return;
+                            try {
+                                // 原类 onDestroy 会回收其设备选择流程；本次根本没有启动该流程，只走父类清理。
+                                invokeParentLifecycle(activity, "onDestroy", p, param.args);
+                                param.setResult(null);
+                            } catch (Throwable t) {
+                                log("transparent sheet host destroy failed: " + t);
+                            }
+                        }
+                    });
+                    hooks++;
+                }
+            }
+            log("hooked transparent sheet host=" + hooks);
+        } catch (Throwable t) {
+            log("transparent sheet host unavailable: " + t);
+        }
+    }
+
+    private static boolean hasSheetLaunch(Activity activity) {
+        try {
+            Intent intent = activity.getIntent();
+            return intent != null && intent.getBooleanExtra(EXTRA_SHOW_WATCH_SHEET_ONCE, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 以 invokespecial 语义调用宿主父类的生命周期，绕开设备类型选择页自己的初始化与回收逻辑。
+     * 不能用 Method.invoke：反射仍按虚分派回到被 Hook 的子类，会再次进入本钩子并递归。
+     */
+    private static void invokeParentLifecycle(Activity activity, String name, Class<?>[] types, Object[] args)
+            throws Throwable {
+        Class<?> declaring = activity.getClass().getSuperclass();
+        while (declaring != null) {
+            try {
+                declaring.getDeclaredMethod(name, types);
+                break;
+            } catch (NoSuchMethodException ignored) {
+                declaring = declaring.getSuperclass();
+            }
+        }
+        if (declaring == null) throw new NoSuchMethodException(name);
+        // findSpecial 要求 lookup 对 specialCaller（实际子类）有私有访问权限。
+        MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(activity.getClass(), MethodHandles.lookup());
+        MethodHandle parent = lookup.findSpecial(declaring, name, MethodType.methodType(void.class, types),
+                activity.getClass());
+        Object[] call = new Object[args.length + 1];
+        call[0] = activity;
+        System.arraycopy(args, 0, call, 1, args.length);
+        parent.invokeWithArguments(call);
+    }
+
+    private static void consumeSheetLaunch(Activity activity, Intent intent) {
+        try {
+            if (intent == null || !intent.getBooleanExtra(EXTRA_SHOW_WATCH_SHEET_ONCE, false)) return;
+            String wantedId = intent.getStringExtra(EXTRA_WATCH_SHEET_DEVICE_ID);
+            intent.removeExtra(EXTRA_SHOW_WATCH_SHEET_ONCE);
+            intent.removeExtra(EXTRA_WATCH_SHEET_DEVICE_ID);
+            JSONObject target = null;
+            for (JSONObject watch : pairedOplusWearables(activity)) {
+                if (wantedId == null || wantedId.equals(watch.optString("mDeviceId"))) {
+                    target = watch;
+                    break;
+                }
+            }
+            if (target == null) {
+                log("control-centre launch: bridged watch no longer available");
+                return;
+            }
+            final String name = target.optString("mDeviceName");
+            final int battery = batteryLevelOf(target);
+            log("control-centre transparent host ready; showing sheet");
+            new Handler(Looper.getMainLooper()).postDelayed(
+                    () -> showWatchSheetWhenReady(activity, name, battery, 0), 100L);
+        } catch (Throwable t) {
+            log("control-centre launch consume failed: " + t);
+        }
+    }
+
+    private static void showWatchSheetWhenReady(Activity activity, String name, int battery, int attempt) {
+        try {
+            if (activity.isFinishing() || activity.isDestroyed()) return;
+            boolean shown = WearableDetailSheet.show(activity, name, battery, activity::finish);
+            if (shown) {
+                log("control-centre one-shot sheet shown battery=" + battery + " attempt=" + attempt);
+                return;
+            }
+            if (attempt < 40) {
+                new Handler(Looper.getMainLooper()).postDelayed(
+                        () -> showWatchSheetWhenReady(activity, name, battery, attempt + 1), 100L);
+            } else {
+                log("control-centre one-shot sheet unavailable after retries");
+                // 备用退路：面板确实无法创建时关闭透明宿主，绝不把用户困在空窗口里。
+                try { activity.finish(); } catch (Throwable ignored) {}
+            }
+        } catch (Throwable t) {
+            log("control-centre show failed: " + t);
+            try { activity.finish(); } catch (Throwable ignored) {}
+        }
+    }
+
     private static boolean enabled(Context ctx) {
         try {
             return Settings.Global.getInt(ctx.getContentResolver(),
@@ -316,9 +560,13 @@ public final class DeviceSpaceWatchBridge {
     }
 
     private static List<JSONObject> pairedOplusWearables() {
+        return pairedOplusWearables(null);
+    }
+
+    private static List<JSONObject> pairedOplusWearables(Context suppliedContext) {
         List<JSONObject> out = new ArrayList<>();
         try {
-            Context ctx = AppCtx.current();
+            Context ctx = suppliedContext != null ? suppliedContext : AppCtx.current();
             if (ctx == null) {
                 try {
                     Object at = Class.forName("android.app.ActivityThread")

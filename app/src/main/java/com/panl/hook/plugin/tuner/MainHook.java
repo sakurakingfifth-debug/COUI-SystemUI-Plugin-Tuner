@@ -191,6 +191,12 @@ public class MainHook implements IXposedHookLoadPackage {
                 com.panl.hook.plugin.tuner.legacy.LegacyBlurHook.install(cl);
                 com.panl.hook.plugin.tuner.feature.FeatureRestore.hookSystemUi(cl);
                 com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.install(cl);
+                // 控制中心内嵌设备空间的手表磁贴：只在 SystemUI 进程中把桥接手表交给设备空间。
+                try {
+                    com.panl.hook.plugin.tuner.wearable.DeviceSpaceWatchBridge.installControlCentre(cl);
+                } catch (Throwable t) {
+                    XposedBridge.log("[FCT-WatchBridge] control-centre install failed: " + t);
+                }
             }
             int ccFlag = -1;
             try {

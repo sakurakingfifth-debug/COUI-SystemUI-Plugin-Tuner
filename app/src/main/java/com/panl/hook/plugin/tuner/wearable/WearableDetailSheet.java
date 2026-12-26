@@ -51,7 +51,6 @@ public final class WearableDetailSheet {
     private static final String TAG = "[FCT-WatchBridge] ";
     private static final int INK = 0xFF111111;
     private static final int SECONDARY = 0xFF747474;
-    private static final int SHEET_BG = 0xFFF0F0F0;
     private static final int CARD_BG = 0xFFFFFFFF;
     private static Dialog sDialog;
     private static ClassLoader sAppLoader;
@@ -66,6 +65,11 @@ public final class WearableDetailSheet {
 
     /** 由设备空间进程里的桥接钩子调用，所有视图都在当前 MyDevices 前台 Activity 上。 */
     public static boolean show(Context host, String rawName, int battery) {
+        return show(host, rawName, battery, null);
+    }
+
+    /** onDismissed 仅用于控制中心的透明宿主：原生退出动画结束后关闭该宿主，不留下空窗口。 */
+    public static boolean show(Context host, String rawName, int battery, Runnable onDismissed) {
         try {
             Activity activity = findForegroundActivity();
             if (activity == null) {
@@ -102,7 +106,14 @@ public final class WearableDetailSheet {
             invokeOptional(dialog, "setBackgroundBlur", true);
             invokeOptional(dialog, "setDraggable", false);
             invokeOptional(dialog, "setCanPullUp", false);
-            dialog.setOnDismissListener(d -> { if (sDialog == d) sDialog = null; });
+            dialog.setOnDismissListener(d -> {
+                if (sDialog == d) sDialog = null;
+                if (onDismissed != null) {
+                    try { onDismissed.run(); } catch (Throwable t) {
+                        XposedBridge.log(TAG + "sheet onDismiss failed: " + t);
+                    }
+                }
+            });
             dialog.show();
             sDialog = dialog;
             return true;
@@ -237,13 +248,8 @@ public final class WearableDetailSheet {
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setGravity(Gravity.TOP);
         sheet.setClickable(true);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.RECTANGLE);
-        bg.setColor(SHEET_BG);
-        float radius = dp(d, 27);
-        bg.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
-        sheet.setBackground(bg);
-        sheet.setClipToOutline(true);
+        // 背景、圆角与顶部拖拽区全部由外层原生 COUIBottomSheetDialog 绘制。
+        // 这里不能再画第二层圆角底色，否则原生面板上沿会露出一圈灰色“双层背景”。
         sheet.setPadding(dp(d, 16), dp(d, 16), dp(d, 16), dp(d, 92.7f));
         // 与同机原生底部详情同高；COUI 原生 BottomSheet 按内容高度从底部弹入。
         sheet.setMinimumHeight(dp(d, 599.3f));
