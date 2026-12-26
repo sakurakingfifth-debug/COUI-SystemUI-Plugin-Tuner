@@ -64,7 +64,7 @@ import de.robv.android.xposed.XposedHelpers;
 public final class NotificationLargeClockHook {
     public static final String K_LARGE_CLOCK = "fct_cc_large_clock";
     public static final String K_LARGE_CLOCK_OPEN_CLOCK = "fct_cc_large_clock_open_clock";
-    /** 大时钟区域内允许上滑查看更多通知的比例：0=原厂，100=整个大时钟区域。缺省按100%。 */
+    /** 从屏幕顶部向下允许上滑查看更多通知的比例：0=原厂，100=全屏。缺省按100%。 */
     public static final String K_SWIPE_MORE_RANGE = "fct_cc_swipe_more_range";
     public static final int DEF_SWIPE_MORE_RANGE = 100;
     private static final String OLD_KEY = "fct_cc_glass_clock";
@@ -220,13 +220,14 @@ public final class NotificationLargeClockHook {
                     }
                 }
             });
+            NotificationSwipeMore.install(cl);
             XposedBridge.log(TAG + "hook installed");
         } catch (Throwable t) {
             XposedBridge.log(TAG + "install failed: " + t);
         }
     }
 
-    private static boolean enabled(Context c) {
+    public static boolean enabled(Context c) {
         try {
             return Settings.Global.getInt(c.getContentResolver(), K_LARGE_CLOCK, 0) != 0;
         } catch (Throwable ignored) {
@@ -254,17 +255,12 @@ public final class NotificationLargeClockHook {
         }
     }
 
-    /** 当前手指起点是否落在大时钟内按比例选中的区域：从时钟下缘向上取 range% 高度。 */
-    private static boolean insideSwipeMoreRange(View target, float rawY, int range) {
+    /** 当前手指起点是否在从屏幕顶部向下覆盖 range% 的区域内；100%即整屏。 */
+    public static boolean coversSwipeMoreY(Context c, float rawY, int range) {
         if (range <= 0) return false;
         if (range >= 100) return true;
-        int[] location = new int[2];
-        target.getLocationOnScreen(location);
-        int top = location[1];
-        int bottom = top + target.getHeight();
-        if (rawY < top || rawY > bottom) return false;
-        int activeTop = bottom - Math.round((bottom - top) * (range / 100f));
-        return rawY >= activeTop;
+        float bottom = c.getResources().getDisplayMetrics().heightPixels * (range / 100f);
+        return rawY >= 0f && rawY <= bottom;
     }
 
     /**
@@ -273,7 +269,11 @@ public final class NotificationLargeClockHook {
      * 不改变通知行、点击、横向分页和时钟点击的原有事件路径。
      */
     private static boolean scrollNotificationsBy(Saved s, float deltaY) {
-        View scroller = s.scroller;
+        return scrollNotificationList(s.scroller, deltaY);
+    }
+
+    /** 将一次纵向拖动位移应用到原生 NotificationStackScrollLayout，返回本次是否实际移动。 */
+    public static boolean scrollNotificationList(View scroller, float deltaY) {
         if (scroller == null || Math.abs(deltaY) < 0.5f) {
             logSwipeDebug("skip scroller=" + (scroller != null) + " dy=" + deltaY);
             return false;
@@ -344,7 +344,7 @@ public final class NotificationLargeClockHook {
         }
     }
 
-    private static boolean isKeyguardLocked(Context c) {
+    public static boolean isKeyguardLocked(Context c) {
         try {
             KeyguardManager km = (KeyguardManager) c.getSystemService(Context.KEYGUARD_SERVICE);
             return km != null && km.isKeyguardLocked();
@@ -617,8 +617,8 @@ public final class NotificationLargeClockHook {
                         dragged = false;
                         scrollActive = false;
                         dismissRequested = false;
-                        swipeMoreCandidate = insideSwipeMoreRange(
-                                v, downY, swipeMoreRange(v.getContext()));
+                        swipeMoreCandidate = coversSwipeMoreY(
+                                v.getContext(), downY, swipeMoreRange(v.getContext()));
                         logSwipeDebug("down rawY=" + downY + " range="
                                 + swipeMoreRange(v.getContext()) + " candidate=" + swipeMoreCandidate
                                 + " target=" + v.getWidth() + "x" + v.getHeight());
