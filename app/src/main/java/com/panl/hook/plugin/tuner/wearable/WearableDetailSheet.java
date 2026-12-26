@@ -17,6 +17,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -356,8 +357,14 @@ public final class WearableDetailSheet {
         status.setGravity(Gravity.CENTER_VERTICAL);
         info.addView(status, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 18.5f)));
+        // 真实工作模式：由 OHealth 设备页的原厂状态实时同步，全智能/长续航使用不同语义色。
+        WatchModeBadge modeBadge = new WatchModeBadge(ctx, d, bold);
+        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 24));
+        modeLp.leftMargin = dp(d, 10);
+        info.addView(modeBadge.view, modeLp);
         LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 18.5f));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 24));
         infoLp.topMargin = dp(d, 1.7f);
         infoLp.leftMargin = dp(d, 2);
         sheet.addView(info, infoLp);
@@ -373,7 +380,7 @@ public final class WearableDetailSheet {
         sheet.addView(art, artLp);
 
         // “我的表盘”：直接复用 OHealth 已同步的真实预览图，点击即通过其原厂 BLE 通道切换。
-        WatchFacesPanel faces = new WatchFacesPanel(activity, ctx, dialog, d, bold, semibold, art, watch);
+        WatchFacesPanel faces = new WatchFacesPanel(activity, ctx, dialog, d, bold, semibold, art, watch, modeBadge);
         LinearLayout.LayoutParams facesLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         facesLp.topMargin = dp(d, 10);
@@ -543,6 +550,52 @@ public final class WearableDetailSheet {
         return Math.round(value * density);
     }
 
+    private static final class WatchModeBadge {
+        private final float d;
+        private final TextView view;
+
+        WatchModeBadge(Context ctx, float density, Typeface bold) {
+            this.d = density;
+            view = new TextView(ctx);
+            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            view.setTypeface(bold);
+            view.setIncludeFontPadding(false);
+            view.setSingleLine(true);
+            view.setGravity(Gravity.CENTER);
+            view.setPadding(dp(d, 9), 0, dp(d, 9), 0);
+            view.setVisibility(View.GONE);
+        }
+
+        void render() {
+            String mode = WatchFaceCardBridge.workMode();
+            if (mode == null || mode.isEmpty()) {
+                view.setVisibility(View.GONE);
+                return;
+            }
+            int bg;
+            int fg;
+            if (mode.contains("长续航")) {
+                bg = 0xFFFFEED2;
+                fg = 0xFF925100;
+            } else if (mode.contains("轻智能")) {
+                bg = 0xFFE9F0FF;
+                fg = 0xFF2559A8;
+            } else {
+                bg = 0xFFE1F6E9;
+                fg = 0xFF0B7740;
+            }
+            GradientDrawable pill = new GradientDrawable();
+            pill.setShape(GradientDrawable.RECTANGLE);
+            pill.setColor(bg);
+            pill.setCornerRadius(dp(d, 12));
+            view.setBackground(pill);
+            view.setTextColor(fg);
+            view.setText(mode);
+            view.setContentDescription("手表工作模式：" + mode);
+            view.setVisibility(View.VISIBLE);
+        }
+    }
+
     private static final class WatchFacesPanel {
         private final Context ctx;
         private final Activity activity;
@@ -550,6 +603,7 @@ public final class WearableDetailSheet {
         private final float d;
         private final ImageView art;
         private final Bitmap baseWatch;
+        private final WatchModeBadge modeBadge;
         private Bitmap composedFrom;
         private final LinearLayout root;
         private final LinearLayout row;
@@ -558,13 +612,15 @@ public final class WearableDetailSheet {
         private final TextView link;
 
         WatchFacesPanel(Activity activity, Context ctx, Dialog dialog, float d,
-                        Typeface bold, Typeface semibold, ImageView heroView, Bitmap watchRender) {
+                        Typeface bold, Typeface semibold, ImageView heroView, Bitmap watchRender,
+                        WatchModeBadge badge) {
             this.activity = activity;
             this.ctx = ctx;
             this.dialog = dialog;
             this.d = d;
             this.art = heroView;
             this.baseWatch = watchRender;
+            this.modeBadge = badge;
             root = new LinearLayout(ctx);
             root.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable card = new GradientDrawable();
@@ -644,6 +700,16 @@ public final class WearableDetailSheet {
             WatchFaceCardBridge.setListener(this::render);
             render();
             WatchFaceCardBridge.requestRefresh(ctx);
+            // 卡片保持打开时轻量询问 OHealth 当前模式；模式变化由原厂设备页更新事件推送，
+            // 这里同时提供轮询兜底，关闭面板后自动停止，不再发送任何请求。
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (dialog.isShowing()) {
+                        WatchFaceCardBridge.requestModeRefresh(ctx);
+                        new Handler(Looper.getMainLooper()).postDelayed(this, 1800L);
+                    }
+                }
+            }, 1100L);
         }
 
         void render() {
@@ -652,6 +718,7 @@ public final class WearableDetailSheet {
                 return;
             }
             updateHero();
+            modeBadge.render();
             List<WatchFaceCardBridge.Item> items = WatchFaceCardBridge.items();
             boolean loading = WatchFaceCardBridge.isLoading();
             String pending = WatchFaceCardBridge.pendingId();

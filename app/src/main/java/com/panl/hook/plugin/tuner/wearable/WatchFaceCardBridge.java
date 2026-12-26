@@ -12,12 +12,14 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.widget.TextView;
 
 import com.panl.hook.plugin.tuner.AppCtx;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -58,6 +60,10 @@ public final class WatchFaceCardBridge {
             "com.panl.hook.plugin.tuner.action.WATCH_FACE_SWITCH_RESULT";
     private static final String ACTION_OPEN_CENTER =
             "com.panl.hook.plugin.tuner.action.WATCH_FACE_OPEN_CENTER";
+    private static final String ACTION_MODE_REQUEST =
+            "com.panl.hook.plugin.tuner.action.WATCH_MODE_REQUEST";
+    private static final String ACTION_MODE_RESULT =
+            "com.panl.hook.plugin.tuner.action.WATCH_MODE_RESULT";
 
     private static final String EX_DATA = "fct_watchface_data";
     private static final String EX_REQUEST = "fct_watchface_request";
@@ -71,6 +77,7 @@ public final class WatchFaceCardBridge {
     private static final String EX_MESSAGE = "fct_watchface_message";
     private static final String EX_ERROR = "fct_watchface_error";
     private static final String EX_HERO = "fct_watchface_current_preview_png";
+    private static final String EX_MODE = "fct_watch_work_mode";
     private static final int THUMB_PX = 180;
     private static final int REQUEST_TIMEOUT_MS = 3200;
     private static final int SWITCH_TIMEOUT_MS = 12000;
@@ -80,8 +87,12 @@ public final class WatchFaceCardBridge {
     /** OHealth 进程：最近一次绑定表盘适配器，用来读取原始顺序及设备 MAC。 */
     private static ClassLoader sHostLoader;
     private static WeakReference<Object> sAdapter = new WeakReference<>(null);
+    private static WeakReference<Object> sInfoItem = new WeakReference<>(null);
     private static boolean sServerInstalled;
     private static boolean sServerReceiverRegistered;
+    private static volatile Context sServerApp;
+    /** OHealth 原生设备页状态文本对应的实时工作模式；由原厂 J1(UserDeviceInfo) 更新。 */
+    private static volatile String sWorkModeText;
     private static boolean sClientInstalled;
     private static boolean sClientReceiverRegistered;
 
@@ -91,6 +102,8 @@ public final class WatchFaceCardBridge {
     private static volatile boolean sLoadedOnce;
     private static volatile String sLastError;
     private static volatile String sPendingId;
+    /** MyDevices 卡片显示的当前手表模式。 */
+    private static volatile String sWorkMode;
     /** 当前表盘原始 RGBA 预览（466×466）；只更新卡片主图，不用于列表缩略图。 */
     private static volatile Bitmap sCurrentFace;
     private static volatile int sActiveRequest = -1;
@@ -149,6 +162,10 @@ public final class WatchFaceCardBridge {
         return sCurrentFace;
     }
 
+    public static String workMode() {
+        return sWorkMode;
+    }
+
     public static void setListener(Listener listener) {
         sListener = listener;
     }
@@ -175,6 +192,7 @@ public final class WatchFaceCardBridge {
         IntentFilter filter = new IntentFilter();
         filter.addAction(ACTION_RESPONSE);
         filter.addAction(ACTION_SWITCH_RESULT);
+        filter.addAction(ACTION_MODE_RESULT);
         if (Build.VERSION.SDK_INT >= 33) {
             app.registerReceiver(sClientReceiver, filter, Context.RECEIVER_EXPORTED);
         } else {
@@ -204,12 +222,23 @@ public final class WatchFaceCardBridge {
                     ArrayList<Item> parsed = parseListResponse(intent);
                     Bitmap hero = decodeHero(intent.getByteArrayExtra(EX_HERO));
                     if (hero != null) sCurrentFace = hero;
+                    if (intent.hasExtra(EX_MODE)) {
+                        sWorkMode = normalizeMode(intent.getStringExtra(EX_MODE));
+                    }
                     sItems = Collections.unmodifiableList(parsed);
                     sLoading = false;
                     sLoadedOnce = true;
                     sLastError = null;
                     log("list received count=" + parsed.size());
                     notifyListener();
+                } else if (ACTION_MODE_RESULT.equals(action)) {
+                    String mode = normalizeMode(intent.getStringExtra(EX_MODE));
+                    if (!intent.hasExtra(EX_MODE)) return;
+                    if (mode == null ? sWorkMode != null : !mode.equals(sWorkMode)) {
+                        sWorkMode = mode;
+                        log("work mode updated " + (mode == null ? "(none)" : mode));
+                        notifyListener();
+                    }
                 } else if (ACTION_SWITCH_RESULT.equals(action)) {
                     String id = intent.getStringExtra(EX_ID);
                     if (id == null || !id.equals(sPendingId)) return;
@@ -324,6 +353,17 @@ public final class WatchFaceCardBridge {
         }
     }
 
+    /** 面板可见期间轻量轮询真实模式，不重新读取/解码表盘列表。 */
+    public static void requestModeRefresh(Context context) {
+        try {
+            ensureClientReceiver(context);
+            Intent request = new Intent(ACTION_MODE_REQUEST);
+            request.setPackage(OHEALTH_PACKAGE);
+            request.setFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+            context.getApplicationContext().sendBroadcast(request);
+        } catch (Throwable ignored) {}
+    }
+
     private static ArrayList<Item> parseListResponse(Intent intent) {
         ArrayList<Item> out = new ArrayList<>();
         String[] ids = intent.getStringArrayExtra(EX_IDS);
@@ -366,6 +406,7 @@ public final class WatchFaceCardBridge {
         sServerInstalled = true;
         sHostLoader = cl;
         log("server installing in OHealth");
+        hookNativeModeHeader(cl);
         try {
             Context app = AppCtx.current();
             if (app != null) ensureServerReceiver(app);
@@ -413,16 +454,186 @@ public final class WatchFaceCardBridge {
         }
     }
 
+    /**
+     * OHealth 设备页自己用 DeviceInfoItem.J1(UserDeviceInfo) 把“全智能模式 / 长续航模式 /
+     * 轻智能模式”写到 mTvStatue。直接旁听这一原厂更新，不猜测字段；若页面尚未加载过，
+     * currentWorkMode 再用同一个 UserDeviceInfo.connectionState 按 OHealth 的分类兜底。
+     */
+    private static void hookNativeModeHeader(ClassLoader cl) {
+        try {
+            Class<?> info = Class.forName(
+                    "com.heytap.health.device.tab.itemview.wearable.DeviceInfoItem", false, cl);
+            for (Method m : info.getDeclaredMethods()) {
+                Class<?>[] types = m.getParameterTypes();
+                if (!m.getName().equals("J1") || types.length != 1
+                        || !types[0].getName().endsWith("UserDeviceInfo")) continue;
+                XposedBridge.hookMethod(m, new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            sInfoItem = new WeakReference<>(param.thisObject);
+                            captureNativeWorkMode(param.thisObject, param.args[0]);
+                        } catch (Throwable t) {
+                            log("capture work mode failed: " + t);
+                        }
+                    }
+                });
+                log("mode header hook installed");
+                return;
+            }
+            log("mode header method unavailable");
+        } catch (Throwable t) {
+            log("mode header hook unavailable: " + t);
+        }
+    }
+
+    private static void captureNativeWorkMode(Object item, Object device) {
+        if (!matchesTrackedWatch(device)) return;
+        String raw = readNativeStatusText(item);
+        if (raw == null) return;
+        String mode = normalizeMode(raw);
+        if (mode == null) {
+            String low = raw.toLowerCase(java.util.Locale.ROOT);
+            if (raw.contains("未连接") || raw.contains("已断开") || low.contains("disconnected")) {
+                if (sWorkModeText != null) {
+                    sWorkModeText = null;
+                    publishWorkMode("");
+                }
+            }
+            return;
+        }
+        if (mode.equals(sWorkModeText)) return;
+        sWorkModeText = mode;
+        log("native header work mode=" + raw + " -> " + mode);
+        publishWorkMode(mode);
+    }
+
+    /**
+     * 设备页字段名经过 R8 混淆/JADX 重命名，不能按 Java 源码里的 mTvStatue 查找。
+     * J1 返回时遍历该 Item 自己的 TextView 实例，取内容正好是模式标签或断开状态的那一个。
+     */
+    private static String readNativeStatusText(Object item) {
+        if (item == null) return null;
+        for (Class<?> c = item.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (!TextView.class.isAssignableFrom(f.getType())) continue;
+                try {
+                    f.setAccessible(true);
+                    Object value = f.get(item);
+                    if (!(value instanceof TextView)) continue;
+                    String raw = String.valueOf(((TextView) value).getText());
+                    String low = raw.toLowerCase(java.util.Locale.ROOT);
+                    if (normalizeMode(raw) != null || raw.contains("未连接") || raw.contains("已断开")
+                            || low.contains("disconnected")) {
+                        return raw;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        return null;
+    }
+
+    private static boolean matchesTrackedWatch(Object device) {
+        if (device == null) return false;
+        Object adapter = sAdapter.get();
+        if (adapter == null) return true;
+        try {
+            Object target = XposedHelpers.getObjectField(adapter, "o");
+            if (target == null) return true;
+            String a = strOrEmpty(XposedHelpers.callMethod(target, "getMac"));
+            String b = strOrEmpty(XposedHelpers.callMethod(device, "getMac"));
+            return a.isEmpty() || b.isEmpty() || a.equalsIgnoreCase(b);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    /** 把 OHealth 的本地化显示文本归一为卡片使用的三种稳定模式标签。 */
+    private static String normalizeMode(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.isEmpty()) return null;
+        String low = s.toLowerCase(java.util.Locale.ROOT);
+        if (s.contains("全智能") || low.equals("smart mode")) return "全智能模式";
+        if (s.contains("长续航") || low.contains("long battery") || low.contains("long endurance")) {
+            return "长续航模式";
+        }
+        if (s.contains("轻智能") || low.equals("power saver") || low.contains("light smart")) {
+            return "轻智能模式";
+        }
+        return null;
+    }
+
+    private static String connectionFallbackMode(ClassLoader cl) {
+        try {
+            Object adapter = sAdapter.get();
+            if (adapter == null) return null;
+            Object device = XposedHelpers.getObjectField(adapter, "o");
+            if (device == null) return null;
+            Object stateObj = XposedHelpers.callMethod(device, "getConnectionState");
+            if (!(stateObj instanceof Integer)) return null;
+            int state = (Integer) stateObj;
+            Class<?> udi = Class.forName(
+                    "com.heytap.health.devicemanager.processor.bean.UserDeviceInfo", false, cl);
+            boolean bt = Boolean.TRUE.equals(XposedHelpers.callStaticMethod(udi, "isConnectedBT", state));
+            boolean ble = Boolean.TRUE.equals(XposedHelpers.callStaticMethod(udi, "isConnectedBLE", state));
+            if (bt) return "全智能模式";
+            if (ble) return "长续航模式";
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static String currentWorkMode(ClassLoader cl) {
+        if (sWorkModeText != null) return sWorkModeText;
+        try {
+            Object item = sInfoItem.get();
+            if (item != null) {
+                String mode = normalizeMode(readNativeStatusText(item));
+                if (mode != null) {
+                    sWorkModeText = mode;
+                    return mode;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return cl == null ? null : connectionFallbackMode(cl);
+    }
+
+    private static void publishWorkMode(String mode) {
+        Context app = sServerApp;
+        if (app == null || mode == null) return;
+        try {
+            Intent out = new Intent(ACTION_MODE_RESULT);
+            out.setPackage(MYDEVICES_PACKAGE);
+            out.putExtra(EX_MODE, mode);
+            app.sendBroadcast(out);
+        } catch (Throwable t) {
+            log("mode publish failed: " + t);
+        }
+    }
+
+    private static void sendWorkMode(Context app) {
+        String mode = currentWorkMode(sHostLoader);
+        try {
+            Intent out = new Intent(ACTION_MODE_RESULT);
+            out.setPackage(MYDEVICES_PACKAGE);
+            out.putExtra(EX_MODE, mode == null ? "" : mode);
+            app.sendBroadcast(out);
+        } catch (Throwable t) {
+            log("mode reply failed: " + t);
+        }
+    }
+
     private static synchronized void ensureServerReceiver(Context context) {
         if (sServerReceiverRegistered || context == null) return;
         Context app = context.getApplicationContext();
         // Application.attach 时机传入的是尚未绑定 Application 的 base Context，必须使用
         // param.thisObject（Application 自己）注册，getApplicationContext() 此时还是 null。
         if (app == null) app = context;
+        sServerApp = app;
         IntentFilter filter = new IntentFilter();
         filter.addAction(ACTION_REQUEST);
         filter.addAction(ACTION_SWITCH);
         filter.addAction(ACTION_OPEN_CENTER);
+        filter.addAction(ACTION_MODE_REQUEST);
         if (Build.VERSION.SDK_INT >= 33) {
             app.registerReceiver(sServerReceiver, filter, Context.RECEIVER_EXPORTED);
         } else {
@@ -445,6 +656,12 @@ public final class WatchFaceCardBridge {
                 return;
             }
             final Context app = context.getApplicationContext();
+            if (ACTION_MODE_REQUEST.equals(action)) {
+                new Thread(() -> {
+                    try { sendWorkMode(app); } finally { pending.finish(); }
+                }, "FCT-WatchMode").start();
+                return;
+            }
             final int rid = intent.getIntExtra(EX_REQUEST, 0);
             final String id = intent.getStringExtra(EX_ID);
             final int style = intent.getIntExtra(EX_STYLES, 0);
@@ -643,6 +860,7 @@ public final class WatchFaceCardBridge {
             return;
         }
         int n = ready.size();
+        String mode = currentWorkMode(cl);
         String[] ids = new String[n];
         String[] names = new String[n];
         int[] styles = new int[n];
@@ -681,11 +899,12 @@ public final class WatchFaceCardBridge {
         out.putExtra(EX_LENS, lens);
         out.putExtra(EX_DATA, blob);
         if (hero != null) out.putExtra(EX_HERO, hero);
+        out.putExtra(EX_MODE, mode == null ? "" : mode);
         app.sendBroadcast(out);
         int cur = 0;
         for (boolean b : current) if (b) cur++;
         log("list reply count=" + n + " current=" + cur + " bytes=" + total
-                + " hero=" + (hero == null ? 0 : hero.length));
+                + " hero=" + (hero == null ? 0 : hero.length) + " mode=" + mode);
     }
 
     private static void sendListError(Context app, int rid, String message) {
