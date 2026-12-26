@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`52.1`（`versionCode 691`）。源码包文件名中的 `52.1` 不是构建元数据里的版本号。
+当前工程版本：`52.2`（`versionCode 692`）。源码包文件名中的 `52.2` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -52,6 +52,7 @@
 - **51.99** 起详情面板与真实外观图：`WearableDetailSheet` 在设备空间当前 Activity 上显示与原生耳机详情一致语言的底部面板（20% 遮罩、浅色圆角面板、顶部关闭与更多按钮、粗体产品名、真实电量与连接状态、真实手表外观、白色“手表设置”入口）；点关闭、返回、面板外空白处均只收起面板。设备空间原本按 `DeviceModel.mDeviceIcon` 从提供者 APK 提取图标，桥接卡片写入专用资源标记后，仅对该标记通过原生 `DeviceIconConverter.q` 缓存流程提供模块 assets 中从本机 OHealth 设备页提取的 OnePlus Watch 3 透明底真实外观；不修改其他设备图标。
 - **52.0** 按同机原生 Enco 详情的实际布局边界校准自绘面板：改用模块已有的 OPPO Sans 4.0 可变字体并显式设置 `wght` 轴（700/600/400）；面板、关闭/更多按钮、标题、电量行、通用设置标题以及设置行的高度、文字边距和点击区均按原生实测像素重排。设置行改为屏幕全宽可点击、白色圆角背景左右内缩16dp、标题与副标题由 OPPO Sans 16sp Bold / 13.6sp SemiBold 实测绘制。
 - **52.1** 删除自绘电池轮廓/填充，直接加载同机系统设备详情包 `com.oplus.melody` 的原生素材：23×12dp `melody_ui_battery_style_default_frame` 矢量描边 + `melody_ui_pop_battery_progressbar_progress_drawable` 进度填充，使用系统 horizontal `ProgressBar` 按真实百分比裁切并采用相同前景/进度着色；电量数字也和系统一样只显示数值，不再追加 `%`。模块内不再存在电池图形自绘代码。
+- **52.2** 面板容器改用设备空间进程自身已打包的 OPPO 原生 `com.coui.appcompat.panel.COUIBottomSheetDialog`，按原生 `COUIBottomSheetDialogFragment` 的 `DefaultBottomSheetDialog` 样式和配置启动。呼出时的底部上滑/弹簧阻尼/回弹、遮罩渐暗与背景模糊、退出时的下滑加速和遮罩恢复全部由 COUI 原生窗口实现，模块没有自绘任何动画帧或自写补间。
 - 开关关闭、未找到匹配设备或非通用蓝牙提供者查询时完全放行原结果。`com.heytap.mydevices` 已加入 `res/values/arrays.xml` 的 `xposed_scope` 推荐应用列表，并更新模块内说明；LSPosed 已勾选的其他作用域不受影响。
 
 ### 系统软件精简 → 软件商店
@@ -275,6 +276,8 @@ $env:TMP = $env:TEMP
 - **52.0 按原生控件实测尺寸校准手表详情面板**：用户用布局边界指出51.99的自绘控件字号、粗细和卡片尺寸与系统原生 Enco 面板不一致。对照同机原生 `OneSpaceDetailActivity` 的控件树与截图像素，发现原生使用 OPPO Sans 4.0：主标题为 OPPO Sans Bold 28sp、电量数字约13sp Bold、状态与分组约12sp Bold、操作标题16sp Bold、副标题13.6sp SemiBold；51.99用的系统默认字体、23sp/18sp操作标题副标题和较小圆角均偏大或偏轻。52.0显式加载模块内可变字体的 `wght` 轴，按原生实测重排像素尺寸。最终实机控件边界：面板顶部 y674（原生674）；关闭按钮与更多按钮 `[56,730][266,870]`、`[1076,730][1216,870]`（与原生完全一致）；主标题 y947..1078（原生947..1078）；电量文字 y1084..1149（原生1084..1149）；通用设置 `[112,1983][276,2040]`（原生 `[112,1982][280,2039]`）；设置行整行点击区 `[0,2068][1272,2290]`（原生 `[0,2067][1272,2289]`），标题约220×76、原生224×76，副标题552×62、原生552×62。实机复验关闭/点外部只收起面板，面板内设置行可进入 OHealth；配色与52.0前一致，电量84和已连接状态保留。
 
 - **52.1 面板电量改用系统原生电池素材**：用户反馈52.0自绘电池的轮廓、比例和填充都与系统不同，要求不要自行绘制。排查确认同机 `com.oplus.melody` 的原生单电池组件使用标准 horizontal `ProgressBar`：`foreground=melody_ui_battery_style_default_frame`（23×12dp 矢量外框）、`progressDrawable=melody_ui_pop_battery_progressbar_progress_drawable`（内缩黑色填充），并按实际电量设置 progress。52.1 移除 `BatteryGlyph.onDraw` 全部路径，改由 MyDevices 进程创建 `com.oplus.melody` 的包上下文直接解析加载这两项系统 drawable，放进原生 `ProgressBar` 设置真实 progress 与和系统一致的文字/图标着色；不内置、不临摹、不重画电池形状。电量行现在只显示系统式数值（如 `83`，无 `%`），图标布局 23×12dp（实机 ProgressBar `[63,1095][144,1137]`）。实机复测时真实读数从84降到83，面板同步绘制黑色填充约83%的系统电池图标；点击“手表设置”仍正常进入 OHealth。
+
+- **52.2 面板呼出/退出改为系统 COUI 原生底部弹层动效**：用户提供原生 Enco 面板录屏，要求动画直接使用系统实现。逐帧检查参考录屏：面板从底部弹入约0.504–0.532s，关闭下滑约0.248s，背景在整个过渡中由亮变暗/反向恢复。确认 `com.oplus.melody` 的 `OneSpaceDetailActivity` 实际由 `COUIBottomSheetDialogFragment` 启动 `COUIBottomSheetDialog`，且相同类已内置于设备空间 `com.heytap.mydevices`。52.2 不再使用普通 `android.app.Dialog` 或手动设置窗口位置，而是从 MyDevices 的 ClassLoader 反射实例化其内置的 `COUIBottomSheetDialog(Activity, R.style.DefaultBottomSheetDialog, Float.MIN_VALUE, Float.MIN_VALUE)`，调用与原生 fragment 一致的 `setShowInDialogFragment(true)` / `setBackgroundBlur(true)` / 边缘贴合 / 禁止拖拽配置，仅把自有的内容 View 交给原生容器承载。原生容器负责呼出、退出、遮罩和弹簧曲线，模块无任何动画代码。实机 screenrecord 逐帧测量本机结果：呼出0.510–0.511s、退出0.220–0.227s，与参考原生的0.504–0.532s / 0.248s一致；下滑时面板顶边序列与参考同向同节奏，遮罩恢复到原亮度。最终静止布局、真实电池素材及点击交互均保持正常。
 
 ## 已知限制
 

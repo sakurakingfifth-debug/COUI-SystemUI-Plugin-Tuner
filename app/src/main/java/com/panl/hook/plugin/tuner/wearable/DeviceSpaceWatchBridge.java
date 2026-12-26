@@ -65,6 +65,7 @@ public final class DeviceSpaceWatchBridge {
     public static void install(ClassLoader cl) {
         if (sInstalled) return;
         sInstalled = true;
+        WearableDetailSheet.attachClassLoader(cl);
         try {
             // aa.zo 的方法被 ART/R8 内联，直接 hook 其方法体不会命中；改挂它必经的
             // framework Binder 边界 ContentProviderClient.query（系统类不会被内联）。

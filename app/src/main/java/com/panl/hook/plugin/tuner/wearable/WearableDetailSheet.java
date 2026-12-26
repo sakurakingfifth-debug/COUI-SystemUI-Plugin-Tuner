@@ -12,19 +12,15 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.os.Build;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -58,8 +54,14 @@ public final class WearableDetailSheet {
     private static final int SHEET_BG = 0xFFF0F0F0;
     private static final int CARD_BG = 0xFFFFFFFF;
     private static Dialog sDialog;
+    private static ClassLoader sAppLoader;
 
     private WearableDetailSheet() {
+    }
+
+    /** 记录设备空间自己的 ClassLoader，供反射实例化其内置的原生 COUI BottomSheetDialog。 */
+    public static void attachClassLoader(ClassLoader appLoader) {
+        sAppLoader = appLoader;
     }
 
     /** 由设备空间进程里的桥接钩子调用，所有视图都在当前 MyDevices 前台 Activity 上。 */
@@ -80,53 +82,62 @@ public final class WearableDetailSheet {
                 try { sDialog.dismiss(); } catch (Throwable ignored) {}
                 sDialog = null;
             }
-            Dialog dialog = new Dialog(activity);
-            dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            // 直接实例化设备空间进程内置的 OPPO COUI 原生底部面板。它的呼出/退出、
+            // 遮罩淡变、位移动画与弹性回弹由 com.coui.appcompat.panel.COUIBottomSheetDialog
+            // 自己完成，模块不绘制任何过渡帧，也不自定义窗口动画。
+            Dialog dialog = createNativeCouiDialog(activity);
+            if (dialog == null) {
+                XposedBridge.log(TAG + "in-place sheet: native COUI dialog unavailable");
+                return false;
+            }
             dialog.setCanceledOnTouchOutside(true);
+            dialog.setCancelable(true);
             String title = displayName(rawName);
             View content = buildContent(activity, activity, module, title, watch, battery, dialog);
-            // 透明全屏窗口 + 底部子视图：面板背景一直铺到手势导航栏下方，和原生详情一致。
-            FrameLayout root = new FrameLayout(activity);
-            root.setBackgroundColor(Color.TRANSPARENT);
-            root.setOnClickListener(v -> dialog.dismiss());
-            // Dialog 的内容坐标从状态栏下方开始；补上状态栏高度，使面板可见上沿落在
-            // 与原生详情相同的屏幕 y（本机 674px），而不是被状态栏整体推低。
-            int sheetHeight = Math.round(599.3f * activity.getResources().getDisplayMetrics().density)
-                    + statusBarHeight(activity);
-            root.addView(content, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, sheetHeight, Gravity.BOTTOM));
-            dialog.setContentView(root, new ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            dialog.setContentView(content);
+            // 与原生 COUIBottomSheetDialogFragment 相同的初始化：按 dialog fragment 的
+            // 全宽贴底形态显示，并使用系统面板背景/遮罩与弹簧动效；仅作为点击呼出的面板。
+            invokeOptional(dialog, "setShowInDialogFragment", true);
+            invokeOptional(dialog, "setCouiPanelEdgeToEdgeEnable", true);
+            invokeOptional(dialog, "setBackgroundBlur", true);
+            invokeOptional(dialog, "setDraggable", false);
+            invokeOptional(dialog, "setCanPullUp", false);
             dialog.setOnDismissListener(d -> { if (sDialog == d) sDialog = null; });
-            Window window = dialog.getWindow();
-            if (window != null) {
-                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
-                window.setDimAmount(0.20f);
-                window.setGravity(Gravity.BOTTOM);
-                if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
-                window.setStatusBarColor(Color.TRANSPARENT);
-                window.setNavigationBarColor(Color.TRANSPARENT);
-            }
             dialog.show();
             sDialog = dialog;
-            if (window != null) {
-                android.util.DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
-                WindowManager.LayoutParams lp = window.getAttributes();
-                lp.width = metrics.widthPixels;
-                lp.height = metrics.heightPixels;
-                lp.gravity = Gravity.TOP | Gravity.START;
-                lp.x = 0;
-                lp.y = 0;
-                lp.dimAmount = 0.20f;
-                window.setAttributes(lp);
-                window.setLayout(metrics.widthPixels, metrics.heightPixels);
-            }
             return true;
         } catch (Throwable t) {
             XposedBridge.log(TAG + "in-place sheet failed: " + t);
             return false;
+        }
+    }
+
+    private static Dialog createNativeCouiDialog(Activity activity) {
+        try {
+            ClassLoader loader = sAppLoader != null ? sAppLoader : activity.getClassLoader();
+            Class<?> cls = Class.forName("com.coui.appcompat.panel.COUIBottomSheetDialog", false, loader);
+            Resources res = activity.getResources();
+            int style = res.getIdentifier("DefaultBottomSheetDialog", "style", activity.getPackageName());
+            java.lang.reflect.Constructor<?> ctor = cls.getConstructor(
+                    Context.class, int.class, float.class, float.class);
+            // 与原生 COUIBottomSheetDialogFragment.onCreateDialog 完全相同的构造参数。
+            Object instance = ctor.newInstance(activity, style, Float.MIN_VALUE, Float.MIN_VALUE);
+            return instance instanceof Dialog ? (Dialog) instance : null;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "native COUI dialog creation failed: " + t);
+            return null;
+        }
+    }
+
+    private static void invokeOptional(Dialog dialog, String name, Object... args) {
+        try {
+            for (java.lang.reflect.Method method : dialog.getClass().getMethods()) {
+                if (!method.getName().equals(name) || method.getParameterTypes().length != args.length) continue;
+                method.invoke(dialog, args);
+                return;
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "native COUI dialog " + name + " unavailable: " + t);
         }
     }
 
@@ -233,8 +244,8 @@ public final class WearableDetailSheet {
         bg.setCornerRadii(new float[]{radius, radius, radius, radius, 0, 0, 0, 0});
         sheet.setBackground(bg);
         sheet.setClipToOutline(true);
-        sheet.setPadding(dp(d, 16), dp(d, 16), dp(d, 16), dp(d, 83));
-        // 与同机原生底部详情同高：底边固定在屏幕底部，面板上沿落在约 193dp。
+        sheet.setPadding(dp(d, 16), dp(d, 16), dp(d, 16), dp(d, 92.7f));
+        // 与同机原生底部详情同高；COUI 原生 BottomSheet 按内容高度从底部弹入。
         sheet.setMinimumHeight(dp(d, 599.3f));
 
         // 顶部：原生同款左侧“关闭”药丸与右侧圆形更多按钮。
@@ -414,21 +425,7 @@ public final class WearableDetailSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         footLp.topMargin = dp(d, 30);
         sheet.addView(footnote, footLp);
-        // 显式底部留白撑起面板总高，使上沿固定在同机原生详情的 y=674px。
-        View bottomSpace = new View(ctx);
-        bottomSpace.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        sheet.addView(bottomSpace, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 41)));
         return sheet;
-    }
-
-    private static int statusBarHeight(Context context) {
-        try {
-            int id = context.getResources().getIdentifier("status_bar_height", "dimen", "android");
-            return id > 0 ? context.getResources().getDimensionPixelSize(id) : 0;
-        } catch (Throwable ignored) {
-            return 0;
-        }
     }
 
     private static void openOHealth(Activity activity, Dialog dialog) {
