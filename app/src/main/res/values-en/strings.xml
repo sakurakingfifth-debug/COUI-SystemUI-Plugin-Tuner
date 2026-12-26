@@ -47,7 +47,7 @@
     <string name="desktop_windows">Maximum windows</string>
     <string name="desktop_reboot_hint">Takes effect after rebooting the phone (or restarting system_server).</string>
     <string name="desktop_icon_align">Align icons on labeled home screens</string>
-    <string name="desktop_icon_align_sub">With app labels shown, use the label-free margins for wide icons and folders so their left and right edges line up with ordinary icons. Off by default.</string>
+    <string name="desktop_icon_align_sub">Fixes possible misalignment between large and regular icons on some devices</string>
     <string name="entry_gallery">Gallery</string>
     <string name="sub_entry_gallery">Length of exported live photos</string>
     <string name="entry_cc">Control center</string>

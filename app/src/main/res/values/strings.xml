@@ -50,7 +50,7 @@
     <string name="desktop_windows">最大窗口数</string>
     <string name="desktop_reboot_hint">修改后需要重启手机（或重启 system_server）才会生效。</string>
     <string name="desktop_icon_align">有字桌面图标对齐</string>
-    <string name="desktop_icon_align_sub">有字模式下，让横向大图标和文件夹沿用无字桌面的留白，左右边界与普通图标对齐；默认关闭。</string>
+    <string name="desktop_icon_align_sub">优化部分设备可能出现的大小图标不对齐的问题</string>
     <string name="entry_gallery">相册</string>
     <string name="sub_entry_gallery">导出实况照片的时长</string>
     <string name="entry_cc">控制中心</string>
