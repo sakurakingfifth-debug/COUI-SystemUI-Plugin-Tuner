@@ -275,14 +275,36 @@ public final class DeviceSpaceWatchBridge {
         conn.put("lastConnectTime", now);
         conn.put("lastDisconnectTime", now);
         j.put("connection", conn);
-        j.put("data", new JSONObject().put("model", name).toString());
+        // 设备空间的 CardsManager 按白名单产品型号取卡片模板，不能用蓝牙显示名。
+        // OWW242 是产品白名单中的 OnePlus Watch 3（产品ID sAm2，支持 watch 卡片）。
+        String n = name.toLowerCase(Locale.ROOT);
+        String model = n.contains("oneplus") && n.contains("watch 3") ? "OWW242"
+                : n.contains("oneplus") && n.contains("watch 2") ? "OWW221"
+                : n.contains("oneplus") && n.contains("watch 2r") ? "OWW231" : "OWW242";
+        j.put("data", new JSONObject().put("model", model).toString());
         j.put("mDeviceId", id);
         j.put("feature", 0);
         j.put("iconUrl", "");
         j.put("isActive", false);
         j.put("isSupportNoiseCanceling", false);
         j.put("linkageVersion", 0);
-        j.put("mActionMenuList", new JSONArray());
+        // 复用设备空间原生 RemoteCards 的 deepLinks 动作结构。缺少它时卡片只能显示；
+        // 点击会去查并不存在的 RemoteCards 绑定并提示重新配对。国际版手表由 OHealth
+        // 持有真实会话，点击直接交还原厂设备页即可，不伪造任何蓝牙/健康操作。
+        JSONObject action = new JSONObject();
+        action.put("intentExtraList", new JSONArray());
+        action.put("mDeepLinksUrl", "healthap://app/path=100?extra_launch_type=7&tab=3");
+        action.put("mDeviceId", mac);
+        action.put("mMenuActionType", "deepLinks");
+        action.put("mMenuIconId", 2131231736);
+        action.put("mMenuIconIdDark", -1);
+        action.put("mMenuIconUrl", "");
+        action.put("mMenuIntentAction", "");
+        action.put("mMenuIntentClass", "");
+        action.put("mMenuIntentHaveExtra", 0);
+        action.put("mMenuIntentPackage", "com.heytap.health.international");
+        action.put("mMenuName", "");
+        j.put("mActionMenuList", new JSONArray().put(action));
         j.put("mAuthority", E_BADGE_URI);
         j.put("mBatteryList", new JSONArray());
         j.put("mConnectState", "CONNECTED");
@@ -292,7 +314,7 @@ public final class DeviceSpaceWatchBridge {
         j.put("mIsSupportMultiConnect", false);
         j.put("mPriority", 0);
         j.put("mMacAddress", mac);
-        j.put("modelId", name);
+        j.put("modelId", model);
         j.put("mDeviceName", name);
         j.put("shortcuts", new JSONArray());
         j.put("status", 0);

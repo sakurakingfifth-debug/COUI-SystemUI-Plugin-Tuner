@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`51.95`（`versionCode 685`）。源码包文件名中的 `51.95` 不是构建元数据里的版本号。
+当前工程版本：`51.96`（`versionCode 686`）。源码包文件名中的 `51.96` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -258,6 +258,8 @@ $env:TMP = $env:TEMP
 - **51.92 设备空间识别国际版 OHealth 已配对的欧加穿戴**：“特性补全”页新增默认关闭的 `fct_device_space_watch_bridge`，在 `com.heytap.mydevices` 进程内为国际版 OHealth 已与手机蓝牙配对的一加/OPPO/realme 手表/手环补出原生 WATCH 卡片，不修改国际版应用、配对、账号或健康数据；原始设备查询结果与关闭状态保持不变。`com.heytap.mydevices` 已加入推荐作用域。因新推荐包需要用户在 LSPosed 中手动勾选（模块无法代替 LSPosed 启用自身作用域），本条只完成构建、安装、入口UI与推荐清单核对，尚未在已勾选作用域下完成端到端卡片实机验证。
 
 - **51.95 修复设备空间桥接不生效**：51.92 安装后用户反馈仍无卡片，排查发现两层原因：测试结束时复位使开关为0；开启后原钩子挂在 `aa.zo` 私有查询方法上，但 ART/R8 内联导致 after 回调未命中。51.93/51.94 增补上下文回退与更底层的查询入口，51.95 最终在这组调用的 framework Binder 边界 `ContentProviderClient.query` 包装返回 Cursor，将已配对 OnePlus Watch 3 的 WATCH JSON 注入。设备空间重新打开后实机确认由“9个设备”变为“10个设备”，首行出现 **OnePlus Watch… / 已连接** 卡片（通用手表占位图，无虚报电量），日志无异常。开关保持开启，用户已勾选的推荐作用域保留。
+
+- **51.96 手表卡片补齐原生型号与 deepLinks 动作**：用户反馈51.95卡片显示“设备连接异常，请重新配对”。日志 `click METHOD_CLICK_BIND_CARD / get bind device: null,null` 与 `getCardData error -111 / models=[OnePlus Watch 3 01R0]` 说明桥接 JSON 用显示名充当 `modelId`，且动作菜单为空，卡片只能显示。51.96 从设备空间 `product_white_list.json` 取 OnePlus Watch 3 的原生白名单型号 `OWW242`（产品ID sAm2），写入 `modelId`/`data.model`，并按原生 RemoteCards 结构补入指向 `healthap://app/path=100?extra_launch_type=7&tab=3` 的 deepLinks 动作。实机重新打开后日志产品列表已识别 `OWW242`，原先针对手表型号的 `getCardData -111` 和点击“重新配对”不再出现，卡片保留10设备首行“OnePlus Watch…/已连接”。底层健康/通知数据仍由 OHealth 管理。
 
 ## 已知限制
 
