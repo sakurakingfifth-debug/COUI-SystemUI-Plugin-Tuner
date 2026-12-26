@@ -37,6 +37,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -67,6 +68,8 @@ public final class DeviceSpaceWatchBridge {
     private static boolean sInstalled;
     private static boolean sControlCentreInstalled;
     private static boolean sLaunchRoutingInstalled;
+    private static boolean sDeviceManagerRefreshInstalled;
+    private static final AtomicBoolean sAutoRefreshStarted = new AtomicBoolean();
     /** 桌面即时卡片点击手表时发出的原厂 eBadge 详情 Intent。 */
     private static final String E_BADGE_PACKAGE = "com.oplus.ebadge";
     private static final String ACTION_DEVICE_DETAILED_PANEL =
@@ -273,6 +276,7 @@ public final class DeviceSpaceWatchBridge {
         WearableDetailSheet.attachClassLoader(cl);
         WatchFaceCardBridge.installClient();
         hookTransparentSheetHost(cl);
+        installDeviceManagerRefresh(cl);
         try {
             // aa.zo 的方法被 ART/R8 内联，直接 hook 其方法体不会命中；改挂它必经的
             // framework Binder 边界 ContentProviderClient.query（系统类不会被内联）。
@@ -484,6 +488,104 @@ public final class DeviceSpaceWatchBridge {
         } catch (Throwable t) {
             XposedBridge.log(TAG + "install failed: " + t);
         }
+    }
+
+    /**
+     * 设备空间会把扫描结果长期留在自己的本地缓存里，单纯重启进程后仍直接显示旧的卡片列表，
+     * 不会重新询问 eBadge Provider。临时 root 恢复后桥接 Hook 虽然已经装载，但手表仍会被
+     * 旧缓存遮住。这里在设备空间进程启动并创建自己的 DevicesManager 后，仅在桥接开关打开、
+     * 且确有已连接的欧加穿戴设备时，请求它按原厂流程重新扫描 eBadge；不直接改它的数据库或内存缓存。
+     */
+    private static void installDeviceManagerRefresh(ClassLoader cl) {
+        if (sDeviceManagerRefreshInstalled) return;
+        sDeviceManagerRefreshInstalled = true;
+        try {
+            Class<?> managerClass = Class.forName(
+                    "com.heytap.mydevices.core.device.DevicesManager", false, cl);
+            XposedBridge.hookAllConstructors(managerClass, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam param) {
+                    final Object manager = param.thisObject;
+                    log("DevicesManager ready; schedule native rescan");
+                    if (!sAutoRefreshStarted.compareAndSet(false, true)) return;
+                    scheduleNativeRescan(manager, 0);
+                }
+            });
+            log("hooked DevicesManager constructor");
+        } catch (Throwable t) {
+            log("DevicesManager refresh unavailable: " + t);
+        }
+    }
+
+    private static void scheduleNativeRescan(final Object manager, final int attempt) {
+        if (attempt > 4) return;
+        long delay = attempt == 0 ? 2200L : 3500L;
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            try {
+                Context ctx = AppCtx.current();
+                if (ctx == null || !enabled(ctx)) return;
+                if (!hasConnectedOplusWearable(ctx)) {
+                    log("native rescan waiting: no connected wearable");
+                    scheduleNativeRescan(manager, attempt + 1);
+                    return;
+                }
+                Method scan = manager.getClass().getMethod(
+                        "scanDeviceApp", String.class, boolean.class);
+                resetLaunchScanLimiter(manager.getClass().getClassLoader());
+                scan.invoke(manager, E_BADGE_PACKAGE, true);
+                log("native rescan requested ebadge");
+            } catch (Throwable t) {
+                log("native rescan failed attempt=" + attempt + " " + t);
+                scheduleNativeRescan(manager, attempt + 1);
+            }
+        }, delay);
+    }
+
+    /**
+     * 原厂用 aa.yo 的 24 小时启动扫描限频拦住短时间内的重复扫描（缓存里的旧结果也因此长期不刷新）。
+     * 这里仅在自动补回流程中调用它自己的 clearHasScanDeviceApp(pkg)，清除该包的本次限频标记，
+     * 让紧接着的 scanDeviceApp 真正走原厂扫描；不改设备库，不重启 Bluetooth，也不改其他包的标记。
+     */
+    private static void resetLaunchScanLimiter(ClassLoader cl) {
+        try {
+            Class<?> limiterClass = Class.forName("aa.yo", false, cl);
+            Object limiter = limiterClass.getDeclaredConstructor().newInstance();
+            limiterClass.getMethod("b", String.class).invoke(limiter, E_BADGE_PACKAGE);
+            log("launch scan limiter cleared for ebadge");
+        } catch (Throwable t) {
+            log("launch scan limiter reset failed: " + t);
+        }
+    }
+
+    /** 自动补回只针对系统蓝牙当前确实已连接的欧加手表/手环；仅已配对但离线时不触发重扫。 */
+    private static boolean hasConnectedOplusWearable(Context ctx) {
+        try {
+            BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
+            BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+            if (adapter == null || !adapter.isEnabled()) return false;
+            Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+            if (bonded == null) return false;
+            for (BluetoothDevice d : bonded) {
+                String name = null;
+                try { name = d.getName(); } catch (Throwable ignored) {}
+                if (!isOplusWearableName(name)) continue;
+                if (bluetoothDeviceConnected(d)) return true;
+            }
+        } catch (Throwable t) {
+            log("connected wearable check failed: " + t);
+        }
+        return false;
+    }
+
+    /** BluetoothDevice.isConnected() 是隐藏 API，由 Xposed 进程反射；不可用时退回真实电量缓存判断。 */
+    private static boolean bluetoothDeviceConnected(BluetoothDevice device) {
+        try {
+            Method isConnected = BluetoothDevice.class.getDeclaredMethod("isConnected");
+            isConnected.setAccessible(true);
+            Object value = isConnected.invoke(device);
+            if (value instanceof Boolean) return (Boolean) value;
+        } catch (Throwable ignored) {
+        }
+        return systemBatteryLevel(device) >= 0;
     }
 
     /**

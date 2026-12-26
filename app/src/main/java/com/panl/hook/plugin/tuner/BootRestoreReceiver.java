@@ -33,6 +33,13 @@ public class BootRestoreReceiver extends BroadcastReceiver {
                 com.panl.hook.plugin.tuner.feature.FeatureProperties.restore(app);
             } catch (Throwable ignored) {
             }
+            // 若这次启动时已有 root（或稍早的 root 恢复已把 su 带上），同步 service.d 恢复脚本。
+            try {
+                boolean watchBridge = android.provider.Settings.Global.getInt(
+                        app.getContentResolver(), Const.K_DEVICE_SPACE_WATCH_BRIDGE, 0) != 0;
+                WatchRecoveryScript.INSTANCE.sync(app, watchBridge);
+            } catch (Throwable ignored) {
+            }
         }, "fct-boot-restore").start();
     }
 }

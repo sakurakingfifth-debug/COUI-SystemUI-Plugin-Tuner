@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`52.14`（`versionCode 704`）。源码包文件名中的 `52.14` 不是构建元数据里的版本号。
+当前工程版本：`52.16`（`versionCode 706`）。源码包文件名中的 `52.16` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -43,7 +43,7 @@
 
 ### 设备空间 → 识别国际版 OHealth 穿戴设备（51.92 起）
 
-**功能 → 特性补全 → 设备空间** 新增“识别国际版 OHealth 穿戴设备”开关，设置键 `fct_device_space_watch_bridge`（Global，缺省/0 关闭）。请同时在 LSPosed 中把已加入推荐列表的 **设备空间 `com.heytap.mydevices`** 勾选，开启开关后重新打开设备空间。
+**功能 → 特性补全 → 设备空间** 新增“识别国际版 OHealth 穿戴设备”开关，设置键 `fct_device_space_watch_bridge`（Global，缺省/0 关闭）。请同时在 LSPosed 中把已加入推荐列表的 **设备空间 `com.heytap.mydevices`** 勾选。开启后会自动同步临时 root 恢复脚本；临时 root 恢复时会自动补回已连接手表的卡片和磁贴，也可随时点开关下方的“手动刷新”立即重新扫描。
 
 - ColorOS 17 的 `com.heytap.mydevices` 是 domesticRelease：只扫描大陆版 `com.heytap.health` 的 `oplus.devicecards.provider`；国际版 `com.heytap.health.international`（OHealth）不含该 provider/协议。因此非大陆版的一加/OPPO/realme 手表/手环即使在 OHealth 已配对并在线，设备空间也不会出现卡片。实机确认了列表9个设备、OHealth 显示已连接 OnePlus Watch3，而设备空间默认查询不到。
 - 51.92 的 `DeviceSpaceWatchBridge` 在设备空间进程内挂接其通用蓝牙设备提供者的读取出口。仅在开关开启时，用 Android 标准 `BluetoothAdapter.getBondedDevices()` 找出**蓝牙已配对且名称属于一加/OPPO/realme 的 Watch/Band/手表/手环**，按原生 `DeviceModel` JSON 格式追加 `WATCH` 卡片；ID取该 MAC 的稳定哈希，名称/MAC 来自真实已配设备，不修改 OHealth、不伪造配对、不改云端或健康数据。健康数据不填造；通知、表盘、固件、运动健康数据仍由原版 OHealth 管理。
@@ -65,6 +65,8 @@
 - **52.12** 将“我的表盘”当前选中标记改为完整的同心圆绿框：表盘缩略图、白色留空、绿色圆环三层由内到外排列；绿框闭合覆盖整圆并位于缩略图上层，不再被方形预览底遮成四段边缘，横竖屏同步生效。
 - **52.13** 校准竖屏手表主图的上下留白：保持225dp主图和表盘卡片不变，将主图上边距由1dp调到17dp、下方“我的表盘”卡片上边距由10dp调到16dp，扣除图片资源自带透明边距后，可见表带上下与状态行、表盘卡片之间均约20dp，解决上紧下松及贴边的问题。
 - **52.14** 精简“特性补全 → 设备空间 → 识别国际版 OHealth 穿戴设备”开关下的说明：保留“让设备空间显示已与手机配对的一加、OPPO、realme 手表或手环。”，只删除后面“请在 LSPosed 勾选设备空间，开启后重新打开设备空间。”的配置指引；卡片随副标题由四行收为两行，开关状态、保存键值和穿戴桥接功能均不变。
+- **52.15** 临时 root 恢复后自动补回已连接手表的设备空间卡片与控制中心磁贴。只有 root 重新可用且系统蓝牙报告欧加手表/手环已连接时才处理：模块开启该开关时把 `watch_recovery.sh` 安装到 `/data/adb/service.d`，关闭时删除；KernelSU 恢复临时 root 会执行该脚本，它等 LSPosed 就绪后只热重启 SystemUI 与 MyDevices，不重启手机。MyDevices 启动时由 `DeviceSpaceWatchBridge` 挂接原厂 `DevicesManager`，仅在开关开启且确有已连接欧加穿戴时清除 eBadge 的启动扫描限频并请求原厂重扫，使旧缓存更新并自动出现手表卡片、磁贴。无 root 期间模块无法执行，必须等临时 root 恢复；脚本按本次启动与 lspd 进程去重，同一轮 root 不重复重启。
+- **52.16** 在“特性补全 → 设备空间 → 识别国际版 OHealth 穿戴设备”开关下方新增“手动刷新”按钮，复用同一份持久化恢复脚本：先同步最新脚本，再以 `--refresh` 和一次性 token 执行，不依赖本轮 root 会话是否已自动处理。刷新期间按钮显示“正在刷新…”并禁用；完成后恢复并用 Toast 告知结果，包括刷新完成、未检测到已连接手表、未开启开关、无 root、LSPosed 未就绪、已有刷新正在进行或超时。开关关闭时按钮禁用；仅在已连接欧加穿戴设备时热重启/重扫。
 - 开关关闭、未找到匹配设备或非通用蓝牙提供者查询时完全放行原结果。`com.heytap.mydevices` 已加入 `res/values/arrays.xml` 的 `xposed_scope` 推荐应用列表，并更新模块内说明；LSPosed 已勾选的其他作用域不受影响。
 
 ### 系统软件精简 → 软件商店
@@ -331,6 +333,10 @@ $env:TMP = $env:TEMP
 
 - **52.14 只删除红圈内的 LSPosed 指引**：用户圈出“识别国际版 OHealth 穿戴设备”开关下的后半段说明，随后明确不是删除全部说明。放大标注确认红圈从“手环”后的“；请在”开始，包住“LSPosed 勾选设备空间，开启后重新打开设备空间。”；前半句是功能用途说明，应保留。`FeatureCompletionSection.kt` 的独立内联 `subtitle` 从“让设备空间显示已与手机配对的一加、OPPO、realme 手表或手环；请在 LSPosed 勾选设备空间，开启后重新打开设备空间。”改为“让设备空间显示已与手机配对的一加、OPPO、realme 手表或手环。”，标题、右侧开关和 `onChange` 保存 `fct_device_space_watch_bridge` 的代码保持原样。
 - **52.14 实机验证**：最终 `52.14 / 704` 安装后打开模块的“特性补全”页。控件树确认“识别国际版 OHealth 穿戴设备”及保留说明“让设备空间显示已与手机配对的一加、OPPO、realme 手表或手环。”存在，整个控件树不再包含“LSPosed”“重新打开”“勾选设备空间”等已删指引；实机截图中说明只占两行，设备空间卡片从原来的多行高度自然收紧，右侧开关仍为开启的红色状态，其余显示参数和其他设置分组保持正常。
+
+- **52.15 实机验证**：重启丢失临时 root 后，OHealth 与蓝牙均显示 OnePlus Watch 3 在线，但 SystemUI/MyDevices 的旧缓存只有 9 个设备、无手表。恢复 root 与 LSPosed 后确认桥接能读到手表及真实电量80；仅重启 MyDevices 或 SystemUI 仍读旧缓存，且原厂 `DeviceAppLaunchScanLimiter` 拦住了重复 eBadge 扫描。最终模块在 MyDevices 17.25.32 中通过自身 `DevicesManager.scanDeviceApp("com.oplus.ebadge", true)` 并先调用其 `clearHasScanDeviceApp` 解除限频，日志确认 `injected watches=1 rows=2`、`raw injected watches=1 total=3`；设备空间自动变为10个设备，OnePlus Watch 3 卡片显示真实外观与80电量，控制中心设备空间出现手表与 Enco 两枚磁贴。随后直接执行模块安装的 `service.d` 脚本模拟 root 恢复：日志确认仅在检测到已连接穿戴后停止旧 SystemUI `4328`、重载为 `11204`，MyDevices 自动重建为 `11819/11978`，无需手动打开设备空间或开关，模块日志再次出现自动重扫与两条注入记录；同轮重复执行只记录 `already handled for this root session`，进程号不变。全程未重启手机，测试结束 root 正常。
+
+- **52.16 实机验证**：最终 `52.16 / 706` 安装后，“手动刷新”位于“设备空间”分组白卡内，顺序为“识别国际版 OHealth 穿戴设备”标题、原说明两行、按钮；不再出现在上方“质感视效”之后。开关开启时按钮为主色浅底可用状态。点击后控件树中的按钮文字立即变为“正在刷新…”，Global 状态由 `started` → `restarting` → `done`；持久化脚本日志确认先停止旧 SystemUI `17874`、再重载为 `24230`，MyDevices 重建为 `24736/24848`，随后模块日志正常出现 `native rescan requested ebadge`、`injected watches=1 rows=2`、`raw injected watches=1 total=3`。完成后按钮恢复“手动刷新”可用状态；测试全程 root 正常，未重启手机。
 
 ## 已知限制
 

@@ -1,7 +1,9 @@
 package com.panl.hook.plugin.tuner.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -9,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -20,8 +23,11 @@ import androidx.compose.ui.unit.dp
 import com.panl.hook.plugin.tuner.Const
 import com.panl.hook.plugin.tuner.Prefs
 import com.panl.hook.plugin.tuner.R
+import com.panl.hook.plugin.tuner.WatchRecoveryScript
 import com.panl.hook.plugin.tuner.feature.FeatureProperties
 import com.panl.pui.PuiGroup
+import com.panl.pui.PuiButton
+import com.panl.pui.PuiButtonStyle
 import com.panl.pui.PuiSliderRow
 import com.panl.pui.PuiSwitchRow
 
@@ -41,6 +47,7 @@ internal fun FeatureCompletionSection() {
     val watchBridge = remember {
         PrefToggleState(Prefs.getInt(ctx, Const.K_DEVICE_SPACE_WATCH_BRIDGE, 0) != 0)
     }
+    var watchRefreshing by remember { mutableStateOf(false) }
     var gaussLevel by remember {
         mutableIntStateOf(Prefs.getInt(ctx, FeatureProperties.K_GAUSS_LEVEL, 3).coerceIn(1, 3))
     }
@@ -165,10 +172,37 @@ internal fun FeatureCompletionSection() {
                     val token = watchBridge.request(want)
                     Prefs.putGlobalAsync(ctx, Const.K_DEVICE_SPACE_WATCH_BRIDGE, if (want) 1 else 0) { r ->
                         if (watchBridge.settle(token, want, r)) showSaveFailure(appCtx, r)
+                        else if (r == Prefs.OK) WatchRecoveryScript.sync(appCtx, want)
                     }
                 },
                 showDivider = false
             )
+            PuiButton(
+                text = if (watchRefreshing) "正在刷新…" else "手动刷新",
+                onClick = {
+                    watchRefreshing = true
+                    WatchRecoveryScript.refreshNow(appCtx) { status ->
+                        watchRefreshing = false
+                        val message = when (status) {
+                            "done" -> "刷新完成，已重新扫描手表"
+                            "no_watch" -> "未检测到已连接的欧加手表或手环"
+                            "disabled" -> "请先开启识别国际版穿戴设备"
+                            "no_root" -> "未获得 Root 权限，无法刷新"
+                            "no_lspd" -> "LSPosed 尚未就绪，请稍后重试"
+                            "busy" -> "正在刷新，请稍候"
+                            "timeout" -> "刷新超时，请查看设备空间是否恢复"
+                            else -> "刷新失败，请稍后重试"
+                        }
+                        Toast.makeText(appCtx, message, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                style = PuiButtonStyle.Tonal,
+                enabled = watchBridge.checked && !watchRefreshing
+            )
+            Spacer(Modifier.height(14.dp))
         }
     }
 }

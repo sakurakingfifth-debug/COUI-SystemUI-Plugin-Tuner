@@ -69,6 +69,11 @@ class MainActivity : ComponentActivity() {
         //    失败不落标记、下次启动重试。初始化失败时明确提示用户，不再静默。
         val appCtx = applicationContext
         Prefs.ensurePermissionAsync(this) {
+            // 已开启穿戴桥接的旧版本升级后没有 root 脚本，打开模块时补装/同步一次。
+            WatchRecoveryScript.sync(
+                appCtx,
+                Prefs.getInt(appCtx, Const.K_DEVICE_SPACE_WATCH_BRIDGE, 0) != 0
+            )
             com.panl.hook.plugin.tuner.FirstRun.applyAsync(this) { r ->
                 if (r != Prefs.OK) {
                     Toast.makeText(appCtx, Prefs.messageRes(r), Toast.LENGTH_LONG).show()
