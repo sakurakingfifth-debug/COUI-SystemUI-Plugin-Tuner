@@ -145,6 +145,8 @@ public final class NotificationLargeClockHook {
     private static final long SNAPSHOT_RETRY_MS = 1000L;
     /** 稳定态去抖：实时层刚恢复时先让它完成新 backdrop 绘制，再抓取横向快照。 */
     private static final long SNAPSHOT_SETTLE_MS = 48L;
+    /** 实时层重新着色后需连续稳定渲染数个显示帧，过早抓图会得到偏亮、失去通透折射的材质。 */
+    private static final long LIVE_MATERIAL_SETTLE_MS = 220L;
     /** 无快照返程时，控制中心完全滑出后再等数帧，让系统先呈现完整的通知页再露出实时玻璃。 */
     private static final long MISSING_HANDOFF_SETTLE_MS = 120L;
 
@@ -736,6 +738,7 @@ public final class NotificationLargeClockHook {
             s.liveLayerSuspended = true;
         } else if (s.liveLayerSuspended) {
             s.liveLayerSuspended = false;
+            s.liveResumedAt = now;
             big.refreshLiveBackdrop();
         }
         if (big.getScaleX() != scale) big.setScaleX(scale);
@@ -765,8 +768,12 @@ public final class NotificationLargeClockHook {
         // 控制中心根页已经完全离屏、通知页本身也已落稳即可取图。不能继续等
         // isControlCenterVisible()：它会滞后到原生分页收尾才变 false，若用户首次返回后
         // 很快再次拖动，窗口会被错过，横向阶段没有快照可显示，只剩背景里的桌面图标。
+        // 同时必须等实时层新 RenderEffect 连续呈现稳定材质，避免把刚恢复时的偏亮、
+        // 不通透过渡帧固化进快照；220ms后保留48ms去抖，首轮抓取约在实时层恢复后
+        // 270ms完成，仍早于首次快速再次拖动。
         boolean snapshotStable = s.reveal >= 1f && s.clockGrow >= 0.999f && !s.retreating
                 && progress >= 0.999f && Math.abs(panelDx) <= 0.5f
+                && (s.liveResumedAt == 0L || now - s.liveResumedAt >= LIVE_MATERIAL_SETTLE_MS)
                 && !ControlCentreModule.isControlCenterOnScreen();
         boolean snapshotTextChanged = s.horizontalSnapshot != null && s.snapshotClockText != null
                 && !s.snapshotClockText.contentEquals(source.getText());
@@ -1253,6 +1260,7 @@ public final class NotificationLargeClockHook {
         boolean retreating;
         boolean backdropWarmed;
         boolean liveLayerSuspended;
+        long liveResumedAt;
         boolean horizontalActive;
         float horizontalExit;
         long horizontalLastTime;
