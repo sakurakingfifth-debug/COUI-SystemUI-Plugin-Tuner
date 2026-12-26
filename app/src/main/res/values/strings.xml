@@ -215,7 +215,6 @@
     <string name="lbl_feature_texture">质感视效</string>
     <string name="sub_feature_texture">恢复完整材质动画效果</string>
     <string name="lbl_feature_volume_blur">音量条模糊</string>
-    <string name="sub_feature_volume_blur">控制音量条模糊：0关闭，1开启</string>
     <string name="lbl_feature_anim_custom">自定义系统动画等级</string>
     <string name="sub_feature_anim_custom">调整动画等级：1最高，4最低</string>
     <string name="lbl_feature_anim_level">动画等级</string>

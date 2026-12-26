@@ -76,7 +76,7 @@ internal fun FeatureCompletionSection() {
             PuiSwitchRow(
                 icon = null,
                 title = stringResource(R.string.lbl_feature_volume_blur),
-                subtitle = stringResource(R.string.sub_feature_volume_blur),
+                subtitle = "",
                 checked = volume.checked,
                 onChange = { want ->
                     val token = volume.request(want)
