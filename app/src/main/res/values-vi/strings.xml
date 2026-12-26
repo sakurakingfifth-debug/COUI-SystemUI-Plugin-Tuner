@@ -127,10 +127,6 @@
     <string name="lang_follow">Theo ngôn ngữ hệ thống</string>
     <string name="lang_title">Ngôn ngữ</string>
     <string name="lang_hint">Ứng dụng sẽ làm mới một lần sau khi chọn</string>
-    <string name="entry_xiaobu_assistant">Trợ lý Xiaobu</string>
-    <string name="sub_entry_xiaobu_assistant">Ẩn gợi ý báo cáo thường niên của Trợ lý Xiaobu</string>
-    <string name="lbl_xiaobu_hide_annual_report">Ẩn “Báo cáo thường niên Xiaobu”</string>
-    <string name="sub_xiaobu_hide_annual_report">Ẩn thẻ gợi ý báo cáo thường niên trên màn hình chính và lớp phủ giọng nói của Trợ lý Xiaobu</string>
     <string name="lbl_cc_glass_clock">Large notification clock</string>
     <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
 </resources>

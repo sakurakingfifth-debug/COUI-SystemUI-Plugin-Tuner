@@ -127,10 +127,6 @@
     <string name="lang_follow">စနစ်ဘာသာစကားအတိုင်း</string>
     <string name="lang_title">ဘာသာစကား</string>
     <string name="lang_hint">ရွေးပြီးနောက် အက်ပ် တစ်ခါ ပြန်လည်စတင်မည်</string>
-    <string name="entry_xiaobu_assistant">Xiaobu အကူအညီပေးသူ</string>
-    <string name="sub_entry_xiaobu_assistant">Xiaobu အကူအညီပေးသူ၏ နှစ်စဉ်အစီရင်ခံစာ အကြံပြုချက်များကို ဖျောက်ပါ</string>
-    <string name="lbl_xiaobu_hide_annual_report">“Xiaobu နှစ်စဉ်အစီရင်ခံစာ” ကို ဖျောက်ပါ</string>
-    <string name="sub_xiaobu_hide_annual_report">Xiaobu အကူအညီပေးသူ၏ ပင်မစခရင်နှင့် အသံအလွှာရှိ နှစ်စဉ်အစီရင်ခံစာ အကြံပြုကတ်ကို ဖျောက်ပါ</string>
     <string name="lbl_cc_glass_clock">Large notification clock</string>
     <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
 </resources>

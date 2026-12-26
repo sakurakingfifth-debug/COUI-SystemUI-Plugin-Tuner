@@ -127,10 +127,6 @@
     <string name="lang_follow">Sundin ang wika ng system</string>
     <string name="lang_title">Wika</string>
     <string name="lang_hint">Magre-refresh ang app nang isang beses pagkatapos pumili</string>
-    <string name="entry_xiaobu_assistant">Xiaobu Assistant</string>
-    <string name="sub_entry_xiaobu_assistant">Itago ang mga rekomendasyon ng taunang ulat ng Xiaobu Assistant</string>
-    <string name="lbl_xiaobu_hide_annual_report">Itago ang “Xiaobu Annual Report”</string>
-    <string name="sub_xiaobu_hide_annual_report">Itago ang recommendation card ng taunang ulat sa home screen at voice overlay ng Xiaobu Assistant</string>
     <string name="lbl_cc_glass_clock">Large notification clock</string>
     <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
 </resources>

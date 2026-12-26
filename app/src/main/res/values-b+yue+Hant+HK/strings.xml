@@ -127,10 +127,6 @@
     <string name="lang_follow">跟隨系統語言</string>
     <string name="lang_title">多語言</string>
     <string name="lang_hint">選好之後應用會重新整理一次</string>
-    <string name="entry_xiaobu_assistant">小布助手</string>
-    <string name="sub_entry_xiaobu_assistant">隱藏小布助手嘅年度報告推薦</string>
-    <string name="lbl_xiaobu_hide_annual_report">隱藏「小布年度報告」</string>
-    <string name="sub_xiaobu_hide_annual_report">關閉小布助手首頁同語音喚醒浮層入面嘅年度報告推薦卡</string>
     <string name="lbl_cc_glass_clock">大型通知時鐘</string>
     <string name="sub_cc_glass_clock">將通知中心頂部時間放大並置中顯示，保留原生字型、字重、顏色同材質</string>
 </resources>

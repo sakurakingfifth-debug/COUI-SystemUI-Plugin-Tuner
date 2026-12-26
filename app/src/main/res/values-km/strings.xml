@@ -127,10 +127,6 @@
     <string name="lang_follow">តាមភាសាប្រព័ន្ធ</string>
     <string name="lang_title">ភាសា</string>
     <string name="lang_hint">កម្មវិធីនឹងផ្ទុកឡើងវិញម្តងក្រោយជ្រើស</string>
-    <string name="entry_xiaobu_assistant">ជំនួយការ Xiaobu</string>
-    <string name="sub_entry_xiaobu_assistant">លាក់ការណែនាំរបាយការណ៍ប្រចាំឆ្នាំរបស់ជំនួយការ Xiaobu</string>
-    <string name="lbl_xiaobu_hide_annual_report">លាក់ “របាយការណ៍ប្រចាំឆ្នាំ Xiaobu”</string>
-    <string name="sub_xiaobu_hide_annual_report">លាក់កាតណែនាំរបាយការណ៍ប្រចាំឆ្នាំនៅអេក្រង់ដើម និងស្រទាប់សំឡេងរបស់ជំនួយការ Xiaobu</string>
     <string name="lbl_cc_glass_clock">Large notification clock</string>
     <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
 </resources>

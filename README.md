@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`51.83`（`versionCode 673`）。源码包文件名中的 `51.83` 不是构建元数据里的版本号。
+当前工程版本：`51.84`（`versionCode 674`）。源码包文件名中的 `51.84` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -21,10 +21,9 @@
 | 系统桌面 | 全景虚拟屏、多分屏/浮窗数量、密度保持 |
 | 振动 | 触摸/通知/铃声强度、触摸与最近任务堆叠滑动振动 |
 | 系统软件精简 → 软件商店 | “我的”“应用更新”“下载管理”三处推荐区独立隐藏并阻断对应推荐/广告联网；可选解除国家/地区切换限制 |
-| 系统软件精简 → 小布助手 | 隐藏“2026 小布年度报告”运营推荐卡片，保留其它建议、待办与资讯日报 |
 | 杂项/设置 | DPI、导航模式、重启/重新优化、在线更新、多语言等 |
 
-主 APK 包名 `com.panl.hook.plugin.tuner`，Xposed 入口是 `com.panl.hook.plugin.tuner.MainHook`。LSPosed 推荐作用域（`res/values/arrays.xml` 的 `xposed_scope`）：系统界面 `com.android.systemui`、系统界面插件 `com.oplus.systemui.plugins`、相机 `com.oplus.camera`、相册 `com.coloros.gallery3d`、系统框架 `android`、多窗口 `com.oplus.pscanvas`、系统桌面 `com.android.launcher`、速览/负一屏 `com.coloros.assistantscreen`、软件商店 `com.heytap.market`、小布助手 `com.heytap.speechassist`；按实际需要勾选。
+主 APK 包名 `com.panl.hook.plugin.tuner`，Xposed 入口是 `com.panl.hook.plugin.tuner.MainHook`。LSPosed 推荐作用域（`res/values/arrays.xml` 的 `xposed_scope`）：系统界面 `com.android.systemui`、系统界面插件 `com.oplus.systemui.plugins`、相机 `com.oplus.camera`、相册 `com.coloros.gallery3d`、系统框架 `android`、多窗口 `com.oplus.pscanvas`、系统桌面 `com.android.launcher`、速览/负一屏 `com.coloros.assistantscreen`、软件商店 `com.heytap.market`；按实际需要勾选。
 
 ### 系统软件精简 → 软件商店
 
@@ -44,17 +43,6 @@
 - 实现依赖实测的软件商店 **26.13.2_CN** 混淆类/方法与接口路径（并保留 26.10 的备份映射）；软件商店升级后若混淆名或下发接口变化，需要重新核对映射。关闭全部开关后不再拦截推荐接口、广告和跟踪网络。
 - **首页“精品随心选”**：首页是混合卡片的分页流，首段标题带在第一张普通应用卡上，随后连续普通应用卡直至第一条运营卡（“为你精选”等）。开启后在 `OnPreDraw` 按适配器位置学习并记住首段范围，隐藏该段所有子项，并将隐藏项临时折叠为 0 高和 0 上下边距，滚出屏幕后的回收项仍按范围处理；随后主动触发商店原生加载更多并把列表定位回顶部，使后续首页卡片直接补上且底部按钮仍为“首页”。实测接口拦截首屏后自动请求 `.../home/compress?size=10&start=0&times=1` 及后续分页，页面从“为你精选/本周热门app”等卡片开始，上下滚动不出现“精品随心选”；关闭开关后首屏原样恢复。此段识别依赖 26.13.2_CN 首页卡片结构。
 - **允许自由切换国家/地区**只在 `fct_market_allow_region=1` 时生效。第一层 Hook `com.heytap.mspsdk.regionv3.impl.g` 的目标地区资格检查：原逻辑只有“账号/SIM/LBS/IP/系统地区”推导出的推荐列表包含目标才成功，现在开启时直接返回内存中的允许结果；第二层 Hook `com.heytap.market.overseastravel.RegionRiskRepo` 的风险结果解析，开启时若风险控制未返回允许则改为允许。不伪造账号、SIM、定位或运营商数据，也不改商店服务器；协议确认、地区落盘、海外内容/服务切换及软件商店自动重启仍由原流程完成。实机已验证开启后可切到阿尔及利亚、自动重启并加载海外商店，冷启动后设置页仍显示“阿尔及利亚”；关闭后再次选择阿尔及利亚会恢复原“请到达当地后再尝试”限制。该开关依赖 26.13.2_CN 的 MSP SDK/商店内部类，切换服务地区会改变商店可见内容与联网服务。
-
-### 系统软件精简 → 小布助手
-
-打开 **功能 → 系统软件精简 → 小布助手**（位于“软件商店”下方），只有一个独立开关 **隐藏“小布年度报告”**，首次默认关闭；设置键为 `fct_xiaobu_hide_annual_report`。保存成功后通过 root 强制停止 `com.heytap.speechassist`，重新打开小布助手即按新状态加载。
-
-- 只匹配“小布年度报告 / 默契‘布’止一点”这一类运营卡片，忽略空格、换行、引号和末尾箭头；其它 NowCard、普通问小布建议、“待办”“资讯日报”和聊天内容不受影响。
-- **小布助手首页**：在 `NowCardIconTextView.setContent` 渲染实际文案前匹配“小布年度报告 / 默契‘布’止一点”。命中时把当前卡片根视图以及外层 `now_card_container` 临时设为 `GONE`，其它 Now 卡片不受影响；之后非目标文案到来或开关关闭时恢复此前记录的可见性。因为拦截发生在原始文本渲染之前，不依赖首帧后延时隐藏。
-- **桌面“问小布”/长按电源的语音浮层**：该窗口属于同一进程的 `com.heytap.speechassist`，类型为 `APPLICATION_OVERLAY`。其底部推荐由 `NewCuiStartRecommendView.setData(List<QueryItem>)` 下发；开启时在消费列表前过滤 `query/subTitle` 命中年度报告的 `QueryItem`，其它提问建议照常保留。若全部条目均被过滤则隐藏推荐容器，避免空高。
-- 只作用于小布助手进程的显示数据，不删数据库、不修改账号/服务器数据、不伪造或改写小布回复，也不影响语音识别、聊天与其它卡片。关闭后不替换数据、不隐藏视图，强停重开恢复原推荐。
-- 本功能新增的入口与开关文本已补齐 `values`、英文及另外 25 个语言资源目录；繁体/粤语分别使用对应正体或粤语措辞，其余按目标语言本地化。
-- 实机基线为 **小布助手 13.5.2**（`com.heytap.speechassist`）；实现依赖该版本的 `NewCuiStartRecommendView`、`QueryItem` 与 NowNext `NowCardIconTextView`，小布助手大版本升级后需重新核对。LSPosed 推荐作用域已加入 `com.heytap.speechassist`，实际启用仍需在 LSPosed 中勾选。
 
 ### 系统界面 → 控制中心 → 通知中心大时钟
 
@@ -95,6 +83,7 @@
 - **51.80 左右横滑时大时钟持续动态取色**：51.79 的纵向实时玻璃已正常，但横滑路径为绕开移动带 `RenderEffect` 节点在屏幕边缘冻结的问题，切换成了稳定态预先用 `PixelCopy` 抓取的透明字形位图——形状虽跟随通知页与原生弹簧移动，RGB 却固定为拖动前那一帧，用户反馈“左右滑动时候不是动态取色”。51.80 正常路径不再显示这份静态取色位图，而是把同一个实时 `GlassClockView` 贯穿横滑：读取原生两层位移 `notificationPageTranslationX + notificationContentTranslationX` 作为总位移 `dx`，先将节点自身平移量限制在屏内余量 `±(屏幕宽 - 1052)/2`（PLG110 为 ±110px），其余位移 `dx - nodeTx` 写入派生 AGSL 的 `u_LiveHorizontalOffset`，在 `main` 中反向移动字形采样坐标；`sampleFromWallpaper`、折射/色散采样与 `liveBackdropFill` 通过 `liveSceneCoord` 加回同一偏移，因此每个显示帧都从字形当前所在的真实屏幕位置读取 RenderThread backdrop 并经过 51.79 的 GPU 透明材质校正，不存在把冻结位图换色或使用壁纸颜色。实测 `RuntimeShader.setFloatUniform` 后已绑定的 RenderEffect 不会主动采用新坐标，所以残余位移变化超过 0.5px 时重新创建并绑定实时效果，下一呈现帧即按新位置着色；原厂 96 个 uniform、锐利/柔化 SDF、边缘折射与色散公式均未改动。由于 `setBackdropRenderEffect` 在 shader alpha=0 的区域会露出未模糊原始背景，横滑时用 `setClipBounds` 将不透明背景填充收紧到字形实际占据的矩形（设计坐标 x=24..1028、y=120..900，随残余位移平移），节点平移已限制在屏内，因此仍保持约 134px 的相邻页安全间隔，不会用整块背景遮住正在进入的控制中心磁贴；落稳后节点平移、shader 偏移和裁剪矩形全部恢复，分钟文本若在横滑中跳变则延迟到落稳重建掩码。原 `PixelCopy` 快照、51.75 返回重建、51.77 提前抓图与 51.78 的 220ms 稳定窗仅保留为旧系统/实时能力不可用时的兼容回退。受控红/绿/蓝三段满屏背景实测：静止通知页时钟左侧笔画呈红橙、中间呈绿、右侧呈蓝；向左慢拖约 233px 时原本位于蓝色右区的右侧数字移动到绿/红区后实时变为绿色与橙红色，右侧控制中心磁贴同时正常露出；反向从控制中心右滑回通知页时红色左区的局部字形也随位置逐步恢复红→绿→蓝，回弹与原生页面同步且没有残留。最终 51.80 安装包在真实桌面壁纸与受控三色背景上复验左右往返、半程回弹与快速返回后立即再拖动，原纵向动态取色、透明玻璃折射及布局保持正常，无异常日志。
 - **51.81 点击通知中心大时钟打开系统时钟**：控制中心设置页的“通知中心大时钟”下方新增独立开关，标题为“点击大时钟打开时钟应用”，初始描述为“点击通知中心的大时钟可以进去系统时钟app”，51.83 精简为“点击即可进入系统时钟”，默认关闭，仅在总开关开启时可操作。设置键为 `fct_cc_large_clock_open_clock`（Global，0/1），更新时同时监听它与 `fct_cc_large_clock`，通过 `ContentObserver` 即时生效，无需重启 SystemUI。实现上不把实时玻璃根层改成可点击控件（否则会抢走系统触摸），而是在原生 `notification_panel` 内、与横向兼容快照相同的区域添加一个透明点击目标（屏幕约 x=110..1162、y=190..1090，位于原生页面视图树内），仅在开关开启且实时玻璃已完整显示时 VISIBLE；收起、锁屏、控制中心独占、停用或重建时立即 GONE/移除，不留下透明热区。原地点击由 `launchSystemClock` 先通过 `StatusBarManager.collapsePanels()` 收起面板，再从 `com.coloros.alarmclock`、`com.oplus.alarmclock`、`com.coloros.deskclock`、`com.android.deskclock`、`com.google.android.deskclock` 中取首个可启动的 Launcher Intent，以 `NEW_TASK|CLEAR_TOP|RESET_TASK_IF_NEEDED` 打开系统时钟；本机实际解析并启动 `com.coloros.alarmclock/com.oplus.alarmclock.AlarmClock`。透明目标用 `OnTouchListener` 按系统 touch slop 区分点击与拖动：超过 slop 即取消 pressed 并在 UP 抑制 `performClick`，明显向上的位移且纵向为主时主动调用原生收起，因此从钟面向上滑仍会关闭通知页，不会误开时钟；底部等原有区域的左右分页仍由系统按原逻辑处理。实机验证：实际点击设置页新开关写入1；开启时点击时钟中央（636,700）与右侧（1000,820）均打开系统时钟且日志记录启动组件；切到0后同一位置点击保持在通知页；通知页打开时热切换1无需重启即可点击打开；从钟面向上滑回到桌面启动器且无启动时钟；从底边横滑仍正常进入控制中心且无启动时钟；在钟面内横拖不会误开或错误收起面板。停用后无点击热区，原有纵向/横向动态材质、边缘折射与布局不受影响。
 - **51.82 修复相册 17.40.4 的实况照片导出时长**：用户反馈“导出实况秒数”在 `相册_17.40.4.apk`（versionName 17.40.4、versionCode 17040004）失效。对用户提供的 APK 反编译确认：旧混淆名仍在但已改作其他用途，旧 `com.oplus.aiunit.vision.eeh#b()`、`bjk#b()` 均抛 `NoSuchMethodError`，旧配置类 `fxb/r7e` 也不再提供对应方法；51.81 在 17.40.4 上仅有 `OliveSaveSpec.b()` 一个 Hook 成功，时长与配置读取均未装上。17.40.4 把上限与区间计算重构到 `com.oplus.aiunit.vision.x7l`：`b()` 仍是硬上限（原厂由 `OliveSaveSpec.b()` 决定 6000/3000ms，`a/c/d/e` 围绕它归一化预览与导出时长），配置读取器改为 `com.oplus.aiunit.vision.moe`，`d(String,int)` 返回整型配置、`c(int,String,boolean)` 返回布尔开关；`moe.c(4,"feature_is_support_olive_export_dynamic_duration",false)` 是新的动态时长配置入口，`moe.d("video_editor_olive_save_max_duration",0)` 是新的秒数配置入口。`GalleryHooks` 现将 `x7l` 加入时长候选（把 `x7l.b()` 替换为模块配置的 `galleryTargetMs()`，继续保留旧版 `eeh/bjk` 回退），并把 `moe` 加入配置读取候选（同时替换 `moe.d` 的 `video_editor_olive_save_max_duration` 返回值和 `moe.c` 的 Olive 动态时长开关，继续保留旧版 `fxb/r7e` 回退）。实机验证：安装前基线日志为 `gallery: 1 hook(s) installed` 且旧类均 miss；修复后为 `duration class = com.oplus.aiunit.vision.x7l`、`config class = com.oplus.aiunit.vision.moe`、`gallery: 4 hook(s) installed, target=60s`。在相册 17.40.4 中对 20 秒测试视频打开“编辑 → 720p → 实况”，导出面板显示“支持导出60s以内”；点击保存进入实况导出时探针记录 `com.oplus.aiunit.vision.x7l.b() original=6000 -> 60000`，实际生成的实况 JPEG 内嵌视频由 `mvhd` 解得时长 **20.063 秒**（timescale 1000、duration 20063），成功突破原厂 6 秒硬上限并完整导出 20 秒素材。测试用视频与导出文件已从设备删除；相机侧 Hook 未改动。
+- **51.84 移除小布助手年度报告精简功能**：按用户要求从“系统软件精简”页删除“小布助手”入口及其子页、独立开关和多语言文案，同时移除小布助手进程的年度报告 Hook 与 LSPosed 推荐作用域 `com.heytap.speechassist`。新版本不再拦截小布助手首页或语音浮层的任何推荐，旧设置键 `fct_xiaobu_hide_annual_report` 也不再读取或写入，残留值不产生作用；软件商店精简及其它功能保持不变。
 - **51.83 精简大时钟点击开关的小字**：仅把“点击大时钟打开时钟应用”下方的小字由“点击通知中心的大时钟可以进去系统时钟app”精简为“点击即可进入系统时钟”，避免末尾“app”单独换行；标题、设置键、默认关闭、点击打开系统时钟及所有手势行为不变。
 - **摆放、性能与兼容**：展开稳定态叠加容器为SystemUI根层居中的1052×900节点，屏幕x=110（与桌面插件同x）；稳定顶部取190，使可见数字落在原大时钟区域（约y=380–1020）。下拉首尾临时下移56px与桌面钟重合；日期居中、顶部状态行上移及通知列表下移只在动画让位时平滑变化，稳定后分别位于大钟上方/页顶/大钟下方。实时路径仅在可见/手势阶段逐帧更新，频率由设备面板/SystemUI的VSYNC、GPU负载及后台是否继续产帧决定，而不是固定采样定时器；RGB 数据全程留在 GPU，无逐帧读回。本机1272×2772面板峰值120Hz；用Chrome全屏渐变动画做合成压力测试时，`gfxinfo`测得SystemUI实际约32帧/秒（GPU中位约10–13ms），高于原CPU版的约2帧/秒但**未达到期望的60Hz**，且动画期间有丢帧；该结果受测试背景持续GPU绘制与SystemUI自身帧调度影响，不代表固定上限。若系统没有 Android 17 的 `setBackdropRenderEffect`/Kawase 接口或着色器初始化失败，自动回退为原版字体+版式的纯白数字，不会消失或崩溃；不会回退壁纸取色。停用、横屏、锁屏、息屏或控制中心独占页时仍移除玻璃叠层/停止刷新并还原所有原生视图。`THIRD_PARTY_NOTICES.md` 保留历史内嵌的全量 OPPO Sans 4.0；51.61 起活动时钟使用从本机原厂时钟APK复制的数字可变字库（SHA-256 `6cb96fdde44ae8072be4353099e1d13396de68bc38a2e2736026e5b7c3d65f50`）。
 

@@ -127,10 +127,6 @@
     <string name="lang_follow">Podle systému</string>
     <string name="lang_title">Jazyk</string>
     <string name="lang_hint">Po volbě se aplikace jednou obnoví</string>
-    <string name="entry_xiaobu_assistant">Asistent Xiaobu</string>
-    <string name="sub_entry_xiaobu_assistant">Skrýt doporučení výroční zprávy asistenta Xiaobu</string>
-    <string name="lbl_xiaobu_hide_annual_report">Skrýt „Výroční zprávu Xiaobu“</string>
-    <string name="sub_xiaobu_hide_annual_report">Skrýt kartu doporučení výroční zprávy na domovské obrazovce a v hlasovém překryvu asistenta Xiaobu</string>
     <string name="lbl_cc_glass_clock">Large notification clock</string>
     <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
 </resources>

@@ -127,10 +127,6 @@
     <string name="lang_follow">Följ systemspråk</string>
     <string name="lang_title">Språk</string>
     <string name="lang_hint">Efter valet uppdateras appen en gång</string>
-    <string name="entry_xiaobu_assistant">Xiaobu-assistenten</string>
-    <string name="sub_entry_xiaobu_assistant">Dölj årlig rapport-rekommendationer från Xiaobu-assistenten</string>
-    <string name="lbl_xiaobu_hide_annual_report">Dölj ”Xiaobu årsrapport”</string>
-    <string name="sub_xiaobu_hide_annual_report">Dölj rekommendationskortet för årsrapporten på startskärmen och i röstöverlägget för Xiaobu-assistenten</string>
     <string name="lbl_cc_glass_clock">Large notification clock</string>
     <string name="sub_cc_glass_clock">Enlarge and center the time at the top of the Notification Center while keeping the original typeface and material.</string>
 </resources>

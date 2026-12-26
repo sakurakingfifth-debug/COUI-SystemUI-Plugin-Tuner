@@ -164,7 +164,6 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
             Entry("feature", ctx.getString(R.string.entry_feature_completion), "feature aod texture 特性补全 全景 息屏 灵感 质感 视效 模糊"),
             Entry("system_trim", ctx.getString(R.string.entry_system_software_trim), "system app trim clean 系统软件精简 精简 系统应用 软件商店"),
             Entry("market_clean", ctx.getString(R.string.entry_software_store), "market store software 软件商店 推荐 广告 探索"),
-            Entry("xiaobu_clean", ctx.getString(R.string.entry_xiaobu_assistant), "xiaobu breeno assistant speech 小布助手 小布 年度报告 推荐卡片 语音"),
             Entry("legacy", ctx.getString(R.string.lbl_oldchip_notification_blur_off), "blur notification oldchip 旧芯片 通知界面 模糊"),
             Entry("legacy", ctx.getString(R.string.lbl_oldchip_control_center_blur_off), "blur control center oldchip 旧芯片 控制中心 模糊")
         )
@@ -198,7 +197,6 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
     val featureLabel = stringResource(R.string.entry_feature_completion)
     val trimLabel = stringResource(R.string.entry_system_software_trim)
     val storeLabel = stringResource(R.string.entry_software_store)
-    val xiaobuLabel = stringResource(R.string.entry_xiaobu_assistant)
     fun groupOf(route: String): String = when (route) {
         "fluid", "gesture" -> sysuiLabel
         "gallery" -> galleryLabel
@@ -208,7 +206,6 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
         "feature" -> featureLabel
         "system_trim" -> trimLabel
         "market_clean" -> storeLabel
-        "xiaobu_clean" -> xiaobuLabel
         else -> cameraLabel
     }
 

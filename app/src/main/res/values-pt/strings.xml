@@ -127,10 +127,6 @@
     <string name="lang_follow">Seguir o idioma do sistema</string>
     <string name="lang_title">Idioma</string>
     <string name="lang_hint">O app será atualizado uma vez após a escolha</string>
-    <string name="entry_xiaobu_assistant">Assistente Xiaobu</string>
-    <string name="sub_entry_xiaobu_assistant">Ocultar recomendações de relatório anual do Assistente Xiaobu</string>
-    <string name="lbl_xiaobu_hide_annual_report">Ocultar “Relatório Anual Xiaobu”</string>
-    <string name="sub_xiaobu_hide_annual_report">Oculta o cartão de recomendação do relatório anual na página inicial e na sobreposição de voz do Assistente Xiaobu</string>
     <string name="lbl_cc_glass_clock">Relógio grande de notificações</string>
     <string name="sub_cc_glass_clock">Amplia e centraliza a hora no topo da Central de Notificações, mantendo a fonte, o peso, a cor e o material originais.</string>
 </resources>
