@@ -733,6 +733,9 @@ fun SettingsScreen() {
     val statusH = rememberStatusBarHeight()
     val act = ctx as? android.app.Activity
     var langRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    val reoptimizeTargets = remember(ctx) {
+        scopeCompilePackages(ctx).joinToString("、") { scopeAppLabel(it) }
+    }
     // 子页都是独立 Activity，进「多语言」走和「关于」同一套转场
     val openPage: (String, android.graphics.Rect?) -> Unit = { page, rect ->
         if (act != null) {
@@ -917,7 +920,7 @@ fun SettingsScreen() {
             if (confirmReopt) {
                 com.panl.pui.PuiDialog(
                     title = stringResource(R.string.reoptimize_confirm_title),
-                    text = stringResource(R.string.reoptimize_confirm_msg),
+                    text = stringResource(R.string.reoptimize_confirm_msg, reoptimizeTargets),
                     onDismiss = { confirmReopt = false },
                     confirmText = stringResource(R.string.confirm),
                     dismissText = stringResource(R.string.cancel),
@@ -1031,26 +1034,19 @@ internal fun reoptimizeScopes(
     val main = android.os.Handler(android.os.Looper.getMainLooper())
     Thread {
         var ok = false
-        val compilePackages = listOf("android") + SCOPED_PROCESSES
-        val totalSteps = compilePackages.size + SCOPED_PROCESSES.size
+        val compilePackages = scopeCompilePackages(ctx)
+        val restartPackages = scopedRestartPackages(ctx)
+        val totalSteps = compilePackages.size + restartPackages.size
         var step = 0
         fun report(stage: String) {
             val progress = step.toFloat() / totalSteps
             main.post { onProgress(progress, stage) }
         }
-        fun friendly(pkg: String) = when (pkg) {
-            "android" -> "系统框架"
-            "com.android.systemui" -> "系统界面"
-            "com.oplus.pscanvas" -> "多窗口"
-            "com.android.launcher" -> "桌面"
-            "com.coloros.assistantscreen" -> "速览/负一屏"
-            else -> pkg
-        }
         report("准备重新优化…")
         // 「android」= system_server，全景虚拟屏的 hook 就装在这里；
         // 不重新编译它，LSPosed 不会把模块织进去，功能表现为完全没效果
         for ((index, pkg) in compilePackages.withIndex()) {
-            report("正在编译 ${friendly(pkg)}（${index + 1}/${compilePackages.size}）…")
+            report("正在编译 ${scopeAppLabel(pkg)}（${index + 1}/${compilePackages.size}）…")
             try {
                 Runtime.getRuntime()
                     .exec(arrayOf("su", "-c", "cmd package compile -m speed -f $pkg"))
@@ -1059,17 +1055,17 @@ internal fun reoptimizeScopes(
             } catch (_: Throwable) {
             }
             step++
-            report("已完成 ${friendly(pkg)}（${index + 1}/${compilePackages.size}）")
+            report("已完成 ${scopeAppLabel(pkg)}（${index + 1}/${compilePackages.size}）")
         }
         if (ok) {
-            for ((index, pkg) in SCOPED_PROCESSES.withIndex()) {
-                report("正在重启 ${friendly(pkg)}（${index + 1}/${SCOPED_PROCESSES.size}）…")
+            for ((index, pkg) in restartPackages.withIndex()) {
+                report("正在重启 ${scopeAppLabel(pkg)}（${index + 1}/${restartPackages.size}）…")
                 try {
                     Runtime.getRuntime().exec(arrayOf("su", "-c", "killall $pkg")).waitFor()
                 } catch (_: Throwable) {
                 }
                 step++
-                report("已重启 ${friendly(pkg)}（${index + 1}/${SCOPED_PROCESSES.size}）")
+                report("已重启 ${scopeAppLabel(pkg)}（${index + 1}/${restartPackages.size}）")
             }
         }
         val done = ok
@@ -1086,20 +1082,47 @@ internal fun reoptimizeScopes(
     }.start()
 }
 
-/** 作用域内的进程：停掉后系统会按需自动拉起，等于让 hook 重新注入。 */
-private val SCOPED_PROCESSES = listOf(
-    "com.android.systemui",
-    "com.oplus.pscanvas",
-    "com.android.launcher",
-    "com.coloros.assistantscreen"
-)
+/**
+ * 推荐作用域的唯一数据源是 arrays.xml 的 xposed_scope。优化流程直接读取它，
+ * 以后增删作用域时无需再同步一份容易遗漏的包名清单。
+ */
+private fun scopedPackages(ctx: android.content.Context): List<String> =
+    ctx.resources.getStringArray(R.array.xposed_scope)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+
+/** 需要停止并按需重新拉起的应用；system_server（android）不能杀，只编译。 */
+private fun scopedRestartPackages(ctx: android.content.Context): List<String> =
+    scopedPackages(ctx).filter { it != "android" }
+
+/** 编译时保留系统框架第一项的原有顺序，它必须排在其它作用域应用之前。 */
+private fun scopeCompilePackages(ctx: android.content.Context): List<String> =
+    listOf("android") + scopedRestartPackages(ctx)
+
+/** 进度与确认弹窗共用的应用名称，避免包名清单和用户看到的文案各维护一份。 */
+internal fun scopeAppLabel(pkg: String): String = when (pkg) {
+    "android" -> "系统框架"
+    "com.android.systemui" -> "系统界面"
+    "com.oplus.systemui.plugins" -> "SystemUIPlugin"
+    "com.oplus.camera" -> "相机"
+    "com.coloros.gallery3d" -> "相册"
+    "com.oplus.pscanvas" -> "多窗口"
+    "com.android.launcher" -> "系统桌面"
+    "com.coloros.assistantscreen" -> "速览/负一屏"
+    "com.oplus.aod" -> "息屏"
+    "com.oplus.wallpapers" -> "壁纸"
+    "com.oplus.uxdesign" -> "壁纸与个性化"
+    "com.heytap.market" -> "软件商店"
+    else -> pkg
+}
 
 /** 停止作用域内所有应用的进程（system_server 不在列，避免软重启）。 */
 internal fun restartSystemUi(ctx: android.content.Context) {
     android.widget.Toast.makeText(ctx, R.string.restarting, android.widget.Toast.LENGTH_SHORT).show()
     Thread {
         var ok = false
-        for (pkg in SCOPED_PROCESSES) {
+        for (pkg in scopedRestartPackages(ctx)) {
             for (c in listOf(
                 "killall $pkg",
                 "pkill -f $pkg",
