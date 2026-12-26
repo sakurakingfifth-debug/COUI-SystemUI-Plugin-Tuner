@@ -972,23 +972,26 @@ public final class WearableDetailSheet {
                 boolean selected = item.current;
                 boolean switchingThis = pending != null && pending.equals(item.id);
                 FrameLayout tile = new FrameLayout(ctx);
-                GradientDrawable ring = new GradientDrawable();
-                ring.setShape(GradientDrawable.OVAL);
-                ring.setColor(Color.TRANSPARENT);
-                if (selected) {
-                    ring.setStroke(dp(d, 2), 0xFF19C15B);
-                } else if (switchingThis) {
-                    ring.setStroke(dp(d, 2), 0xFF9A9A9A);
-                }
-                tile.setBackground(ring);
-                int inset = dp(d, compact ? 2.5f : 3);
-                tile.setPadding(inset, inset, inset, inset);
+                // 表盘缩略图直径比选中环内径小4dp（两侧各留2dp空白），形成同心圆层次。
+                // 不用父容器 padding，否则后加的上层绿圈也会被内缩；改为只给表盘 ImageView 留边距。
+                int inset = dp(d, 4);
                 ImageView face = new ImageView(ctx);
                 face.setImageBitmap(item.thumbnail);
                 face.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                tile.addView(face, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                FrameLayout.LayoutParams faceLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+                faceLp.setMargins(inset, inset, inset, inset);
+                tile.addView(face, faceLp);
+                // 缩略图自带不透明的方形底，圆环若放在 background 会被盖住斜向部分，
+                // 只剩上下左右四段绿弧。改为在外圈满尺寸的透明层上自绘完整圆框，
+                // 绿圈与表盘之间保留一圈白色间隙，不再是贴边的断续弧。
+                if (selected || switchingThis) {
+                    FaceSelectionRingView outline = new FaceSelectionRingView(
+                            ctx, dp(d, 2), selected ? 0xFF19C15B : 0xFF9A9A9A);
+                    tile.addView(outline, new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                }
                 tile.setClickable(true);
                 tile.setFocusable(true);
                 tile.setContentDescription(item.name + (selected ? "，当前表盘"
@@ -1085,6 +1088,27 @@ public final class WearableDetailSheet {
             canvas.scale(GLYPH_SCALE, GLYPH_SCALE, w * 0.5f, h * 0.5f);
             canvas.drawPath(p, paint);
             canvas.restore();
+        }
+    }
+
+    /** 当前表盘的选择环：与缩略图同心、外径铺满选项、中间留白，避免预览遮住斜向圆弧。 */
+    private static final class FaceSelectionRingView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        FaceSelectionRingView(Context context, float strokePx, int color) {
+            super(context);
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(strokePx);
+            setClickable(false);
+            setFocusable(false);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float stroke = paint.getStrokeWidth();
+            float radius = Math.min(getWidth(), getHeight()) * 0.5f - stroke * 0.5f;
+            canvas.drawCircle(getWidth() * 0.5f, getHeight() * 0.5f, radius, paint);
         }
     }
 }
