@@ -16,6 +16,8 @@ public final class Const {
     public static final String K_CAMERA_PALETTE = "fct_camera_palette_entry";
     /** 有字桌面大图标/文件夹对齐：缺失或0保持原厂；只由用户在系统桌面设置页手动开启。 */
     public static final String K_DESKTOP_ICON_ALIGN = "fct_desktop_icon_align";
+    /** 设备空间识别国际版 OHealth 已配对的欧加手表/手环；缺失/0关闭，1开启。 */
+    public static final String K_DEVICE_SPACE_WATCH_BRIDGE = "fct_device_space_watch_bridge";
     /**
      * 旧芯片专场：两个开关都只在用户首次手动开启时写入 1，之后才记住 0/1。
      * 缺失或读取失败一律按 0 处理；不要加入 FirstRun 的默认关闭列表。

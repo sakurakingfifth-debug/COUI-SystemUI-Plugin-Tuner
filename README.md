@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`51.91`（`versionCode 681`）。源码包文件名中的 `51.91` 不是构建元数据里的版本号。
+当前工程版本：`51.92`（`versionCode 682`）。源码包文件名中的 `51.92` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -40,6 +40,14 @@
 - 横向大图标（`spanX=2` 的 Fancy/Morph 图标）只把绘制 `Drawable.bounds` 的宽度从528收窄为500，高度、top/bottom、位图缓存、字体基线和TextView排版不动；`getIconBounds` / `getItemIconBounds` 的命中、按压、拖拽边界同步左右各收回14px。因为不重建/不替换 Fancy 位图，开关关闭后 bounds 恢复为原生528时逐像素回到原厂状态。竖屏有字检测使用 `SizeSpacingConfig`：文字高度>0、底部留白>顶部留白且>水平留白；无字模式的 `290×290, top/bottom/horizontal=40, text=44` 不满足，因此即使开关保持开启也完全不介入。
 - 2×2 文件夹在 `OplusPreviewBackground.updateOffsetXAndY` 返回后临时改用 `mPreviewSizeX/Y=500×500`、`basePreviewOffsetX=40`、`basePreviewOffsetY=55`，同步 `mBgPaddingRect` / `mIconsRect`；原生 setup 随后的预览布局规则按新矩形重新排布（顶部三枚预览对称内缩、文字仍在原生 y2062–2098）。每次 setup 先用原生值计算快照，关闭时恢复原生26/27/528数据并强制原生重算；手势/反馈区域读取的同一组字段已同步。
 - Launcher 进程注册 `fct_desktop_icon_align` 的 `ContentObserver`，热切换在主线程重走原厂 `BubbleTextView.setIcon` 并按现有单元格尺寸同步重测/重排（解决已测量TextView沿用旧compound drawable缓存的问题），同时让文件夹原生重算。无需重启桌面或手机。实机通过模块界面切换验证：关闭→开启后冷启画面与热刷新画面逐像素一致；开启→关闭后整个图标区与原生有字截图逐像素一致；开关开启但切回无字模式时，图标/文件夹/Dock区域与原始无字首页备份截图逐像素一致。另实测点击2×1“小布记忆”可正常打开对应应用，点击文件夹可展开全部三个应用并正常返回。
+
+### 设备空间 → 识别国际版 OHealth 穿戴设备（51.92 起）
+
+**功能 → 特性补全 → 设备空间** 新增“识别国际版 OHealth 穿戴设备”开关，设置键 `fct_device_space_watch_bridge`（Global，缺省/0 关闭）。请同时在 LSPosed 中把已加入推荐列表的 **设备空间 `com.heytap.mydevices`** 勾选，开启开关后重新打开设备空间。
+
+- ColorOS 17 的 `com.heytap.mydevices` 是 domesticRelease：只扫描大陆版 `com.heytap.health` 的 `oplus.devicecards.provider`；国际版 `com.heytap.health.international`（OHealth）不含该 provider/协议。因此非大陆版的一加/OPPO/realme 手表/手环即使在 OHealth 已配对并在线，设备空间也不会出现卡片。实机确认了列表9个设备、OHealth 显示已连接 OnePlus Watch3，而设备空间默认查询不到。
+- 51.92 的 `DeviceSpaceWatchBridge` 在设备空间进程内挂接其通用蓝牙设备提供者的读取出口 `aa.zo.queryAllDevices/queryDeviceById`。仅在开关开启时，用 Android 标准 `BluetoothAdapter.getBondedDevices()` 找出**蓝牙已配对且名称属于一加/OPPO/realme 的 Watch/Band/手表/手环**，按原生 `DeviceModel` JSON 格式追加 `WATCH` 卡片；ID取该 MAC 的稳定哈希，名称/MAC 来自真实已配设备，不修改 OHealth、不伪造配对、不改云端或健康数据。未填造电量/健康读数；通知、表盘、固件、运动健康数据仍由原版 OHealth 管理。
+- 开关关闭、未找到匹配设备或非通用蓝牙提供者查询时完全放行原结果。`com.heytap.mydevices` 已加入 `res/values/arrays.xml` 的 `xposed_scope` 推荐应用列表，并更新模块内说明；LSPosed 已勾选的其他作用域不受影响。
 
 ### 系统软件精简 → 软件商店
 
@@ -246,6 +254,8 @@ $env:TMP = $env:TEMP
 - **51.90 精简图标对齐开关说明**：将“有字桌面图标对齐”的副标题改为“优化部分设备可能出现的大小图标不对齐的问题”，同步英文翻译；功能、开关键、默认值与 Hook 实现不变。
 
 - **51.91 精简特性补全页文案**：删除“特性补全 → 系统显示参数 → 音量条模糊”标题下方的说明“控制音量条模糊：0关闭，1开启”，标题、开关、滑块与原有功能逻辑保持不变。
+
+- **51.92 设备空间识别国际版 OHealth 已配对的欧加穿戴**：“特性补全”页新增默认关闭的 `fct_device_space_watch_bridge`，在 `com.heytap.mydevices` 进程内为国际版 OHealth 已与手机蓝牙配对的一加/OPPO/realme 手表/手环补出原生 WATCH 卡片，不修改国际版应用、配对、账号或健康数据；原始设备查询结果与关闭状态保持不变。`com.heytap.mydevices` 已加入推荐作用域。因新推荐包需要用户在 LSPosed 中手动勾选（模块无法代替 LSPosed 启用自身作用域），本条只完成构建、安装、入口UI与推荐清单核对，尚未在已勾选作用域下完成端到端卡片实机验证。
 
 ## 已知限制
 

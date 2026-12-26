@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
+import com.panl.hook.plugin.tuner.Const
 import com.panl.hook.plugin.tuner.Prefs
 import com.panl.hook.plugin.tuner.R
 import com.panl.hook.plugin.tuner.feature.FeatureProperties
@@ -37,6 +38,9 @@ internal fun FeatureCompletionSection() {
         mutableIntStateOf(Prefs.getInt(ctx, FeatureProperties.K_ANIM_LEVEL, 1).coerceIn(1, 4))
     }
     val gaussOn = remember { PrefToggleState(Prefs.getInt(ctx, FeatureProperties.K_GAUSS_ON, 0) != 0) }
+    val watchBridge = remember {
+        PrefToggleState(Prefs.getInt(ctx, Const.K_DEVICE_SPACE_WATCH_BRIDGE, 0) != 0)
+    }
     var gaussLevel by remember {
         mutableIntStateOf(Prefs.getInt(ctx, FeatureProperties.K_GAUSS_LEVEL, 3).coerceIn(1, 3))
     }
@@ -149,6 +153,22 @@ internal fun FeatureCompletionSection() {
                     )
                 }
             }
+        }
+        Spacer(Modifier.height(20.dp))
+        PuiGroup(title = "设备空间") {
+            PuiSwitchRow(
+                icon = null,
+                title = "识别国际版 OHealth 穿戴设备",
+                subtitle = "让设备空间显示已与手机配对的一加、OPPO、realme 手表或手环；请在 LSPosed 勾选设备空间，开启后重新打开设备空间。",
+                checked = watchBridge.checked,
+                onChange = { want ->
+                    val token = watchBridge.request(want)
+                    Prefs.putGlobalAsync(ctx, Const.K_DEVICE_SPACE_WATCH_BRIDGE, if (want) 1 else 0) { r ->
+                        if (watchBridge.settle(token, want, r)) showSaveFailure(appCtx, r)
+                    }
+                },
+                showDivider = false
+            )
         }
     }
 }

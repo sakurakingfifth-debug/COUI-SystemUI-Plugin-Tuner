@@ -24,5 +24,7 @@
         <item>com.oplus.uxdesign</item>
         <!-- 系统软件精简：软件商店 -->
         <item>com.heytap.market</item>
+        <!-- 设备空间：识别国际版 OHealth 已配对的欧加手表/手环 -->
+        <item>com.heytap.mydevices</item>
     </string-array>
 </resources>

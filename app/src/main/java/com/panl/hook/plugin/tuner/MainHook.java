@@ -90,6 +90,10 @@ public class MainHook implements IXposedHookLoadPackage {
             com.panl.hook.plugin.tuner.feature.MarketHooks.install(lp.classLoader);
             return;
         }
+        if ("com.heytap.mydevices".equals(lp.packageName)) {
+            com.panl.hook.plugin.tuner.wearable.DeviceSpaceWatchBridge.install(lp.classLoader);
+            return;
+        }
         // POP 实况照片（来自 X10PM-POP）：相机 / 相册两个进程
         if (com.revo.livephoto6s.hook.HookConfig.PKG_CAMERA.equals(lp.packageName)
                 || com.revo.livephoto6s.hook.HookConfig.PKG_GALLERY.equals(lp.packageName)) {
