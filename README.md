@@ -3,7 +3,7 @@
 为 PUI Themed 与 ColorOS 系统界面提供辅助美化，也可以只开启其中某一项独立使用。
 本项目不是通用 Android 工具：Hook 依赖 ColorOS/OPPO 的系统类、私有字段与混淆名，**仅应在明确支持的目标系统版本上使用**，并先备份与准备救砖方式。
 
-当前工程版本：`51.96`（`versionCode 686`）。源码包文件名中的 `51.96` 不是构建元数据里的版本号。
+当前工程版本：`51.97`（`versionCode 687`）。源码包文件名中的 `51.97` 不是构建元数据里的版本号。
 
 **版本规则：每次改动都必须把 `versionName` 增加 `0.1`（例如 42.3 → 42.4 → 42.5），同时 `versionCode` 加 1，并同步更新两份 Xposed `module.prop`。版本号本身及分发文件名都不带描述后缀：APK 统一命名为 `COUI-SystemUI-Plugin-Tuner-<version>.apk`（如 `COUI-SystemUI-Plugin-Tuner-42.3.apk`），不得用旧版本号重新打包覆盖。**
 
@@ -47,6 +47,7 @@
 
 - ColorOS 17 的 `com.heytap.mydevices` 是 domesticRelease：只扫描大陆版 `com.heytap.health` 的 `oplus.devicecards.provider`；国际版 `com.heytap.health.international`（OHealth）不含该 provider/协议。因此非大陆版的一加/OPPO/realme 手表/手环即使在 OHealth 已配对并在线，设备空间也不会出现卡片。实机确认了列表9个设备、OHealth 显示已连接 OnePlus Watch3，而设备空间默认查询不到。
 - 51.92 的 `DeviceSpaceWatchBridge` 在设备空间进程内挂接其通用蓝牙设备提供者的读取出口 `aa.zo.queryAllDevices/queryDeviceById`。仅在开关开启时，用 Android 标准 `BluetoothAdapter.getBondedDevices()` 找出**蓝牙已配对且名称属于一加/OPPO/realme 的 Watch/Band/手表/手环**，按原生 `DeviceModel` JSON 格式追加 `WATCH` 卡片；ID取该 MAC 的稳定哈希，名称/MAC 来自真实已配设备，不修改 OHealth、不伪造配对、不改云端或健康数据。未填造电量/健康读数；通知、表盘、固件、运动健康数据仍由原版 OHealth 管理。
+- 51.95 起实际注入点是框架必经的 `ContentProviderClient.query` 返回 Cursor；51.96 将卡片型号映射为设备空间白名单中的 `OWW242`。**51.97** 修复卡片点击：设备空间的 `QuickAppCardUiActionImpl`（R8 名 `aa.a10`）会把点击交给 ebadge 的 `IDeviceController`，而桥接卡片没有 ebadge 会话。现在仅当点击 ID 等于桥接手表的稳定哈希时，在该入口直接打开国际版 OHealth 的 `RouterActivity` 设备页（`healthap://app/path=100?extra_launch_type=7&tab=3`），并返回原接口约定的空 Bundle；其他原生设备点击不受影响。实机点击设备空间首行 OnePlus Watch 卡片后，前台从 `com.heytap.mydevices` 切到 `com.heytap.health.international` 设备页，显示真实连接模式、电量、表盘、通知等入口。
 - 开关关闭、未找到匹配设备或非通用蓝牙提供者查询时完全放行原结果。`com.heytap.mydevices` 已加入 `res/values/arrays.xml` 的 `xposed_scope` 推荐应用列表，并更新模块内说明；LSPosed 已勾选的其他作用域不受影响。
 
 ### 系统软件精简 → 软件商店
@@ -260,6 +261,8 @@ $env:TMP = $env:TEMP
 - **51.95 修复设备空间桥接不生效**：51.92 安装后用户反馈仍无卡片，排查发现两层原因：测试结束时复位使开关为0；开启后原钩子挂在 `aa.zo` 私有查询方法上，但 ART/R8 内联导致 after 回调未命中。51.93/51.94 增补上下文回退与更底层的查询入口，51.95 最终在这组调用的 framework Binder 边界 `ContentProviderClient.query` 包装返回 Cursor，将已配对 OnePlus Watch 3 的 WATCH JSON 注入。设备空间重新打开后实机确认由“9个设备”变为“10个设备”，首行出现 **OnePlus Watch… / 已连接** 卡片（通用手表占位图，无虚报电量），日志无异常。开关保持开启，用户已勾选的推荐作用域保留。
 
 - **51.96 手表卡片补齐原生型号与 deepLinks 动作**：用户反馈51.95卡片显示“设备连接异常，请重新配对”。日志 `click METHOD_CLICK_BIND_CARD / get bind device: null,null` 与 `getCardData error -111 / models=[OnePlus Watch 3 01R0]` 说明桥接 JSON 用显示名充当 `modelId`，且动作菜单为空，卡片只能显示。51.96 从设备空间 `product_white_list.json` 取 OnePlus Watch 3 的原生白名单型号 `OWW242`（产品ID sAm2），写入 `modelId`/`data.model`，并按原生 RemoteCards 结构补入指向 `healthap://app/path=100?extra_launch_type=7&tab=3` 的 deepLinks 动作。实机重新打开后日志产品列表已识别 `OWW242`，原先针对手表型号的 `getCardData -111` 和点击“重新配对”不再出现，卡片保留10设备首行“OnePlus Watch…/已连接”。底层健康/通知数据仍由 OHealth 管理。
+
+- **51.97 修复手表卡片点击仍提示设备连接异常**：用户反馈仍不可用，实机点击复现发现 51.96 的 deepLinks 动作没有被主列表点击使用。日志显示 `QuickAppCardUiActionImpl: Jumped to device detail: 5c**a93c`，随后启动的是 `com.oplus.ebadge/...DeviceDetailsActivity`，而该页面属于原生 OPPO Bubble，没有国际版手表会话，很快关闭并提示异常。排查还确认 Activity 启动发生在厂商设备控制器内部，普通 `ContextWrapper`、`Activity`、`ContextImpl` 启动钩子均未命中。51.97 在 `aa.a10.jumpDeviceDetail(String)` 的实际点击入口识别桥接 deviceId，仅对桥接手表直接启动国际版 `RouterActivity` 的设备页深链，并返回原接口的空 Bundle，不再进入 ebadge。最终包实机冷启设备空间、点击首行 OnePlus Watch 卡片：日志出现 `click routed directly to OHealth id=5c55…`，无 `DeviceDetailsActivity` 启动，前台和截图均为 `com.heytap.health.international/...MainActivity` 的真实 OnePlus Watch 3 设备页（真实模式/电量/表盘/通知入口），不是设备空间首页或异常弹窗。测试开关保持开启。
 
 ## 已知限制
 

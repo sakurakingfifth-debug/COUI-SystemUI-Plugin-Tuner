@@ -5,9 +5,12 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.content.ContentProviderClient;
+import android.content.ComponentName;
+import android.content.Intent;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Bundle;
 import android.provider.Settings;
 
 import com.panl.hook.plugin.tuner.AppCtx;
@@ -109,6 +112,44 @@ public final class DeviceSpaceWatchBridge {
                 });
                 log("hooked ContentProviderClient.query");
             } else log("ContentProviderClient.query not found");
+            // 设备空间 UI 实际点击入口（R8 名 aa.a10，源码名 QuickAppCardUiActionImpl）：
+            // jumpDeviceDetail 把请求交给设备的 IDeviceController，桥接手表会交给没有
+            // OHealth 会话的 ebadge 控制器。仅在 ID 等于桥接手表时直接打开 OHealth
+            // 原生设备页并返回该 API 约定的空 Bundle，不再调用 ebadge。
+            try {
+                Class<?> quick = Class.forName("aa.a10", false, cl);
+                int quickHooks = 0;
+                for (Method qm : quick.getDeclaredMethods()) {
+                    Class<?>[] qp = qm.getParameterTypes();
+                    if (qm.getName().equals("jumpDeviceDetail") && qp.length == 1 && qp[0] == String.class) {
+                        XposedBridge.hookMethod(qm, new XC_MethodHook() {
+                            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                                try {
+                                    String clickedId = (String) param.args[0];
+                                    for (JSONObject watch : pairedOplusWearables()) {
+                                        if (!String.valueOf(watch.optString("mDeviceId")).equals(clickedId)) continue;
+                                        Context ctx = AppCtx.current();
+                                        if (ctx == null) {
+                                            Object at = Class.forName("android.app.ActivityThread")
+                                                    .getMethod("currentActivityThread").invoke(null);
+                                            Object app = at.getClass().getMethod("getApplication").invoke(at);
+                                            if (app instanceof Context) ctx = (Context) app;
+                                        }
+                                        if (ctx == null) { log("click OHealth: context unavailable"); return; }
+                                        Intent open = oHealthDeviceIntent();
+                                        ctx.startActivity(open);
+                                        param.setResult(new Bundle());
+                                        log("click routed directly to OHealth id=" + clickedId);
+                                        return;
+                                    }
+                                } catch (Throwable t) { log("click OHealth failed: " + t); }
+                            }
+                        });
+                        quickHooks++;
+                    }
+                }
+                log("hooked quick-card jumpDeviceDetail=" + quickHooks);
+            } catch (Throwable t) { log("quick-card hook unavailable: " + t); }
             Class<?> query = Class.forName("aa.zo", false, cl);
             boolean all = false;
             boolean one = false;
@@ -208,6 +249,15 @@ public final class DeviceSpaceWatchBridge {
         }
     }
 
+    private static Intent oHealthDeviceIntent() {
+        Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(
+                "healthap://app/path=100?extra_launch_type=7&tab=3"));
+        open.setComponent(new ComponentName("com.heytap.health.international",
+                "com.heytap.health.router.RouterActivity"));
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return open;
+    }
+
     /** 欧加系穿戴的蓝牙名称（不依赖地区/账号），排除手机、耳机、配件。 */
     private static boolean isOplusWearableName(String name) {
         if (name == null) return false;
@@ -244,7 +294,6 @@ public final class DeviceSpaceWatchBridge {
                 String mac = null;
                 try { name = d.getName(); } catch (Throwable ignored) {}
                 try { mac = d.getAddress(); } catch (Throwable ignored) {}
-                if (sLogs.get() <= 40) log("bonded candidate name=" + name + " match=" + isOplusWearableName(name));
                 if (mac == null || !isOplusWearableName(name)) continue;
                 log("matched bonded wearable name=" + name);
                 out.add(buildCard(name.trim(), mac.toUpperCase(Locale.ROOT), now));
