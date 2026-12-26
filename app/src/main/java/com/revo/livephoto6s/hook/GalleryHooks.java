@@ -10,10 +10,12 @@ import de.robv.android.xposed.XposedHelpers;
  * 相册侧（com.coloros.gallery3d），功能入口：视频编辑 -> 导出为实况照片。
  *
  * 逆向结论：
- *   eeh.b() = (OliveSaveSpec.b() ? 6 : 3) * 1000        <-- 硬上限，唯一数值来源
- *   OliveSaveSpec.b() = fxb.c(4, "feature_is_support_olive_export_dynamic_duration", false)
+ *   eeh.b() = (OliveSaveSpec.b() ? 6 : 3) * 1000        <-- 旧版硬上限
+ *   相册17.40.4重构为 x7l：b() 返回硬上限，a()/c()/d()/e() 在上下限内做归一化，
+ *   界面预览与导出任务都从 b() 取最终上限，因此替换 b() 仍是拉长时长的关键。
+ *   OliveSaveSpec.b() = 旧版 fxb.c(...)，17.40.4 改为 moe.c(4, key, false)
  *   EditorActivity.onClick:
- *       maxSec = fxb.d("video_editor_olive_save_max_duration", 0)
+ *       maxSec = 旧版 fxb.d(...)，17.40.4 改为 moe.d("video_editor_olive_save_max_duration", 0)
  *       limit  = (maxSec * 1000 + 100) * 1000 ns         <-- 导出前校验，超限直接拦
  *
  * 只放开 eeh.b() 会被 EditorActivity 拦下，只放开 max_duration 又拖不到 6s，
@@ -22,10 +24,12 @@ import de.robv.android.xposed.XposedHelpers;
 final class GalleryHooks {
 
     private static final String CLS_OLIVE_SPEC = "com.oplus.gallery.basebiz.olive.util.OliveSaveSpec";
-    /** 混淆名会随相册版本变：17.31 之前是 eeh/fxb，17.31.8 起是 bjk/r7e */
+    /** 混淆名会随相册版本变：17.40.4 起时长工具是 x7l，配置读取器是 moe。 */
     private static final String[] CLS_DURATION = {
+            "com.oplus.aiunit.vision.x7l",
             "com.oplus.aiunit.vision.eeh", "com.oplus.aiunit.vision.bjk"};
     private static final String[] CLS_CONFIG = {
+            "com.oplus.aiunit.vision.moe",
             "com.oplus.aiunit.vision.fxb", "com.oplus.aiunit.vision.r7e"};
 
     private static final ThreadLocal<Boolean> IN_PROBE = new ThreadLocal<Boolean>() {
