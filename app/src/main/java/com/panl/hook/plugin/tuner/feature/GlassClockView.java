@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
@@ -69,6 +71,8 @@ public final class GlassClockView extends FrameLayout {
     private final TextView[] mGlyphs = new TextView[5];
     /** 保留当前送入 RuntimeShader 的字形模板强引用。 */
     private Bitmap mGlyphMask;
+    /** 送入原厂着色器 u_BlurClockTex 的柔化字形距离场，用于产生边缘折射与高光。 */
+    private Bitmap mGlyphBlurMask;
     private boolean mGlyphMasksDirty = true;
     /**
      * 纵向入场/退场时只轻微改变字形模板内的缩放（约0.9↔1），不缩放带实时 backdrop RenderEffect
@@ -289,12 +293,20 @@ public final class GlassClockView extends FrameLayout {
             RuntimeShader shader = sLiveShader;
             BitmapShader sharp = new BitmapShader(mask, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
             setLinearFilter(sharp);
+            Bitmap blurredMask = buildBlurredGlyphMask(mask);
+            BitmapShader soft = new BitmapShader(blurredMask, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            Matrix softScale = new Matrix();
+            softScale.setScale(VIEW_W / (float) blurredMask.getWidth(),
+                    VIEW_H / (float) blurredMask.getHeight());
+            soft.setLocalMatrix(softScale);
+            setLinearFilter(soft);
             shader.setInputShader("u_ClockTex", sharp);
-            shader.setInputShader("u_BlurClockTex", sharp);
+            shader.setInputShader("u_BlurClockTex", soft);
             RenderEffect fresh = createLiveBackdropEffect(shader);
             if (!setBackdropEffect(this, fresh)) throw new IllegalStateException("backdrop apply failed");
             sLiveEffect = fresh;
             mGlyphMask = mask;
+            mGlyphBlurMask = blurredMask;
             mGlyphMasksDirty = false;
             XposedBridge.log(TAG + "glyph template rebuilt (" + reason + "): scale=" + mGlyphScale
                     + " in " + (SystemClock.uptimeMillis() - started) + "ms");
@@ -303,11 +315,87 @@ public final class GlassClockView extends FrameLayout {
         }
     }
 
+    /**
+     * 原厂用 Blur(10,10) 对字形掩码生成 u_BlurClockTex，着色器再从其 alpha 计算 SDF 梯度，
+     * 驱动边缘折射、色散与高光。这里在 1/4 分辨率做三重方框模糊，再交给 BitmapShader
+     * 的局部矩阵在线性过滤时放大，得到同等宽度的柔化距离场；仅用于 GPU 着色器输入，
+     * 不作为颜色来源，也无需每次缩放重建整张 1052x900 位图。
+     */
+    private static Bitmap buildBlurredGlyphMask(Bitmap sharp) {
+        int sw = Math.max(1, Math.round(VIEW_W / 4f));
+        int sh = Math.max(1, Math.round(VIEW_H / 4f));
+        Bitmap small = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        Canvas c = new Canvas(small);
+        c.drawBitmap(sharp, new Rect(0, 0, VIEW_W, VIEW_H), new Rect(0, 0, sw, sh), paint);
+        blurMask(small, 2);
+        return small;
+    }
+
+    private static void blurMask(Bitmap bitmap, int radius) {
+        int w = bitmap.getWidth(), h = bitmap.getHeight();
+        int count = w * h;
+        int[] pixels = new int[count];
+        int[] alpha = new int[count];
+        int[] scratch = new int[count];
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h);
+        // 着色器只读取 u_BlurClockTex.a 来计算 SDF 梯度，因此只需柔化 alpha 场。
+        for (int i = 0; i < count; i++) alpha[i] = pixels[i] >>> 24;
+        for (int pass = 0; pass < 3; pass++) {
+            boxBlurHorizontal(alpha, scratch, w, h, radius);
+            boxBlurVertical(scratch, alpha, w, h, radius);
+        }
+        for (int i = 0; i < count; i++) {
+            int a = alpha[i];
+            pixels[i] = (a << 24) | (a << 16) | (a << 8) | a;
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h);
+    }
+
+    private static void boxBlurHorizontal(int[] in, int[] out, int w, int h, int r) {
+        int div = 2 * r + 1;
+        int[] lut = new int[256 * div];
+        for (int i = 0; i < lut.length; i++) lut[i] = i / div;
+        for (int y = 0; y < h; y++) {
+            int base = y * w, sum = 0;
+            for (int i = -r; i <= r; i++) {
+                sum += in[base + Math.max(0, Math.min(w - 1, i))];
+            }
+            for (int x = 0; x < w; x++) {
+                out[base + x] = lut[sum];
+                int a = in[base + Math.max(0, Math.min(w - 1, x - r))];
+                int b = in[base + Math.max(0, Math.min(w - 1, x + r + 1))];
+                sum += b - a;
+            }
+        }
+    }
+
+    private static void boxBlurVertical(int[] in, int[] out, int w, int h, int r) {
+        int div = 2 * r + 1;
+        int[] lut = new int[256 * div];
+        for (int i = 0; i < lut.length; i++) lut[i] = i / div;
+        for (int x = 0; x < w; x++) {
+            int sum = 0;
+            for (int i = -r; i <= r; i++) {
+                sum += in[Math.max(0, Math.min(h - 1, i)) * w + x];
+            }
+            for (int y = 0; y < h; y++) {
+                out[y * w + x] = lut[sum];
+                int a = in[Math.max(0, Math.min(h - 1, y - r)) * w + x];
+                int b = in[Math.max(0, Math.min(h - 1, y + r + 1)) * w + x];
+                sum += b - a;
+            }
+        }
+    }
+
     private static void setLinearFilter(BitmapShader shader) {
         try {
-            Method m = Shader.class.getMethod("setFilterMode", int.class);
+            // setFilterMode 声明在 BitmapShader（而非基类 Shader）上；方法存在时必须真正启用，
+            // 否则 1/4 分辨率 SDF 在放大后会出现原图没有的条纹/锯齿。
+            Method m = BitmapShader.class.getMethod("setFilterMode", int.class);
             m.invoke(shader, 2); // FILTER_MODE_LINEAR
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "bitmap linear filter unavailable: " + t);
         }
     }
 

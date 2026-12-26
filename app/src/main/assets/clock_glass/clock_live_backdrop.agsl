@@ -164,7 +164,14 @@ float sampleSDF(float2 fragCoord) {
 }
 
 float3 sampleFromWallpaper(float2 fragCoord) {
-    return float4(u_LiveBackdrop.eval(fragCoord)).rgb;
+    // Dynamic backdrop behind the notification sheet is dimmed and softened by the system
+    // scrim. Recover a vivid low-frequency colour field on the GPU before the original
+    // liquid-glass blend; every displayed frame still reads the current live scene.
+    float3 c = clamp(float4(u_LiveBackdrop.eval(fragCoord)).rgb, 0.0, 1.0);
+    float l = dot(c, LUM_COEFF);
+    c = mix(float3(l), c, 2.08);
+    c = pow(max(c, float3(0.0)), float3(0.78));
+    return clamp(c * 1.12, 0.0, 1.0);
 }
 
 float3 sampleToWallpaper(float2 fragCoord) {
