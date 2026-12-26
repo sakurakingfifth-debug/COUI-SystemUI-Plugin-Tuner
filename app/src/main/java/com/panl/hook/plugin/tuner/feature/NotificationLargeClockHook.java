@@ -40,6 +40,7 @@ import immo.controlcentre.ControlCentreModule;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
+import de.robv.android.xposed.XposedHelpers;
 
 /**
  * 原生通知中心的大时钟版式：保留原生字体、字重、颜色和材质，只改变版式。
@@ -63,6 +64,9 @@ import de.robv.android.xposed.XposedBridge;
 public final class NotificationLargeClockHook {
     public static final String K_LARGE_CLOCK = "fct_cc_large_clock";
     public static final String K_LARGE_CLOCK_OPEN_CLOCK = "fct_cc_large_clock_open_clock";
+    /** 大时钟区域内允许上滑查看更多通知的比例：0=原厂，100=整个大时钟区域。缺省按100%。 */
+    public static final String K_SWIPE_MORE_RANGE = "fct_cc_swipe_more_range";
+    public static final int DEF_SWIPE_MORE_RANGE = 100;
     private static final String OLD_KEY = "fct_cc_glass_clock";
     private static final String TAG = "[FCT-LargeClock] ";
     /** 系统时钟应用的优先包名；ColorOS 为本机 com.coloros.alarmclock。 */
@@ -238,6 +242,71 @@ public final class NotificationLargeClockHook {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    /** 读取上滑查看更多通知范围（0..100），缺失或异常时使用100%整块大时钟区域。 */
+    public static int swipeMoreRange(Context c) {
+        try {
+            return Math.max(0, Math.min(100, Settings.Global.getInt(
+                    c.getContentResolver(), K_SWIPE_MORE_RANGE, DEF_SWIPE_MORE_RANGE)));
+        } catch (Throwable ignored) {
+            return DEF_SWIPE_MORE_RANGE;
+        }
+    }
+
+    /** 当前手指起点是否落在大时钟内按比例选中的区域：从时钟下缘向上取 range% 高度。 */
+    private static boolean insideSwipeMoreRange(View target, float rawY, int range) {
+        if (range <= 0) return false;
+        if (range >= 100) return true;
+        int[] location = new int[2];
+        target.getLocationOnScreen(location);
+        int top = location[1];
+        int bottom = top + target.getHeight();
+        if (rawY < top || rawY > bottom) return false;
+        int activeTop = bottom - Math.round((bottom - top) * (range / 100f));
+        return rawY >= activeTop;
+    }
+
+    /**
+     * 从大时钟区域起手上滑时，把纵向位移交给原生 NotificationStackScrollLayout 的 ownScrollY。
+     * 只在还有更下方通知时可滚动；到达底部后的下一次上滑仍走原厂收起。只接受纵向位移，
+     * 不改变通知行、点击、横向分页和时钟点击的原有事件路径。
+     */
+    private static boolean scrollNotificationsBy(Saved s, float deltaY) {
+        View scroller = s.scroller;
+        if (scroller == null || Math.abs(deltaY) < 0.5f) {
+            logSwipeDebug("skip scroller=" + (scroller != null) + " dy=" + deltaY);
+            return false;
+        }
+        try {
+            int current = (Integer) XposedHelpers.callMethod(scroller, "getOwnScrollY");
+            int range = (Integer) XposedHelpers.callMethod(scroller, "getScrollRange");
+            if (range <= 0) {
+                logSwipeDebug("skip range=" + range + " current=" + current);
+                return false;
+            }
+            int target = Math.max(0, Math.min(range, current + Math.round(deltaY)));
+            if (target == current) {
+                logSwipeDebug("limit current=" + current + " range=" + range + " dy=" + deltaY);
+                return false;
+            }
+            XposedHelpers.callMethod(scroller, "setOwnScrollY", target);
+            logSwipeDebug("scroll " + current + "->" + target + "/" + range + " dy=" + deltaY);
+            return true;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + " clock swipe scroll failed: " + t);
+            return false;
+        }
+    }
+
+    private static long sLastSwipeLog;
+
+    /** 只在手势诊断时限频记录，避免拖动每帧刷日志。 */
+    private static void logSwipeDebug(String message) {
+        long now = SystemClock.uptimeMillis();
+        if (now - sLastSwipeLog < 120L) return;
+        sLastSwipeLog = now;
+        XposedBridge.log(TAG + " swipe " + message);
     }
 
     /** 真实跳转由系统时钟包的首个可启动 Activity 完成，并先收起通知/控制中心面板。 */
@@ -533,7 +602,10 @@ public final class NotificationLargeClockHook {
         tapTarget.setOnTouchListener(new View.OnTouchListener() {
             private float downX;
             private float downY;
+            private float lastScrollY;
             private boolean dragged;
+            private boolean scrollActive;
+            private boolean swipeMoreCandidate;
             private boolean dismissRequested;
 
             @Override public boolean onTouch(View v, MotionEvent event) {
@@ -541,8 +613,15 @@ public final class NotificationLargeClockHook {
                     case MotionEvent.ACTION_DOWN:
                         downX = event.getRawX();
                         downY = event.getRawY();
+                        lastScrollY = downY;
                         dragged = false;
+                        scrollActive = false;
                         dismissRequested = false;
+                        swipeMoreCandidate = insideSwipeMoreRange(
+                                v, downY, swipeMoreRange(v.getContext()));
+                        logSwipeDebug("down rawY=" + downY + " range="
+                                + swipeMoreRange(v.getContext()) + " candidate=" + swipeMoreCandidate
+                                + " target=" + v.getWidth() + "x" + v.getHeight());
                         return false;
                     case MotionEvent.ACTION_MOVE:
                         float dx = Math.abs(event.getRawX() - downX);
@@ -551,21 +630,33 @@ public final class NotificationLargeClockHook {
                             dragged = true;
                             v.setPressed(false);
                         }
-                        // 透明目标覆盖在时钟上，不能把从钟面起手向上滑动的原生收势吞掉；
-                        // 明显向上拖动即交还系统收起面板，与从通知区上滑退出的结果一致。
-                        if (!dismissRequested && dy < -touchSlop * 2f && -dy > dx) {
-                            dismissRequested = true;
-                            collapsePanels(v.getContext());
+                        // 明显上滑且起点在自定义范围：还有更多通知时驱动原生列表滚动；
+                        // 列表已经到底则保留原厂“上滑收起”，不会把用户困在通知页里。
+                        if (!scrollActive && !dismissRequested && dy < -touchSlop * 2f && -dy > dx) {
+                            if (swipeMoreCandidate && scrollNotificationsBy(s, downY - event.getRawY())) {
+                                scrollActive = true;
+                                lastScrollY = event.getRawY();
+                            } else {
+                                dismissRequested = true;
+                                collapsePanels(v.getContext());
+                            }
+                        }
+                        if (scrollActive) {
+                            float scrollDy = lastScrollY - event.getRawY();
+                            lastScrollY = event.getRawY();
+                            scrollNotificationsBy(s, scrollDy);
                         }
                         return false;
                     case MotionEvent.ACTION_UP:
                         // 位移超过系统 touch slop 的是一段拖动（纵向收起、回弹等），
                         // 不让它落成 click；只有真正原地点击才由 View.performClick 打开时钟。
-                        boolean wasDrag = dragged;
+                        boolean wasDrag = dragged || scrollActive;
                         dragged = false;
+                        scrollActive = false;
                         return wasDrag;
                     case MotionEvent.ACTION_CANCEL:
                         dragged = false;
+                        scrollActive = false;
                         dismissRequested = false;
                         return false;
                     default:
@@ -712,9 +803,13 @@ public final class NotificationLargeClockHook {
     private static void syncClockTapTarget(Saved s, boolean ready) {
         View target = s.clockTapTarget;
         if (target == null) return;
-        int visibility = ready && clockTapEnabled(target.getContext())
-                ? View.VISIBLE : View.GONE;
+        boolean tap = clockTapEnabled(target.getContext());
+        boolean swipeRange = swipeMoreRange(target.getContext()) > 0;
+        int visibility = ready && (tap || swipeRange) ? View.VISIBLE : View.GONE;
         if (target.getVisibility() != visibility) target.setVisibility(visibility);
+        if (visibility == View.VISIBLE) {
+            target.setContentDescription(tap ? "点击打开系统时钟" : "上滑查看更多通知");
+        }
     }
 
     /**

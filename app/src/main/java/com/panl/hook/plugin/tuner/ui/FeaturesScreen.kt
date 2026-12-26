@@ -1160,6 +1160,13 @@ internal fun ControlCentreSection() {
     var ccCascade by remember {
         mutableIntStateOf(Prefs.getInt(ctx, "fct_cc_cascade", 100).coerceIn(0, 200))
     }
+    var ccSwipeMoreRange by remember {
+        mutableIntStateOf(Prefs.getInt(
+            ctx,
+            com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_SWIPE_MORE_RANGE,
+            com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.DEF_SWIPE_MORE_RANGE
+        ).coerceIn(0, 100))
+    }
     val ccFreeToggle = remember { PrefToggleState(Prefs.getInt(ctx, "fct_cc_free", 0) != 0) }
     val largeClockToggle = remember {
         PrefToggleState(Prefs.getInt(ctx, com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_LARGE_CLOCK, 0) != 0)
@@ -1252,8 +1259,33 @@ internal fun ControlCentreSection() {
                         if (clockTapToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
                     }
                 },
-                showDivider = false,
+                showDivider = true,
                 enabled = largeClockToggle.checked
+            )
+            PuiSliderRow(
+                icon = null,
+                label = stringResource(R.string.lbl_cc_swipe_more_range),
+                value = ccSwipeMoreRange,
+                enabled = largeClockToggle.checked,
+                min = 0,
+                max = 100,
+                suffix = "%",
+                step = 5,
+                showDivider = false
+            ) { value ->
+                ccSwipeMoreRange = value
+                Haptics.edgeIf(value, 0, 100)
+                Prefs.putGlobalAsync(
+                    ctx,
+                    com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_SWIPE_MORE_RANGE,
+                    value
+                )
+            }
+            Text(
+                stringResource(R.string.sub_cc_swipe_more_range),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
             )
         }
 

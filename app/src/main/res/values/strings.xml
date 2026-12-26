@@ -72,6 +72,8 @@
     <string name="sub_cc_glass_clock">将通知中心顶部的时间放大并居中显示，保留原生字体、字重、颜色与材质</string>
     <string name="lbl_cc_clock_click">点击大时钟打开时钟应用</string>
     <string name="sub_cc_clock_click">点击即可进入系统时钟</string>
+    <string name="lbl_cc_swipe_more_range">上滑查看更多通知范围</string>
+    <string name="sub_cc_swipe_more_range">0% 保持原厂，100% 整个大时钟区域都可上滑浏览通知</string>
     <string name="about_oppo_font_notice">通知中心大时钟内嵌 OPPO Sans 4.0 字体（wght 300）。OPPO Sans © 2024 Guangdong OPPO Mobile Telecommunications Corp., Ltd.，依据 OPPO Sans Fonts License Agreement 使用；字体文件原样内嵌，未作修改。</string>
     <string name="sub_cc_enable">长按编辑时拖动磁贴改变大小与位置</string>
     <string name="lbl_cc_cascade">展开级联</string>
