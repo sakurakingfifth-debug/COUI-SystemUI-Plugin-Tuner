@@ -250,7 +250,6 @@ public final class WearableDetailSheet {
                                      Bitmap watch, int battery, Dialog dialog) {
         final float d = ctx.getResources().getDisplayMetrics().density;
         // 原生设备详情使用 OPPO Sans 4.0；模块已携带其可变字体，按原生字重实例化。
-        Typeface regular = oppoSans(module, 400);
         Typeface semibold = oppoSans(module, 600);
         Typeface bold = oppoSans(module, 700);
         LinearLayout sheet = new LinearLayout(ctx);
@@ -259,7 +258,8 @@ public final class WearableDetailSheet {
         sheet.setClickable(true);
         // 背景、圆角与顶部拖拽区全部由外层原生 COUIBottomSheetDialog 绘制。
         // 这里不能再画第二层圆角底色，否则原生面板上沿会露出一圈灰色“双层背景”。
-        sheet.setPadding(dp(d, 16), dp(d, 16), dp(d, 16), dp(d, 92.7f));
+        // 底部只留手势导航条安全距离，不再保留旧版脚注和一大片空白。
+        sheet.setPadding(dp(d, 16), dp(d, 16), dp(d, 16), dp(d, 24));
         // 与同机原生底部详情同高；COUI 原生 BottomSheet 按内容高度从底部弹入。
         sheet.setMinimumHeight(dp(d, 599.3f));
 
@@ -444,17 +444,6 @@ public final class WearableDetailSheet {
         actionLp.rightMargin = -dp(d, 16);
         sheet.addView(action, actionLp);
 
-        TextView footnote = new TextView(ctx);
-        footnote.setText("手表连接与健康数据由 OHealth 管理");
-        footnote.setTextColor(0xFF808080);
-        footnote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        footnote.setTypeface(regular);
-        footnote.setIncludeFontPadding(false);
-        footnote.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams footLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        footLp.topMargin = dp(d, 30);
-        sheet.addView(footnote, footLp);
         return sheet;
     }
 
