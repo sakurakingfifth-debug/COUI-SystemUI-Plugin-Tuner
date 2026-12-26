@@ -4,6 +4,10 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
+import android.content.ContentProviderClient;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.net.Uri;
 import android.provider.Settings;
 
 import com.panl.hook.plugin.tuner.AppCtx;
@@ -57,11 +61,89 @@ public final class DeviceSpaceWatchBridge {
         if (sInstalled) return;
         sInstalled = true;
         try {
+            // aa.zo 的方法被 ART/R8 内联，直接 hook 其方法体不会命中；改挂它必经的
+            // framework Binder 边界 ContentProviderClient.query（系统类不会被内联）。
+            Method queryMethod = null;
+            for (Method m : ContentProviderClient.class.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (m.getName().equals("query") && p.length == 5 && p[0] == Uri.class
+                        && p[1] == String[].class && p[2] == String.class
+                        && p[3] == String[].class && p[4] == String.class
+                        && Cursor.class.isAssignableFrom(m.getReturnType())) {
+                    queryMethod = m;
+                    break;
+                }
+            }
+            if (queryMethod != null) {
+                XposedBridge.hookMethod(queryMethod, new XC_MethodHook() {
+                    @Override protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            Uri uri = (Uri) param.args[0];
+                            if (uri == null || !uri.toString().contains(E_BADGE_URI)) return;
+                            Object oldObj = param.getResult();
+                            if (!(oldObj instanceof Cursor)) return;
+                            List<JSONObject> watches = pairedOplusWearables();
+                            if (watches.isEmpty()) return;
+                            Cursor old = (Cursor) oldObj;
+                            MatrixCursor out = new MatrixCursor(new String[]{"device_data"});
+                            int col = old.getColumnIndex("device_data");
+                            String selection = (String) param.args[2];
+                            boolean byId = selection != null && !selection.isEmpty();
+                            String wanted = byId && param.args[3] instanceof String[]
+                                    && ((String[]) param.args[3]).length > 0 ? ((String[]) param.args[3])[0] : "";
+                            if (byId) {
+                                for (JSONObject j : watches) if (wanted.equals(j.optString("mDeviceId"))) {
+                                    old.close(); out.addRow(new Object[]{j.toString()});
+                                    param.setResult(out); log("returned watch by id"); return;
+                                }
+                            }
+                            if (col >= 0 && old.moveToFirst()) {
+                                do { out.addRow(new Object[]{old.getString(col)}); } while (old.moveToNext());
+                            }
+                            if (!byId) for (JSONObject j : watches) out.addRow(new Object[]{j.toString()});
+                            old.close();
+                            param.setResult(out);
+                            log("injected watches=" + watches.size() + " rows=" + out.getCount());
+                        } catch (Throwable t) { log("provider client hook failed: " + t); }
+                    }
+                });
+                log("hooked ContentProviderClient.query");
+            } else log("ContentProviderClient.query not found");
             Class<?> query = Class.forName("aa.zo", false, cl);
             boolean all = false;
             boolean one = false;
+            boolean raw = false;
             for (Method m : query.getDeclaredMethods()) {
                 Class<?>[] p = m.getParameterTypes();
+                // R8 可能把 queryAllDevices 内联进调用者；真正读取 Provider 的公共方法是
+                // a(Uri-string, selection, selectionArgs)，在它返回的 device_data 列表上追加。
+                if (m.getName().equals("a") && p.length == 3
+                        && p[0] == String.class && p[1] == String.class && p[2] == String[].class) {
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
+                        @Override protected void afterHookedMethod(MethodHookParam param) {
+                            try {
+                                String uri = String.valueOf(param.args[0]);
+                                if (!uri.contains(E_BADGE_URI)) return;
+                                List<JSONObject> watches = pairedOplusWearables();
+                                if (watches.isEmpty()) return;
+                                List<String> joined = new ArrayList<>();
+                                Object old = param.getResult();
+                                if (old instanceof List) for (Object o : (List<?>) old) if (o != null) joined.add(String.valueOf(o));
+                                String wanted = param.args[1] == null ? null
+                                        : (param.args[2] instanceof String[] && ((String[]) param.args[2]).length > 0
+                                        ? ((String[]) param.args[2])[0] : "");
+                                if (wanted == null) {
+                                    for (JSONObject j : watches) { String s = j.toString(); if (!joined.contains(s)) joined.add(s); }
+                                } else {
+                                    for (JSONObject j : watches) if (wanted.equals(j.optString("mDeviceId"))) { joined.clear(); joined.add(j.toString()); }
+                                }
+                                param.setResult(joined);
+                                log("raw injected watches=" + watches.size() + " total=" + joined.size());
+                            } catch (Throwable t) { log("raw query failed: " + t); }
+                        }
+                    });
+                    raw = true;
+                }
                 if (m.getName().equals("queryAllDevices") && p.length == 1
                         && p[0] == String.class) {
                     XposedBridge.hookMethod(m, new XC_MethodHook() {
@@ -111,7 +193,7 @@ public final class DeviceSpaceWatchBridge {
                     one = true;
                 }
             }
-            log("installed all=" + all + " byId=" + one);
+            log("installed all=" + all + " byId=" + one + " raw=" + raw);
         } catch (Throwable t) {
             XposedBridge.log(TAG + "install failed: " + t);
         }
@@ -140,7 +222,17 @@ public final class DeviceSpaceWatchBridge {
         List<JSONObject> out = new ArrayList<>();
         try {
             Context ctx = AppCtx.current();
-            if (ctx == null || !enabled(ctx)) return out;
+            if (ctx == null) {
+                try {
+                    Object at = Class.forName("android.app.ActivityThread")
+                            .getMethod("currentActivityThread").invoke(null);
+                    Object app = at == null ? null : at.getClass()
+                            .getMethod("getApplication").invoke(at);
+                    if (app instanceof Context) ctx = (Context) app;
+                } catch (Throwable ignored) {}
+            }
+            if (ctx == null) { log("context unavailable"); return out; }
+            if (!enabled(ctx)) { return out; }
             BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
             BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
             if (adapter == null || !adapter.isEnabled()) return out;
@@ -152,6 +244,7 @@ public final class DeviceSpaceWatchBridge {
                 String mac = null;
                 try { name = d.getName(); } catch (Throwable ignored) {}
                 try { mac = d.getAddress(); } catch (Throwable ignored) {}
+                if (sLogs.get() <= 40) log("bonded candidate name=" + name + " match=" + isOplusWearableName(name));
                 if (mac == null || !isOplusWearableName(name)) continue;
                 log("matched bonded wearable name=" + name);
                 out.add(buildCard(name.trim(), mac.toUpperCase(Locale.ROOT), now));
