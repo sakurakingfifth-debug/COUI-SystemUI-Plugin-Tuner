@@ -60,8 +60,22 @@ final class DeviceSpaceSource implements TileSource {
             catch (ReflectiveOperationException | RuntimeException ignored) {}
             // 插件是进程单例。系统随后可能在原生宿主重建并替换 _devicesPanel；此时旧宿主里
             // 仍有已废弃的壳，只看 host.getChildCount 会误判。必须比较插件当前真正的面板实例。
-            boolean live = panel instanceof View && ((View) panel).getParent() == hostView
-                    && ((View) panel).isAttachedToWindow();
+            boolean live = false;
+            if (panel instanceof View) {
+                View panelView = (View) panel;
+                if (panelView.getParent() == hostView) {
+                    int removed = pruneStalePanels(hostView, panelView);
+                    if (removed > 0) {
+                        Log.i(ControlCentreModule.TAG,
+                                "DeviceSpace removed stale native panels=" + removed);
+                    }
+                    // 进入锁屏/息屏或面板收起时宿主会暂时脱离窗口，连同其唯一子面板一起。
+                    // 这并不表示插件被别的宿主偷走；若此时仍要求 panel.isAttachedToWindow，
+                    // 看门狗会把同一面板反复挂载到尚未重新附着的宿主。宿主重新附着时子视图
+                    // 会自动恢复附着，只有宿主已附着而当前面板仍失联才需要重挂。
+                    live = panelView.isAttachedToWindow() || !hostView.isAttachedToWindow();
+                }
+            }
             if (!live && attachAttempts < 35) {
                 attachAttempts++;
                 // 原生插件只上报自己的4×1面板尺寸；外框缩为1×3/1×2时仍以4×1挂载并保留
@@ -209,6 +223,14 @@ final class DeviceSpaceSource implements TileSource {
                     android.view.ViewGroup.class, spanClass, Bundle.class);
             onCreateView.invoke(plugin, host, size, extras);
             if (setQsExpansion != null) setQsExpansion.invoke(plugin, 1.0f);
+            Object current = panelField.get(plugin);
+            if (current instanceof View && ((View) current).getParent() == host) {
+                int removed = pruneStalePanels(host, (View) current);
+                if (removed > 0) {
+                    Log.i(ControlCentreModule.TAG,
+                            "DeviceSpace removed stale native panels=" + removed);
+                }
+            }
             Object sizes = plugin.getClass().getMethod("getAllValidSize").invoke(plugin);
             Log.i(ControlCentreModule.TAG, "Device-space native panel attached span="
                     + span.columns() + "x" + span.rows() + " children=" + host.getChildCount()
@@ -216,6 +238,22 @@ final class DeviceSpaceSource implements TileSource {
         } catch (ReflectiveOperationException | RuntimeException error) {
             Log.w(ControlCentreModule.TAG, "Unable to attach native device-space panel", error);
         }
+    }
+
+    /**
+     * 设备空间宿主是专用容器，只能保留插件当前这一套面板。ColorOS 的 onCreateView
+     * 会新建并追加自己的根布局，但只通知旧 _devicesPanel onDestroy，不会从原宿主移除；
+     * 插件被原生宿主重新创建后再抢回时，若直接再次挂载就会让新旧两套设备卡一起绘制。
+     */
+    private static int pruneStalePanels(FrameLayout host, View current) {
+        int removed = 0;
+        for (int i = host.getChildCount() - 1; i >= 0; i--) {
+            if (host.getChildAt(i) != current) {
+                host.removeViewAt(i);
+                removed++;
+            }
+        }
+        return removed;
     }
 
     /**
