@@ -4,13 +4,13 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Resources;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -28,6 +28,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import com.panl.hook.plugin.tuner.AppCtx;
@@ -288,11 +289,14 @@ public final class WearableDetailSheet {
         info.setOrientation(LinearLayout.HORIZONTAL);
         info.setGravity(Gravity.CENTER_VERTICAL);
         if (battery >= 0 && battery <= 100) {
-            BatteryGlyph glyph = new BatteryGlyph(ctx, battery);
-            glyph.setContentDescription("手表电量 " + battery + "%");
-            info.addView(glyph, new LinearLayout.LayoutParams(dp(d, 16), dp(d, 11)));
+            View nativeBattery = nativeSystemBattery(ctx, battery);
+            if (nativeBattery != null) {
+                nativeBattery.setContentDescription("手表电量 " + battery + "%");
+                info.addView(nativeBattery, new LinearLayout.LayoutParams(dp(d, 23), dp(d, 12)));
+            }
             TextView level = new TextView(ctx);
-            level.setText(battery + "%");
+            // 系统设备详情同样只显示数值，不追加百分号。
+            level.setText(String.valueOf(battery));
             level.setTextColor(INK);
             level.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             level.setTypeface(bold);
@@ -437,6 +441,42 @@ public final class WearableDetailSheet {
         }
     }
 
+    /**
+     * 直接复用同机系统设备详情（com.oplus.melody）的原生电池素材，不在模块内绘制电池形状：
+     * 原生 horizontal ProgressBar 使用 melody_ui_pop_battery_progressbar_progress_drawable
+     * 作为黑色填充进度层、melody_ui_battery_style_default_frame（23×12dp 矢量）作为描边，
+     * 由框架按真实百分比裁切。与系统同样的 OPPO Sans 文本一起只显示数值，不额外加 %。
+     */
+    private static View nativeSystemBattery(Context host, int battery) {
+        try {
+            Context melody = host.createPackageContext("com.oplus.melody", Context.CONTEXT_IGNORE_SECURITY);
+            Resources res = melody.getResources();
+            int progressId = res.getIdentifier("melody_ui_pop_battery_progressbar_progress_drawable",
+                    "drawable", "com.oplus.melody");
+            int frameId = res.getIdentifier("melody_ui_battery_style_default_frame",
+                    "drawable", "com.oplus.melody");
+            if (progressId == 0 || frameId == 0) {
+                XposedBridge.log(TAG + "native battery resources missing: progress=" + progressId
+                        + " frame=" + frameId);
+                return null;
+            }
+            Drawable fill = res.getDrawable(progressId, melody.getTheme());
+            Drawable frame = res.getDrawable(frameId, melody.getTheme());
+            ProgressBar bar = new ProgressBar(host, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setProgressDrawable(fill);
+            bar.setForeground(frame);
+            bar.setMax(100);
+            bar.setProgress(Math.max(0, Math.min(100, battery)));
+            bar.setProgressTintList(ColorStateList.valueOf(INK));
+            bar.setForegroundTintList(ColorStateList.valueOf(INK));
+            bar.setIndeterminate(false);
+            return bar;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "native battery resources unavailable: " + t);
+            return null;
+        }
+    }
+
     private static Typeface oppoSans(Context module, int weight) {
         try {
             Typeface.Builder builder = new Typeface.Builder(
@@ -501,50 +541,6 @@ public final class WearableDetailSheet {
             canvas.drawCircle(cx, cy - gap, radius, paint);
             canvas.drawCircle(cx, cy, radius, paint);
             canvas.drawCircle(cx, cy + gap, radius, paint);
-        }
-    }
-
-    private static final class BatteryGlyph extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final int level;
-        private final RectF body = new RectF();
-        private final RectF cap = new RectF();
-        private final RectF fill = new RectF();
-
-        BatteryGlyph(Context context, int level) {
-            super(context);
-            this.level = Math.max(0, Math.min(100, level));
-            paint.setColor(INK);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            float d = getResources().getDisplayMetrics().density;
-            float w = getWidth();
-            float h = getHeight();
-            float stroke = dp(d, 1.5f);
-            float capW = dp(d, 1.8f);
-            float right = w - capW - dp(d, 0.7f);
-            // 右侧电极帽。
-            cap.set(right + dp(d, 0.7f), h * 0.34f, w, h * 0.66f);
-            paint.setStyle(Paint.Style.FILL);
-            canvas.drawRoundRect(cap, dp(d, 0.7f), dp(d, 0.7f), paint);
-            // 电池轮廓。
-            body.set(stroke / 2f, stroke / 2f, right, h - stroke / 2f);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(stroke);
-            float radius = dp(d, 2.6f);
-            canvas.drawRoundRect(body, radius, radius, paint);
-            // 内部真实电量填充。
-            float innerLeft = stroke + dp(d, 1.9f);
-            float innerRight = right - stroke - dp(d, 1.9f);
-            float innerTop = stroke + dp(d, 1.9f);
-            float innerBottom = h - stroke - dp(d, 1.9f);
-            paint.setStyle(Paint.Style.FILL);
-            if (level > 0) {
-                fill.set(innerLeft, innerTop, innerLeft + (innerRight - innerLeft) * level / 100f, innerBottom);
-                canvas.drawRoundRect(fill, dp(d, 1.2f), dp(d, 1.2f), paint);
-            }
         }
     }
 
