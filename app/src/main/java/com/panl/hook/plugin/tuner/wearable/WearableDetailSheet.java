@@ -1061,6 +1061,8 @@ public final class WearableDetailSheet {
     }
 
     private static final class ChevronView extends View {
+        /** 箭头整体（路径与描边）缩至原尺寸的60%，即缩小40%；视图占位不变以保持右侧对齐。 */
+        private static final float GLYPH_SCALE = 0.60f;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         ChevronView(Context context) {
@@ -1079,7 +1081,10 @@ public final class WearableDetailSheet {
             p.moveTo(w * 0.34f, h * 0.22f);
             p.lineTo(w * 0.67f, h * 0.50f);
             p.lineTo(w * 0.34f, h * 0.78f);
+            canvas.save();
+            canvas.scale(GLYPH_SCALE, GLYPH_SCALE, w * 0.5f, h * 0.5f);
             canvas.drawPath(p, paint);
+            canvas.restore();
         }
     }
 }
