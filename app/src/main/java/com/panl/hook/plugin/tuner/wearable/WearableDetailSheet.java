@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
@@ -252,6 +253,11 @@ public final class WearableDetailSheet {
         // 原生设备详情使用 OPPO Sans 4.0；模块已携带其可变字体，按原生字重实例化。
         Typeface semibold = oppoSans(module, 600);
         Typeface bold = oppoSans(module, 700);
+        Configuration config = ctx.getResources().getConfiguration();
+        if (config.orientation == Configuration.ORIENTATION_LANDSCAPE
+                || config.screenWidthDp > config.screenHeightDp) {
+            return buildLandscapeContent(activity, ctx, title, watch, battery, dialog, bold, semibold);
+        }
         LinearLayout sheet = new LinearLayout(ctx);
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setGravity(Gravity.TOP);
@@ -380,7 +386,7 @@ public final class WearableDetailSheet {
         sheet.addView(art, artLp);
 
         // “我的表盘”：直接复用 OHealth 已同步的真实预览图，点击即通过其原厂 BLE 通道切换。
-        WatchFacesPanel faces = new WatchFacesPanel(activity, ctx, dialog, d, bold, semibold, art, watch, modeBadge);
+        WatchFacesPanel faces = new WatchFacesPanel(activity, ctx, dialog, d, bold, semibold, art, watch, modeBadge, false);
         LinearLayout.LayoutParams facesLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         facesLp.topMargin = dp(d, 10);
@@ -444,6 +450,188 @@ public final class WearableDetailSheet {
         actionLp.rightMargin = -dp(d, 16);
         sheet.addView(action, actionLp);
 
+        return sheet;
+    }
+
+    /**
+     * 横屏的原生 COUI 对话框是居中的宽卡片（本机实测可用约539×281dp），竖屏那套
+     * 纵向堆叠需要约624dp高，会被原生容器截断。横屏改为紧凑四层：
+     * ① 关闭 + 大标题 + 更多同一行；② 电量/连接/模式状态行；
+     * ③ 左手表主图 + 右“我的表盘”白色卡片；④ 底部整行“手表设置”。
+     * 总高约271dp，所有功能仍在首屏，不滚动、不截断。
+     */
+    private static View buildLandscapeContent(Activity activity, Context ctx, String title,
+                                              Bitmap watch, int battery, Dialog dialog,
+                                              Typeface bold, Typeface semibold) {
+        final float d = ctx.getResources().getDisplayMetrics().density;
+        LinearLayout sheet = new LinearLayout(ctx);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setGravity(Gravity.TOP);
+        sheet.setClickable(true);
+        // 横屏可用宽度约539dp：左右各26dp留白，比竖屏内容边距宽10dp，呼吸感更足。
+        sheet.setPadding(dp(d, 26), dp(d, 9), dp(d, 26), dp(d, 11));
+
+        // 第一行：关闭药丸、设备名、更多按钮共用一条横线。
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        TextView close = new TextView(ctx);
+        close.setText("关闭");
+        close.setTextColor(INK);
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        close.setTypeface(bold);
+        close.setGravity(Gravity.CENTER);
+        close.setIncludeFontPadding(false);
+        close.setBackground(rippleButton(d, 17, 0xFFFAFAFA));
+        close.setContentDescription("关闭");
+        close.setOnClickListener(v -> dialog.dismiss());
+        header.addView(close, new LinearLayout.LayoutParams(dp(d, 58), dp(d, 34)));
+
+        TextView name = new TextView(ctx);
+        name.setText(title);
+        name.setTextColor(INK);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 25);
+        name.setTypeface(bold);
+        name.setIncludeFontPadding(false);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        name.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        nameLp.leftMargin = dp(d, 12);
+        nameLp.rightMargin = dp(d, 6);
+        header.addView(name, nameLp);
+
+        FrameLayout moreWrap = new FrameLayout(ctx);
+        moreWrap.setBackground(ovalButton(d, 0xFFFAFAFA));
+        moreWrap.setClickable(true);
+        moreWrap.setFocusable(true);
+        moreWrap.setContentDescription("在 OHealth 中打开");
+        DotsView dots = new DotsView(ctx);
+        dots.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        moreWrap.addView(dots, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        moreWrap.setOnClickListener(v -> openOHealth(activity, dialog));
+        header.addView(moreWrap, new LinearLayout.LayoutParams(dp(d, 34), dp(d, 34)));
+        sheet.addView(header, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 34)));
+
+        // 第二行：真实电量、连接状态、原厂工作模式；保持竖屏时的相同视觉中线。
+        LinearLayout info = new LinearLayout(ctx);
+        info.setOrientation(LinearLayout.HORIZONTAL);
+        info.setGravity(Gravity.CENTER_VERTICAL);
+        if (battery >= 0 && battery <= 100) {
+            View nativeBattery = nativeSystemBattery(ctx, battery);
+            if (nativeBattery != null) {
+                nativeBattery.setContentDescription("手表电量 " + battery + "%");
+                info.addView(nativeBattery, new LinearLayout.LayoutParams(dp(d, 23), dp(d, 12)));
+            }
+            TextView level = new TextView(ctx);
+            level.setText(String.valueOf(battery));
+            level.setTextColor(INK);
+            level.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            level.setTypeface(bold);
+            level.setIncludeFontPadding(false);
+            level.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams levelLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 18.5f));
+            levelLp.leftMargin = dp(d, 3);
+            info.addView(level, levelLp);
+            View divider = new View(ctx);
+            divider.setBackgroundColor(0xFFB7B7B7);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(d, 1.2f), dp(d, 17));
+            dlp.leftMargin = dp(d, 13);
+            dlp.rightMargin = dp(d, 12);
+            info.addView(divider, dlp);
+        }
+        View dot = new View(ctx);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(0xFF19C15B);
+        dot.setBackground(dotBg);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(d, 9), dp(d, 9));
+        dotLp.rightMargin = dp(d, 7);
+        info.addView(dot, dotLp);
+        TextView status = new TextView(ctx);
+        status.setText("已连接");
+        status.setTextColor(INK);
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        status.setTypeface(bold);
+        status.setIncludeFontPadding(false);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        info.addView(status, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 18.5f)));
+        WatchModeBadge modeBadge = new WatchModeBadge(ctx, d, bold);
+        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 24));
+        modeLp.leftMargin = dp(d, 10);
+        info.addView(modeBadge.view, modeLp);
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 24));
+        infoLp.topMargin = dp(d, 3);
+        infoLp.leftMargin = dp(d, 2);
+        sheet.addView(info, infoLp);
+
+        // 第三行：左侧真实产品大图，右侧可横滑的真实表盘选择卡片。
+        LinearLayout body = new LinearLayout(ctx);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        body.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView art = new ImageView(ctx);
+        art.setImageBitmap(watch);
+        art.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        art.setContentDescription(title + " 产品图");
+        // 展示高度132dp时图本身受高度限制约110dp宽；容器收窄到130dp，把宽度让给右侧表盘卡片。
+        body.addView(art, new LinearLayout.LayoutParams(dp(d, 130), dp(d, 132)));
+
+        WatchFacesPanel faces = new WatchFacesPanel(activity, ctx, dialog, d, bold, semibold,
+                art, watch, modeBadge, true);
+        LinearLayout.LayoutParams facesLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        facesLp.leftMargin = dp(d, 10);
+        body.addView(faces.root, facesLp);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 132));
+        bodyLp.topMargin = dp(d, 6);
+        sheet.addView(body, bodyLp);
+
+        // 第四行：设置入口。横屏不再占用一整条“通用设置”标题，卡片本身已足够明确。
+        LinearLayout action = new LinearLayout(ctx);
+        action.setOrientation(LinearLayout.HORIZONTAL);
+        action.setGravity(Gravity.CENTER_VERTICAL);
+        action.setBackground(insetRippleCard(d, 20, CARD_BG, 16));
+        action.setPadding(dp(d, 32), 0, dp(d, 20), 0);
+        action.setClickable(true);
+        action.setFocusable(true);
+        action.setContentDescription("手表设置，管理表盘、通知与健康数据，在 OHealth 中打开");
+        action.setOnClickListener(v -> openOHealth(activity, dialog));
+        LinearLayout texts = new LinearLayout(ctx);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setGravity(Gravity.CENTER_VERTICAL);
+        TextView actionTitle = new TextView(ctx);
+        actionTitle.setText("手表设置");
+        actionTitle.setTextColor(INK);
+        actionTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        actionTitle.setTypeface(bold);
+        actionTitle.setIncludeFontPadding(false);
+        actionTitle.setGravity(Gravity.CENTER_VERTICAL);
+        texts.addView(actionTitle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 20.7f)));
+        TextView actionSub = new TextView(ctx);
+        actionSub.setText("管理表盘、通知与健康数据");
+        actionSub.setTextColor(SECONDARY);
+        actionSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.2f);
+        actionSub.setTypeface(semibold);
+        actionSub.setIncludeFontPadding(false);
+        actionSub.setGravity(Gravity.CENTER_VERTICAL);
+        texts.addView(actionSub, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 17.2f)));
+        action.addView(texts, new LinearLayout.LayoutParams(0, dp(d, 37.9f), 1f));
+        ChevronView chevron = new ChevronView(ctx);
+        chevron.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        action.addView(chevron, new LinearLayout.LayoutParams(dp(d, 22), dp(d, 30)));
+        LinearLayout.LayoutParams actionLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 46));
+        actionLp.topMargin = dp(d, 6);
+        actionLp.leftMargin = -dp(d, 16);
+        actionLp.rightMargin = -dp(d, 16);
+        sheet.addView(action, actionLp);
         return sheet;
     }
 
@@ -593,6 +781,8 @@ public final class WearableDetailSheet {
         private final ImageView art;
         private final Bitmap baseWatch;
         private final WatchModeBadge modeBadge;
+        private final boolean compact;
+        private final int itemDp;
         private Bitmap composedFrom;
         private final LinearLayout root;
         private final LinearLayout row;
@@ -602,7 +792,7 @@ public final class WearableDetailSheet {
 
         WatchFacesPanel(Activity activity, Context ctx, Dialog dialog, float d,
                         Typeface bold, Typeface semibold, ImageView heroView, Bitmap watchRender,
-                        WatchModeBadge badge) {
+                        WatchModeBadge badge, boolean compact) {
             this.activity = activity;
             this.ctx = ctx;
             this.dialog = dialog;
@@ -610,14 +800,20 @@ public final class WearableDetailSheet {
             this.art = heroView;
             this.baseWatch = watchRender;
             this.modeBadge = badge;
+            this.compact = compact;
+            this.itemDp = compact ? 58 : 66;
+            int headerDp = compact ? 24 : 27;
+            int paddingH = compact ? 12 : 14;
+            int paddingTop = compact ? 8 : 10;
+            int paddingBottom = compact ? 8 : 12;
             root = new LinearLayout(ctx);
             root.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable card = new GradientDrawable();
             card.setShape(GradientDrawable.RECTANGLE);
             card.setColor(CARD_BG);
-            card.setCornerRadius(dp(d, 20));
+            card.setCornerRadius(dp(d, compact ? 18 : 20));
             root.setBackground(card);
-            root.setPadding(dp(d, 14), dp(d, 10), dp(d, 14), dp(d, 12));
+            root.setPadding(dp(d, paddingH), dp(d, paddingTop), dp(d, paddingH), dp(d, paddingBottom));
 
             LinearLayout header = new LinearLayout(ctx);
             header.setOrientation(LinearLayout.HORIZONTAL);
@@ -625,18 +821,18 @@ public final class WearableDetailSheet {
             TextView title = new TextView(ctx);
             title.setText("我的表盘");
             title.setTextColor(INK);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 15 : 16);
             title.setTypeface(bold);
             title.setIncludeFontPadding(false);
             title.setGravity(Gravity.CENTER_VERTICAL);
             header.addView(title, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 27)));
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, headerDp)));
             View spacer = new View(ctx);
             header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
             link = new TextView(ctx);
             link.setText("表盘中心 ›");
             link.setTextColor(0xFF666666);
-            link.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            link.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 12.5f : 13);
             link.setTypeface(semibold);
             link.setIncludeFontPadding(false);
             link.setGravity(Gravity.CENTER_VERTICAL);
@@ -644,9 +840,9 @@ public final class WearableDetailSheet {
             link.setClickable(true);
             link.setFocusable(true);
             header.addView(link, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, 27)));
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(d, headerDp)));
             root.addView(header, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 27)));
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(d, headerDp)));
 
             scroller = new HorizontalScrollView(ctx);
             scroller.setHorizontalScrollBarEnabled(false);
@@ -659,21 +855,21 @@ public final class WearableDetailSheet {
             scroller.addView(row, new HorizontalScrollView.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
             LinearLayout.LayoutParams scrollerLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 66));
-            scrollerLp.topMargin = dp(d, 8);
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(d, itemDp));
+            scrollerLp.topMargin = dp(d, compact ? 4 : 8);
             root.addView(scroller, scrollerLp);
 
             placeholder = new TextView(ctx);
             placeholder.setTextColor(SECONDARY);
-            placeholder.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.8f);
+            placeholder.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 12.3f : 12.8f);
             placeholder.setTypeface(semibold);
             placeholder.setIncludeFontPadding(false);
             placeholder.setGravity(Gravity.CENTER_VERTICAL);
             placeholder.setSingleLine(true);
             placeholder.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams phLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 66));
-            phLp.topMargin = dp(d, 8);
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(d, itemDp));
+            phLp.topMargin = dp(d, compact ? 4 : 8);
             root.addView(placeholder, phLp);
 
             link.setOnClickListener(v -> {
@@ -762,7 +958,7 @@ public final class WearableDetailSheet {
                     ring.setStroke(dp(d, 2), 0xFF9A9A9A);
                 }
                 tile.setBackground(ring);
-                int inset = dp(d, 3);
+                int inset = dp(d, compact ? 2.5f : 3);
                 tile.setPadding(inset, inset, inset, inset);
                 ImageView face = new ImageView(ctx);
                 face.setImageBitmap(item.thumbnail);
@@ -778,8 +974,8 @@ public final class WearableDetailSheet {
                     tile.setOnClickListener(v -> WatchFaceCardBridge.switchTo(ctx, item));
                 }
                 if (switchingThis) tile.setAlpha(0.55f);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(d, 66), dp(d, 66));
-                if (i > 0) lp.leftMargin = dp(d, 8);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(d, itemDp), dp(d, itemDp));
+                if (i > 0) lp.leftMargin = dp(d, compact ? 7 : 8);
                 row.addView(tile, lp);
             }
         }
