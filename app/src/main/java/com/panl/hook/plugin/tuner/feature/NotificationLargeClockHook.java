@@ -762,9 +762,12 @@ public final class NotificationLargeClockHook {
             s.backdropWarmed = true;
             big.postInvalidateOnAnimation();
         }
+        // 控制中心根页已经完全离屏、通知页本身也已落稳即可取图。不能继续等
+        // isControlCenterVisible()：它会滞后到原生分页收尾才变 false，若用户首次返回后
+        // 很快再次拖动，窗口会被错过，横向阶段没有快照可显示，只剩背景里的桌面图标。
         boolean snapshotStable = s.reveal >= 1f && s.clockGrow >= 0.999f && !s.retreating
                 && progress >= 0.999f && Math.abs(panelDx) <= 0.5f
-                && !ControlCentreModule.isControlCenterVisible();
+                && !ControlCentreModule.isControlCenterOnScreen();
         boolean snapshotTextChanged = s.horizontalSnapshot != null && s.snapshotClockText != null
                 && !s.snapshotClockText.contentEquals(source.getText());
         boolean snapshotNeedsCapture = s.horizontalSnapshot == null
