@@ -12,7 +12,7 @@ import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
-import android.icu.text.TimeZoneNames;
+import android.icu.util.ChineseCalendar;
 import android.text.Editable;
 import android.text.TextPaint;
 import android.text.TextWatcher;
@@ -41,10 +41,8 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.util.Calendar;
 import java.util.Collections;
-import java.util.Date;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TimeZone;
 import java.util.WeakHashMap;
 
 import immo.controlcentre.ControlCentreModule;
@@ -106,8 +104,8 @@ public final class NotificationLargeClockHook {
     private static final int OVERLAY_TOP_PX = 190;
     /** 日期在原原生坐标基础上居中并下移。 */
     private static final int DATE_DOWN_PX = 120;
-    /** 参考时钟 App 的日期行样式：时区名与日期用“ | ”分隔，整体放大并加粗到约 20sp。 */
-    private static final float DATE_TEXT_SIZE_SP = 20f;
+    /** 参考时钟 App 时钟日期行样式：月日、周几、农历日期，18sp。 */
+    private static final float DATE_TEXT_SIZE_SP = 18f;
     private static final float DATE_MIN_TEXT_SIZE_SP = 14f;
     /** 与时钟 App 世界时钟主表盘完全一致的星期文案（周一在前，周日最后）。 */
     private static final String[] CLOCK_WEEKDAYS_SIMPLIFIED = {
@@ -115,6 +113,16 @@ public final class NotificationLargeClockHook {
     };
     private static final String[] CLOCK_WEEKDAYS_TRADITIONAL = {
             "週一", "週二", "週三", "週四", "週五", "週六", "週日"
+    };
+    /** 与时钟 App LunarHelper 相同的农历月、日写法（仅中文环境追加）。 */
+    private static final String[] CLOCK_LUNAR_MONTHS = {
+            "正月", "二月", "三月", "四月", "五月", "六月",
+            "七月", "八月", "九月", "十月", "冬月", "腊月"
+    };
+    private static final String[] CLOCK_LUNAR_DAYS = {
+            "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
+            "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+            "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十"
     };
     /**
      * 移动 OplusQuickStatusBarHeader 的父容器（header_container），把运营商/状态图标行放到页面顶部。
@@ -1614,11 +1622,10 @@ public final class NotificationLargeClockHook {
     }
 
     /**
-     * 文本完整复刻时钟 App 世界时钟主表盘的日期行（WorldClockViewModel.b + TimeInfoBuilder.d）：
-     * 时区名取 ICU TimeZoneNames 当前生效的标准/夏令时长名称，与日期之间用 “ | ” 连接；
-     * 中文日期为 DateFormat “MMMd日” + 两个空格 + 周几，其它语言为本地化 “EEEMMMd”，
-     * 最后按时钟 App 的做法把中文逗号替换为普通空格。字号放大并在可用宽度内自适应，
-     * 颜色、字体、字重、居中和动画仍沿用原生日期视图。
+     * 复刻时钟 App 时钟的日期行（TimeInfoBuilder.d 的日期/星期/农历）：
+     * 中文环境为 DateFormat “MMMd日” + 两个空格 + 周几 + 两个空格 + 农历月日，
+     * 即“12月27日  周日  冬月十九”；其它语言为本地化 “EEEMMMd”。
+     * 字号放大并在可用宽度内自适应，颜色、字体、字重、居中和动画仍沿用原生日期视图。
      */
     private static boolean formatDateText(TextView date, DateSaved d) {
         if (d.settingText) return false;
@@ -1627,7 +1634,7 @@ public final class NotificationLargeClockHook {
         String raw = !d.formattedText.isEmpty() && current.equals(d.formattedText)
                 ? d.rawText : current;
         if (raw.isEmpty()) return false;
-        String target = clockAppDateLine(date.getContext());
+        String target = clockDateLine(date.getContext());
         if (target == null || target.trim().isEmpty()) return false;
         DisplayMetrics dm = date.getResources().getDisplayMetrics();
         float basePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
@@ -1683,26 +1690,12 @@ public final class NotificationLargeClockHook {
     }
 
     /**
-     * 时钟 App 世界时钟主表盘日期行原文。中文：时区 + " | " + "M月d日" + 两个空格 + 周几；
-     * 其它语言：时区 + " | " + 本地化 "EEEMMMd"（如英文 "Sun, Dec 27"），并替换中文逗号。
-     * 时区名称按当前时刻是否夏令时选用 LONG_DAYLIGHT / LONG_STANDARD。
+     * 时钟 App 时钟日期行原文。中文：DateFormat “MMMd日” + 两个空格 + 周几 + 两个空格 + 农历；
+     * 其它语言：本地化 “EEEMMMd”（如英文 “Sun, Dec 27”），并替换中文逗号。
      */
-    private static String clockAppDateLine(Context context) {
+    private static String clockDateLine(Context context) {
         Calendar calendar = Calendar.getInstance();
         Locale locale = appLocale(context);
-        String zoneName = "";
-        try {
-            TimeZoneNames names = TimeZoneNames.getInstance(locale);
-            TimeZone zone = calendar.getTimeZone();
-            Date now = calendar.getTime();
-            String canonical = android.icu.util.TimeZone.getCanonicalID(zone.getID());
-            String display = names.getDisplayName(canonical,
-                    zone.inDaylightTime(now) ? TimeZoneNames.NameType.LONG_DAYLIGHT
-                            : TimeZoneNames.NameType.LONG_STANDARD,
-                    now.getTime());
-            if (display != null) zoneName = display;
-        } catch (Throwable ignored) {
-        }
         String dateText = "";
         try {
             String language = locale.getLanguage();
@@ -1712,6 +1705,8 @@ public final class NotificationLargeClockHook {
                         ? CLOCK_WEEKDAYS_TRADITIONAL : CLOCK_WEEKDAYS_SIMPLIFIED;
                 int index = (calendar.get(Calendar.DAY_OF_WEEK) + 5) % 7;
                 dateText = datePart + "  " + weekdays[index];
+                String lunar = lunarDateText(calendar, locale);
+                if (!lunar.isEmpty()) dateText = dateText + "  " + lunar;
             } else {
                 String pattern = DateFormat.getBestDateTimePattern(Locale.getDefault(),
                         "EEEMMMd");
@@ -1720,7 +1715,26 @@ public final class NotificationLargeClockHook {
         } catch (Throwable ignored) {
         }
         dateText = dateText.replace("，", " ");
-        return zoneName + " | " + dateText;
+        return dateText;
+    }
+
+    /** 当前公历日期的农历月日，如“冬月十九”；闰月为“闰X月”，与时钟 App 的写法一致。 */
+    private static String lunarDateText(Calendar calendar, Locale locale) {
+        try {
+            ChineseCalendar lunar = new ChineseCalendar(
+                    android.icu.util.TimeZone.getTimeZone(calendar.getTimeZone().getID()), locale);
+            lunar.setTimeInMillis(calendar.getTimeInMillis());
+            int month = lunar.get(android.icu.util.Calendar.MONTH);
+            int day = lunar.get(android.icu.util.Calendar.DAY_OF_MONTH);
+            boolean leap = lunar.get(android.icu.util.Calendar.IS_LEAP_MONTH) != 0;
+            if (month < 0 || month >= CLOCK_LUNAR_MONTHS.length
+                    || day < 1 || day > CLOCK_LUNAR_DAYS.length) {
+                return "";
+            }
+            return (leap ? "闰" : "") + CLOCK_LUNAR_MONTHS[month] + CLOCK_LUNAR_DAYS[day - 1];
+        } catch (Throwable ignored) {
+            return "";
+        }
     }
 
     private static View findAncestor(View view, String resourceName) {
