@@ -11,6 +11,7 @@ import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
@@ -21,6 +22,7 @@ import android.view.Choreographer;
 import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.widget.ImageView;
@@ -32,9 +34,10 @@ import de.robv.android.xposed.XposedHelpers;
 
 /**
  * 相册新版页内详情的背景通常是纯白/纯黑 drawable。开启开关后，在详情面板上滑前
- * 暂时隐藏面板，截取面板下方当前照片，再把背景替换为照片的模糊快照并叠加亮/暗色
- * 半透明蒙层保证文字可读；模糊度与透明度由模块滑杆控制，默认值优先保证可读性。
- * 只作用于相册进程里的详情滚动容器，不改变内容与点击行为。
+ * 优先从页面里的照片视图直接渲染出详情区域（静态照片可提前为相邻页面准备好背景，
+ * 左右滑动时不会带着上一张的旧模糊），无法离屏渲染时再隐藏面板用窗口截图兜底。
+ * 背景叠加亮/暗色半透明蒙层保证文字可读；模糊度与透明度由模块滑杆控制，默认值
+ * 优先保证可读性。只作用于相册进程里的详情滚动容器，不改变内容与点击行为。
  */
 final class GalleryDetailBlur {
     private static final String CLS_PANEL_SCROLL_VIEW =
@@ -48,10 +51,15 @@ final class GalleryDetailBlur {
     private static final long RETRY_DELAY_MS = 120L;
     private static final long CAPTURE_TIMEOUT_MS = 800L;
     private static final WeakHashMap<View, State> STATES = new WeakHashMap<>();
+    private static final WeakHashMap<ImageView, Drawable> PROCESSED_ICONS = new WeakHashMap<>();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static final class State {
         long version;
+        long contentEpoch;
+        long softwareEpoch = -1L;
+        long lastSoftwareAttempt;
+        int staticFailures;
         boolean night;
         int blurLevel;
         int transparency;
@@ -61,7 +69,7 @@ final class GalleryDetailBlur {
         boolean panelOpen;
         boolean openHandled;
         boolean activeEnabled;
-        long nextConfigCheck;
+        long pollGeneration;
         Capture activeCapture;
         ViewTreeObserver observer;
         ViewTreeObserver.OnPreDrawListener watcher;
@@ -104,6 +112,8 @@ final class GalleryDetailBlur {
         int level = HookConfig.galleryDetailBlurLevel();
         int transparency = HookConfig.galleryDetailBlurTransparency();
         final State state;
+        final long epoch;
+        Capture stale = null;
         Drawable fallback = null;
         synchronized (STATES) {
             state = STATES.computeIfAbsent(panel, ignored -> new State());
@@ -116,18 +126,37 @@ final class GalleryDetailBlur {
             state.night = night;
             state.blurLevel = level;
             state.transparency = transparency;
+            state.contentEpoch++;
+            epoch = state.contentEpoch;
+            state.softwareEpoch = -1L;
+            state.staticFailures = 0;
+            state.lastSoftwareAttempt = 0L;
             state.version++;
-            if (state.activeCapture == null) state.capturePending = false;
+            stale = state.activeCapture;
+            if (stale == null) state.capturePending = false;
             state.retries = 0;
             state.openHandled = false;
+            state.activeEnabled = true;
             if (!state.verticalOpen) {
                 fallback = new ColorDrawable(fallbackColor(night));
                 state.appliedDrawable = fallback;
             }
         }
+        if (stale != null) stale.cancel();
         // 面板尚未打开时先用原生纯色兜底；打开时再重新读取滑杆并截图。
         if (fallback != null) panel.setBackground(fallback);
         ensureWatcher(panel, state);
+        boolean verticalOpen;
+        synchronized (STATES) {
+            verticalOpen = state.verticalOpen;
+        }
+        if (verticalOpen && !applyStaticBlur(panel, state, epoch)) {
+            Drawable solid = new ColorDrawable(fallbackColor(state.night));
+            synchronized (STATES) {
+                if (state.contentEpoch == epoch) state.appliedDrawable = solid;
+            }
+            panel.setBackground(solid);
+        }
     }
 
     /**
@@ -164,16 +193,25 @@ final class GalleryDetailBlur {
         }
         int[] location = new int[2];
         panel.getLocationInWindow(location);
+        int screenWidth = panel.getResources().getDisplayMetrics().widthPixels;
         int screenHeight = panel.getResources().getDisplayMetrics().heightPixels;
         boolean vertical = location[1] < screenHeight - 2;
         boolean settled = location[0] > -16 && location[0] < 16;
+        boolean nearNeighbor = location[0] > -screenWidth * 3 / 2
+                && location[0] < screenWidth * 3 / 2;
         boolean resetClosed = false;
         boolean needHandle = false;
+        boolean prepareStatic = false;
+        boolean stripIcons = false;
+        long prepareEpoch = 0L;
         Capture stale = null;
         synchronized (STATES) {
             if (vertical && !state.verticalOpen) {
                 state.verticalOpen = true;
                 state.retries = 0;
+                state.softwareEpoch = -1L;
+                state.staticFailures = 0;
+                state.lastSoftwareAttempt = 0L;
             } else if (!vertical && state.verticalOpen) {
                 state.verticalOpen = false;
                 state.panelOpen = false;
@@ -181,6 +219,9 @@ final class GalleryDetailBlur {
                 state.version++;
                 stale = state.activeCapture;
                 if (stale == null) state.capturePending = false;
+                state.softwareEpoch = -1L;
+                state.staticFailures = 0;
+                state.pollGeneration++;
                 resetClosed = true;
             }
             if (vertical && !settled) {
@@ -201,39 +242,25 @@ final class GalleryDetailBlur {
             if (state.panelOpen && !state.openHandled && !state.capturePending) {
                 needHandle = true;
             }
+            if (!needHandle && state.verticalOpen && !state.panelOpen && nearNeighbor
+                    && state.softwareEpoch != state.contentEpoch
+                    && state.activeCapture == null && state.staticFailures < 3) {
+                long now = SystemClock.uptimeMillis();
+                if (now - state.lastSoftwareAttempt >= 150L) {
+                    state.lastSoftwareAttempt = now;
+                    prepareStatic = true;
+                    prepareEpoch = state.contentEpoch;
+                }
+            }
+            stripIcons = state.verticalOpen && nearNeighbor;
         }
         if (stale != null) stale.cancel();
         if (resetClosed) resetClosedBackground(panel, state);
-        if (!needHandle) {
-            boolean shouldCheck = false;
-            boolean activeEnabled = false;
-            int level = 0;
-            int transparency = 0;
-            synchronized (STATES) {
-                if (state.panelOpen && state.openHandled && !state.capturePending) {
-                    long now = SystemClock.uptimeMillis();
-                    if (now >= state.nextConfigCheck) {
-                        state.nextConfigCheck = now + 500L;
-                        shouldCheck = true;
-                        activeEnabled = state.activeEnabled;
-                        level = state.blurLevel;
-                        transparency = state.transparency;
-                    }
-                }
-            }
-            if (shouldCheck) {
-                boolean enabled = HookConfig.galleryDetailBlurEnabled();
-                int currentLevel = HookConfig.galleryDetailBlurLevel();
-                int currentTransparency = HookConfig.galleryDetailBlurTransparency();
-                if (enabled != activeEnabled
-                        || (enabled && (currentLevel != level
-                        || currentTransparency != transparency))) {
-                    synchronized (STATES) {
-                        if (state.panelOpen && state.openHandled && !state.capturePending) {
-                            state.openHandled = false;
-                            needHandle = true;
-                        }
-                    }
+        if (stripIcons) stripDetailsIconBackdrops(panel);
+        if (prepareStatic && HookConfig.galleryDetailBlurEnabled()) {
+            if (!applyStaticBlur(panel, state, prepareEpoch)) {
+                synchronized (STATES) {
+                    if (state.contentEpoch == prepareEpoch) state.staticFailures++;
                 }
             }
         }
@@ -246,6 +273,9 @@ final class GalleryDetailBlur {
         int level = HookConfig.galleryDetailBlurLevel();
         int transparency = HookConfig.galleryDetailBlurTransparency();
         long version = 0;
+        long epoch = 0;
+        long pollGen;
+        boolean readyAlready = false;
         Drawable nextBackground = null;
         synchronized (STATES) {
             if (!state.panelOpen) return;
@@ -254,30 +284,399 @@ final class GalleryDetailBlur {
                 return;
             }
             state.openHandled = true;
-            state.version++;
-            state.capturePending = false;
-            state.nextConfigCheck = SystemClock.uptimeMillis() + 500L;
+            pollGen = ++state.pollGeneration;
             if (!enabled) {
                 state.activeEnabled = false;
+                state.version++;
+                state.capturePending = false;
+                state.contentEpoch++;
+                state.softwareEpoch = -1L;
+                state.staticFailures = 0;
                 if (isOurBackground(panel, state)) {
                     nextBackground = nativeDrawableCopy(state, panel);
                     state.appliedDrawable = nextBackground;
                 }
             } else {
+                boolean wasEnabled = state.activeEnabled;
                 state.activeEnabled = true;
-                state.blurLevel = level;
-                state.transparency = transparency;
-                version = state.version;
-                nextBackground = new ColorDrawable(fallbackColor(state.night));
-                state.appliedDrawable = nextBackground;
+                if (!wasEnabled || level != state.blurLevel
+                        || transparency != state.transparency) {
+                    state.blurLevel = level;
+                    state.transparency = transparency;
+                    state.contentEpoch++;
+                    state.softwareEpoch = -1L;
+                    state.staticFailures = 0;
+                    state.lastSoftwareAttempt = 0L;
+                }
+                state.version++;
+                state.capturePending = false;
+                if (state.softwareEpoch == state.contentEpoch
+                        && panel.getBackground() instanceof BlurDrawable) {
+                    readyAlready = true;
+                    epoch = state.contentEpoch;
+                } else {
+                    version = state.version;
+                    epoch = state.contentEpoch;
+                }
             }
         }
+        scheduleConfigPoll(panel, state, pollGen);
         if (!enabled) {
             if (nextBackground != null) panel.setBackground(nextBackground);
             return;
         }
-        if (nextBackground != null) panel.setBackground(nextBackground);
+        if (readyAlready) {
+            if (!applyStaticBlur(panel, state, epoch)) {
+                stripDetailsIconBackdrops(panel);
+                postIconStrip(panel);
+            }
+            return;
+        }
+        boolean staticApplied = applyStaticBlur(panel, state, epoch);
+        if (staticApplied) return;
+        Drawable fallback = new ColorDrawable(fallbackColor(state.night));
+        synchronized (STATES) {
+            state.appliedDrawable = fallback;
+        }
+        panel.setBackground(fallback);
         stripDetailsIconBackdrops(panel);
+        postIconStrip(panel);
+        startCapture(panel, state, version);
+    }
+
+    private static boolean applyStaticBlur(final View panel, final State state,
+            final long epoch) {
+        Bitmap raw = renderStaticPanelRaw(panel);
+        if (raw == null) return false;
+        Bitmap blur = blurStaticRaw(raw, state.blurLevel);
+        raw.recycle();
+        if (blur == null) return false;
+        BlurDrawable drawable = new BlurDrawable(blur,
+                scrimColor(state.night, state.transparency));
+        synchronized (STATES) {
+            if (state.contentEpoch != epoch) {
+                blur.recycle();
+                return false;
+            }
+            state.appliedDrawable = drawable;
+            state.softwareEpoch = epoch;
+            state.activeEnabled = true;
+        }
+        panel.setBackground(drawable);
+        stripDetailsIconBackdrops(panel);
+        postIconStrip(panel);
+        return true;
+    }
+
+    /**
+     * 直接从页面里的照片视图渲染一份缩小到 1/4 的整屏画面，再裁出详情面板所在区域。
+     * 静态照片（SkImageView/TileDrawable 或 ImageView/缩略图）无需截取窗口，
+     * 因此相邻页面也可以在滑入屏幕前就准备好各自正确的模糊背景。
+     */
+    private static Bitmap renderStaticPanelRaw(View panel) {
+        int width = panel.getWidth();
+        int height = panel.getHeight();
+        if (width <= 0 || height <= 0) return null;
+        ViewParent overlayParent = panel.getParent();
+        if (!(overlayParent instanceof View)) return null;
+        ViewParent pageParent = ((View) overlayParent).getParent();
+        if (!(pageParent instanceof ViewGroup)) return null;
+        View slot = findSlotContainer((ViewGroup) pageParent);
+        if (slot == null) return null;
+        int screenWidth = panel.getResources().getDisplayMetrics().widthPixels;
+        int screenHeight = panel.getResources().getDisplayMetrics().heightPixels;
+        int targetWidth = Math.max(1, screenWidth / 4);
+        int targetHeight = Math.max(1, screenHeight / 4);
+        Bitmap full = null;
+        try {
+            full = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(full);
+            boolean rendered = false;
+            View sk = findViewByClassSuffix(slot, "SkImageView");
+            if (sk != null) {
+                Drawable content = null;
+                RectF crop = null;
+                try {
+                    Object value = sk.getClass().getMethod("getContent").invoke(sk);
+                    if (value instanceof Drawable) content = (Drawable) value;
+                } catch (Throwable ignored) {
+                }
+                if (content != null) {
+                    try {
+                        Object value = sk.getClass().getMethod("getCropRegion").invoke(sk);
+                        if (value instanceof RectF) crop = (RectF) value;
+                    } catch (Throwable ignored) {
+                    }
+                    rendered = renderSkContent(content, crop, targetWidth, targetHeight, canvas);
+                }
+            }
+            if (!rendered) {
+                rendered = renderSlotImageViews(slot, targetWidth, targetHeight, canvas);
+            }
+            if (!rendered) {
+                rendered = renderSlotCover(slot, targetWidth, targetHeight, canvas);
+            }
+            if (!rendered || !hasVisiblePixels(full)) {
+                full.recycle();
+                return null;
+            }
+            int top = (int) Math.round((screenHeight - height)
+                    * (targetHeight / (float) screenHeight));
+            if (top < 0 || top >= targetHeight) {
+                full.recycle();
+                return null;
+            }
+            Bitmap raw;
+            if (top == 0) {
+                raw = full;
+            } else {
+                raw = Bitmap.createBitmap(full, 0, top, targetWidth, targetHeight - top);
+                full.recycle();
+            }
+            return raw;
+        } catch (Throwable ignored) {
+            if (full != null) full.recycle();
+            return null;
+        }
+    }
+
+    private static View findSlotContainer(ViewGroup page) {
+        for (int i = 0; i < page.getChildCount(); i++) {
+            View child = page.getChildAt(i);
+            if (child.getClass().getName().endsWith("SlotContainerView")) return child;
+        }
+        return null;
+    }
+
+    private static View findViewByClassSuffix(View root, String suffix) {
+        if (root == null) return null;
+        if (root.getClass().getName().endsWith(suffix)) return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findViewByClassSuffix(group.getChildAt(i), suffix);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static boolean renderSkContent(Drawable content, RectF crop,
+            int targetWidth, int targetHeight, Canvas dest) {
+        Bitmap temp = null;
+        try {
+            int intrinsicWidth = content.getIntrinsicWidth();
+            int intrinsicHeight = content.getIntrinsicHeight();
+            if (intrinsicWidth <= 0 || intrinsicHeight <= 0) return false;
+            RectF rect = new RectF(0f, 0f, intrinsicWidth, intrinsicHeight);
+            if (crop != null) {
+                float left = clampFloat(crop.left, 0f, 1f);
+                float top = clampFloat(crop.top, 0f, 1f);
+                float right = clampFloat(crop.right, 0f, 1f);
+                float bottom = clampFloat(crop.bottom, 0f, 1f);
+                if (right > left && bottom > top) {
+                    rect.set(intrinsicWidth * left, intrinsicHeight * top,
+                            intrinsicWidth * right, intrinsicHeight * bottom);
+                }
+            }
+            float scale = rect.width() / rect.height()
+                    > targetWidth / (float) targetHeight
+                    ? targetWidth / rect.width() : targetHeight / rect.height();
+            float dx = targetWidth / 2f - rect.centerX() * scale;
+            float dy = targetHeight / 2f - rect.centerY() * scale;
+            temp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(temp);
+            content.setBounds(0, 0, intrinsicWidth, intrinsicHeight);
+            canvas.save();
+            canvas.clipRect(0, 0, targetWidth, targetHeight);
+            canvas.translate(dx, dy);
+            canvas.scale(scale, scale);
+            content.draw(canvas);
+            canvas.restore();
+            if (!hasVisiblePixels(temp)) return false;
+            dest.drawBitmap(temp, 0f, 0f, null);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (temp != null) temp.recycle();
+        }
+    }
+
+    private static boolean renderSlotImageViews(View slot,
+            int targetWidth, int targetHeight, Canvas dest) {
+        if (!(slot instanceof ViewGroup)) return false;
+        ViewGroup group = (ViewGroup) slot;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = group.getChildAt(i);
+                if (!(child instanceof ImageView)) continue;
+                boolean visible = child.getVisibility() == View.VISIBLE;
+                if ((pass == 0) != visible) continue;
+                if (renderImageDrawable((ImageView) child, targetWidth, targetHeight, dest)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean renderImageDrawable(ImageView view,
+            int targetWidth, int targetHeight, Canvas dest) {
+        Drawable drawable = view.getDrawable();
+        if (drawable == null) return false;
+        Bitmap temp = null;
+        try {
+            int intrinsicWidth = drawable.getIntrinsicWidth();
+            int intrinsicHeight = drawable.getIntrinsicHeight();
+            if (intrinsicWidth <= 0 || intrinsicHeight <= 0) return false;
+            float scale = Math.max(targetWidth / (float) intrinsicWidth,
+                    targetHeight / (float) intrinsicHeight);
+            float dx = (targetWidth - intrinsicWidth * scale) / 2f;
+            float dy = (targetHeight - intrinsicHeight * scale) / 2f;
+            temp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(temp);
+            drawable.setBounds(0, 0, intrinsicWidth, intrinsicHeight);
+            canvas.save();
+            canvas.clipRect(0, 0, targetWidth, targetHeight);
+            canvas.translate(dx, dy);
+            canvas.scale(scale, scale);
+            drawable.draw(canvas);
+            canvas.restore();
+            if (!hasVisiblePixels(temp)) return false;
+            dest.drawBitmap(temp, 0f, 0f, null);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (temp != null) temp.recycle();
+        }
+    }
+
+    private static boolean renderSlotCover(View slot,
+            int targetWidth, int targetHeight, Canvas dest) {
+        int slotWidth = slot.getWidth();
+        int slotHeight = slot.getHeight();
+        if (slotWidth <= 0 || slotHeight <= 0) return false;
+        float slotAspect = slotWidth / (float) slotHeight;
+        float targetAspect = targetWidth / (float) targetHeight;
+        if (Math.abs(slotAspect - targetAspect) > 0.12f) return false;
+        Bitmap temp = null;
+        try {
+            temp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(temp);
+            float scale = Math.max(targetWidth / (float) slotWidth,
+                    targetHeight / (float) slotHeight);
+            float dx = (targetWidth - slotWidth * scale) / 2f;
+            float dy = (targetHeight - slotHeight * scale) / 2f;
+            canvas.save();
+            canvas.clipRect(0, 0, targetWidth, targetHeight);
+            canvas.translate(dx, dy);
+            canvas.scale(scale, scale);
+            slot.draw(canvas);
+            canvas.restore();
+            if (!hasVisiblePixels(temp)) return false;
+            dest.drawBitmap(temp, 0f, 0f, null);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (temp != null) temp.recycle();
+        }
+    }
+
+    private static boolean hasVisiblePixels(Bitmap bitmap) {
+        if (bitmap == null) return false;
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
+        if (width <= 0 || height <= 0) return false;
+        int[] pixels = new int[width * height];
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height);
+        int needed = Math.max(1, pixels.length / 10);
+        int visible = 0;
+        for (int pixel : pixels) {
+            if ((pixel >>> 24) > 8 && ++visible >= needed) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 轮询滑杆/开关变化。不能只依赖 OnPreDrawListener：界面静止时相册不会持续绘制，
+     * 滑杆变化就检测不到。这里用主线程 Handler 每 500ms 检查一次，改动后立即重算背景。
+     */
+    private static void scheduleConfigPoll(final View panel, final State state,
+            final long generation) {
+        MAIN.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!panel.isAttachedToWindow() || panel.getWidth() <= 0
+                        || panel.getHeight() <= 0) {
+                    synchronized (STATES) {
+                        if (state.pollGeneration == generation) state.pollGeneration++;
+                    }
+                    return;
+                }
+                boolean sameOpen;
+                synchronized (STATES) {
+                    sameOpen = state.pollGeneration == generation && state.panelOpen;
+                }
+                if (!sameOpen) return;
+                boolean enabled = HookConfig.galleryDetailBlurEnabled();
+                int level = HookConfig.galleryDetailBlurLevel();
+                int transparency = HookConfig.galleryDetailBlurTransparency();
+                boolean changed;
+                synchronized (STATES) {
+                    if (state.pollGeneration != generation || !state.panelOpen) return;
+                    changed = enabled != state.activeEnabled
+                            || (enabled && (level != state.blurLevel
+                            || transparency != state.transparency));
+                }
+                if (changed) {
+                    boolean canHandle;
+                    synchronized (STATES) {
+                        canHandle = state.pollGeneration == generation && state.panelOpen
+                                && state.activeCapture == null;
+                        if (canHandle) state.openHandled = false;
+                    }
+                    if (canHandle) {
+                        handleOpen(panel, state);
+                        return;
+                    }
+                } else if (enabled) {
+                    stripDetailsIconBackdrops(panel);
+                }
+                scheduleConfigPoll(panel, state, generation);
+            }
+        }, 500L);
+    }
+
+    private static Bitmap blurStaticRaw(Bitmap raw, int blurLevel) {
+        if (raw == null) return null;
+        float level = clamp(blurLevel, 0, 100) / 100f;
+        int divisor = Math.round(MIN_SAMPLE_DIVISOR
+                + (MAX_SAMPLE_DIVISOR - MIN_SAMPLE_DIVISOR) * level);
+        int radius = Math.round(MAX_BLUR_RADIUS * level);
+        int factor = Math.max(1, Math.round(divisor / 4f));
+        int bw = Math.max(1, raw.getWidth() / factor);
+        int bh = Math.max(1, raw.getHeight() / factor);
+        Bitmap small = null;
+        try {
+            small = Bitmap.createScaledBitmap(raw, bw, bh, true);
+            int[] pixels = new int[bw * bh];
+            small.getPixels(pixels, 0, bw, 0, 0, bw, bh);
+            blur(pixels, bw, bh, radius);
+            small.setPixels(pixels, 0, bw, 0, 0, bw, bh);
+            return small;
+        } catch (Throwable ignored) {
+            if (small != null) small.recycle();
+            return null;
+        }
+    }
+
+    private static float clampFloat(float value, float min, float max) {
+        return value < min ? min : Math.min(value, max);
+    }
+
+    private static void postIconStrip(final View panel) {
         MAIN.postDelayed(new Runnable() {
             @Override public void run() {
                 stripDetailsIconBackdrops(panel);
@@ -288,7 +687,6 @@ final class GalleryDetailBlur {
                 stripDetailsIconBackdrops(panel);
             }
         }, 800L);
-        startCapture(panel, state, version);
     }
 
     /**
@@ -312,13 +710,17 @@ final class GalleryDetailBlur {
     private static void stripIconBackdrop(ImageView view) {
         Drawable drawable = view.getDrawable();
         if (drawable == null) return;
+        if (PROCESSED_ICONS.get(view) == drawable) return;
         int width = drawable.getIntrinsicWidth();
         int height = drawable.getIntrinsicHeight();
         if (width <= 0 || height <= 0) {
             width = view.getWidth();
             height = view.getHeight();
         }
-        if (width <= 0 || height <= 0 || width > 160 || height > 160) return;
+        if (width <= 0 || height <= 0 || width > 160 || height > 160) {
+            PROCESSED_ICONS.put(view, drawable);
+            return;
+        }
         Bitmap bitmap = null;
         try {
             Drawable source = drawable;
@@ -354,24 +756,26 @@ final class GalleryDetailBlur {
             }
             if (ringCount == 0) {
                 bitmap.recycle();
+                PROCESSED_ICONS.put(view, drawable);
                 return;
             }
-            boolean stripLight = lightCount * 10 >= ringCount * 6;
-            boolean stripDark = darkCount * 10 >= ringCount * 6;
+            boolean stripLight = lightCount * 2 >= ringCount;
+            boolean stripDark = darkCount * 2 >= ringCount;
             if (!stripLight && !stripDark) {
                 bitmap.recycle();
+                PROCESSED_ICONS.put(view, drawable);
                 return;
             }
             int changed = 0;
             for (int i = 0; i < pixels.length; i++) {
                 int pixel = pixels[i];
-                if ((pixel >>> 24) < 250) continue;
+                if (pixel == 0) continue;
                 int r = (pixel >>> 16) & 0xff;
                 int g = (pixel >>> 8) & 0xff;
                 int b = pixel & 0xff;
                 boolean base = stripLight
-                        ? r >= 240 && g >= 240 && b >= 240
-                        : r <= 15 && g <= 15 && b <= 15;
+                        ? r >= 235 && g >= 235 && b >= 235
+                        : r <= 20 && g <= 20 && b <= 20;
                 if (base) {
                     pixels[i] = 0;
                     changed++;
@@ -379,11 +783,14 @@ final class GalleryDetailBlur {
             }
             if (changed == 0) {
                 bitmap.recycle();
+                PROCESSED_ICONS.put(view, drawable);
                 return;
             }
             bitmap.setPixels(pixels, 0, width, 0, 0, width, height);
             bitmap.setDensity(view.getResources().getDisplayMetrics().densityDpi);
-            view.setImageDrawable(new BitmapDrawable(view.getResources(), bitmap));
+            BitmapDrawable replacement = new BitmapDrawable(view.getResources(), bitmap);
+            view.setImageDrawable(replacement);
+            PROCESSED_ICONS.put(view, replacement);
         } catch (Throwable ignored) {
             if (bitmap != null) bitmap.recycle();
         }
