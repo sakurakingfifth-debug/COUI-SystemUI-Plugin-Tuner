@@ -76,6 +76,7 @@ private const val K_POP_CAMERA = "fct_pop_camera"
 private const val K_POP_GALLERY = "fct_pop_gallery"
 private const val K_POP_MS = "fct_pop_ms"
 private const val K_GAL_SEC = "fct_gallery_sec"
+private const val K_GAL_DETAIL_CARD = "fct_gallery_detail_card"
 
 /** 单个设置开关的待确认状态：先展示用户意图，落盘失败时回到最近一次确认值。 */
 internal class PrefToggleState(initial: Boolean) {
@@ -1293,10 +1294,35 @@ internal fun GallerySection() {
     val ctx = LocalContext.current
     val appCtx = ctx.applicationContext
     val masterToggle = remember { PrefToggleState(Prefs.getBool(ctx, K_POP_GALLERY, false)) }
+    val detailCardToggle = remember {
+        PrefToggleState(Prefs.getBool(ctx, K_GAL_DETAIL_CARD, false))
+    }
     var sec by remember {
         mutableIntStateOf(Prefs.getInt(ctx, K_GAL_SEC, 60).coerceIn(3, 60))
     }
     Column {
+        PuiGroup(title = stringResource(R.string.grp_gallery_detail)) {
+            PuiSwitchRow(
+                icon = null,
+                vector = com.panl.pui.PuiGallery,
+                title = stringResource(R.string.lbl_gallery_detail_card),
+                subtitle = stringResource(R.string.sub_gallery_detail_card),
+                checked = detailCardToggle.checked,
+                onChange = { want ->
+                    val token = detailCardToggle.request(want)
+                    Prefs.putGlobalAsync(ctx, K_GAL_DETAIL_CARD, if (want) 1 else 0) { r ->
+                        if (detailCardToggle.settle(token, want, r)) {
+                            showSaveFailure(appCtx, r)
+                        } else if (want && detailCardToggle.isLatest(token)) {
+                            Toast.makeText(ctx, R.string.gallery_restart_needed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                showDivider = false
+            )
+        }
+
+        Spacer(Modifier.height(20.dp))
         PuiGroup(title = stringResource(R.string.grp_scope)) {
             PuiSwitchRow(
                 icon = null,

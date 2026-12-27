@@ -37,6 +37,9 @@
     <string name="sub_entry_fluid">Transparent style, expanded card background</string>
     <string name="entry_gesture">Gesture bar</string>
     <string name="sub_entry_gesture">Capsule, size, blur, gestures</string>
+    <string name="grp_gallery_detail">Details page</string>
+    <string name="lbl_gallery_detail_card">Rounded card</string>
+    <string name="sub_gallery_detail_card">Force Gallery details to use the rounded bottom-card style</string>
     <string name="lbl_gallery_master">Live Photo</string>
     <string name="sub_gallery_master">All options below are disabled when off</string>
     <string name="lbl_gallery_sec">Export live photo length</string>
@@ -49,7 +52,7 @@
     <string name="desktop_icon_align">Align icons on labeled home screens</string>
     <string name="desktop_icon_align_sub">Fixes possible misalignment between large and regular icons on some devices</string>
     <string name="entry_gallery">Gallery</string>
-    <string name="sub_entry_gallery">Length of exported live photos</string>
+    <string name="sub_entry_gallery">Live Photo and details page style</string>
     <string name="entry_cc">Control center</string>
     <string name="sub_entry_cc">Tile size, expansion cascade</string>
     <string name="entry_camera">Camera</string>

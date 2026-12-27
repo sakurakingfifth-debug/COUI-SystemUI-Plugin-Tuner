@@ -29,6 +29,8 @@ public final class HookConfig {
     public static final String KEY_MS = "fct_pop_ms";
     /** 相册导出实况的秒数（3..60，和相机分开） */
     public static final String KEY_GALLERY_SEC = "fct_gallery_sec";
+    /** 相册详情页强制圆角卡片样式（独立开关，不依赖实况照片总开关） */
+    public static final String KEY_GALLERY_DETAIL_CARD = "fct_gallery_detail_card";
     /** 模块 UI 每次改设置都刷新，用来判断相机本地缓存是否过期 */
     public static final String KEY_REV = "fct_pop_rev";
 
@@ -64,6 +66,8 @@ public final class HookConfig {
 
     public static final String GAL_FLAG_DYNAMIC = "feature_is_support_olive_export_dynamic_duration";
     public static final String GAL_MAX_SEC = "video_editor_olive_save_max_duration";
+    /** ColorOS 相册用来在旧的对话框详情与新的页内详情面板之间切换的配置键。 */
+    public static final String GAL_DETAIL_FLAG = "feature_is_enable_photo_detail_page";
     /** 相册导出实况的时长上限（秒）：跟相机分开，上限 60 */
     public static final int GAL_MIN_SEC = 3;
     public static final int GAL_MAX_SEC_VALUE = 60;
@@ -121,6 +125,12 @@ public final class HookConfig {
         return sGallery;
     }
 
+    /** 相册详情圆角卡片：每次回调现场读取，关闭时立即放行原生配置。 */
+    public static boolean galleryDetailCardEnabled() {
+        Integer direct = readNow(KEY_GALLERY_DETAIL_CARD, 0);
+        return direct != null && direct != 0;
+    }
+
     /**
      * 仅安装期使用（PopHook / CameraHooks.install）：拿不到 Context（Application 还没建好）时
      * 返回 true，先允许把回调挂上；运行期严格版读不到真实的 1 仍会直通原结果。
@@ -149,6 +159,19 @@ public final class HookConfig {
             return sGallery;
         } catch (Throwable t) {
             XLog.w("gallery install gate read failed, skip install: " + t);
+            return false;
+        }
+    }
+
+    /** 相册详情开关的安装期判定；拿不到 Context 时先挂回调，运行期仍严格读取。 */
+    public static boolean galleryDetailCardEnabledForInstall() {
+        android.content.Context ctx = currentContext();
+        if (ctx == null) return true;
+        try {
+            return android.provider.Settings.Global.getInt(
+                    ctx.getContentResolver(), KEY_GALLERY_DETAIL_CARD, 0) != 0;
+        } catch (Throwable t) {
+            XLog.w("gallery detail install gate read failed, skip install: " + t);
             return false;
         }
     }

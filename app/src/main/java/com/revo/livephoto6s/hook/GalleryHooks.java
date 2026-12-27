@@ -141,9 +141,18 @@ final class GalleryHooks {
                         int.class, String.class, boolean.class, new XC_MethodHook() {
                             @Override
                             protected void beforeHookedMethod(MethodHookParam p) {
-                                if (!HookConfig.GAL_FLAG_DYNAMIC.equals(p.args[1])) return;
-                                if (!HookConfig.galleryEnabled()) return;
-                                p.setResult(Boolean.TRUE);
+                                Object rawKey = p.args[1];
+                                if (!(rawKey instanceof String)) return;
+                                String key = (String) rawKey;
+                                if (HookConfig.GAL_FLAG_DYNAMIC.equals(key)) {
+                                    if (!HookConfig.galleryEnabled()) return;
+                                    p.setResult(Boolean.TRUE);
+                                    return;
+                                }
+                                if (!HookConfig.GAL_DETAIL_FLAG.equals(key)) return;
+                                if (!HookConfig.galleryDetailCardEnabled()) return;
+                                // 关闭新页内详情页，使用旧的圆角底部详情卡片。
+                                p.setResult(Boolean.FALSE);
                             }
                         });
                 return true;

@@ -37,11 +37,14 @@
     <string name="sub_entry_fluid">透明樣式、展開卡片底色</string>
     <string name="entry_gesture">全面屏手勢</string>
     <string name="sub_entry_gesture">膠囊、尺寸、模糊、手勢</string>
+    <string name="grp_gallery_detail">詳情頁</string>
+    <string name="lbl_gallery_detail_card">圓角卡片</string>
+    <string name="sub_gallery_detail_card">強制相冊詳情頁使用帶圓角的底部卡片樣式</string>
     <string name="lbl_gallery_master">實況照片</string>
     <string name="sub_gallery_master">閂咗之後下面所有選項都會失效</string>
     <string name="lbl_gallery_sec">匯出實況秒數</string>
     <string name="entry_gallery">相簿</string>
-    <string name="sub_entry_gallery">匯出實況相片嘅時長</string>
+    <string name="sub_entry_gallery">實況照片與詳情頁樣式</string>
     <string name="entry_cc">控制中心</string>
     <string name="sub_entry_cc">磁貼大細、展開級聯</string>
     <string name="entry_camera">相機</string>

@@ -40,6 +40,9 @@
     <string name="sub_entry_fluid">透明样式、展开卡片底色</string>
     <string name="entry_gesture">全面屏手势</string>
     <string name="sub_entry_gesture">胶囊、尺寸、模糊、手势</string>
+    <string name="grp_gallery_detail">详情页</string>
+    <string name="lbl_gallery_detail_card">圆角卡片</string>
+    <string name="sub_gallery_detail_card">强制相册详情页使用带圆角的底部卡片样式</string>
     <string name="lbl_gallery_master">实况照片</string>
     <string name="sub_gallery_master">关闭后下面所有选项都会失效</string>
     <string name="lbl_gallery_sec">导出实况秒数</string>
@@ -52,7 +55,7 @@
     <string name="desktop_icon_align">有字桌面图标对齐</string>
     <string name="desktop_icon_align_sub">优化部分设备可能出现的大小图标不对齐的问题</string>
     <string name="entry_gallery">相册</string>
-    <string name="sub_entry_gallery">导出实况照片的时长</string>
+    <string name="sub_entry_gallery">实况照片与详情页样式</string>
     <string name="entry_cc">控制中心</string>
     <string name="sub_entry_cc">磁贴大小、展开级联</string>
     <string name="entry_camera">相机</string>
