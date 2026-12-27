@@ -39,7 +39,7 @@
     <string name="sub_entry_gesture">膠囊、尺寸、模糊、手勢</string>
     <string name="grp_gallery_detail">詳情頁</string>
     <string name="lbl_gallery_detail_card">圓角卡片</string>
-    <string name="sub_gallery_detail_card">強制相冊詳情頁使用帶圓角的底部卡片樣式</string>
+    <string name="sub_gallery_detail_card">關閉新版，改用舊版圓角卡片</string>
     <string name="lbl_gallery_master">實況照片</string>
     <string name="sub_gallery_master">閂咗之後下面所有選項都會失效</string>
     <string name="lbl_gallery_sec">匯出實況秒數</string>

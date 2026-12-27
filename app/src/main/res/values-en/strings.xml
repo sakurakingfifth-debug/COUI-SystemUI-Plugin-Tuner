@@ -39,7 +39,7 @@
     <string name="sub_entry_gesture">Capsule, size, blur, gestures</string>
     <string name="grp_gallery_detail">Details page</string>
     <string name="lbl_gallery_detail_card">Rounded card</string>
-    <string name="sub_gallery_detail_card">Force Gallery details to use the rounded bottom-card style</string>
+    <string name="sub_gallery_detail_card">Use the old rounded card instead of the new inline details</string>
     <string name="lbl_gallery_master">Live Photo</string>
     <string name="sub_gallery_master">All options below are disabled when off</string>
     <string name="lbl_gallery_sec">Export live photo length</string>
