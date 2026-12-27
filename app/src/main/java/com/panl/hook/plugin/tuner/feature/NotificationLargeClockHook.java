@@ -167,6 +167,11 @@ public final class NotificationLargeClockHook {
     private static final long LIVE_MATERIAL_SETTLE_MS = 220L;
     /** 无快照返程时，控制中心完全滑出后再等数帧，让系统先呈现完整的通知页再露出实时玻璃。 */
     private static final long MISSING_HANDOFF_SETTLE_MS = 120L;
+    /**
+     * 控制中心纵向下拉会同时把通知页的 simple_qs_footer 拉到屏幕下方；松手后由原生弹簧回位。
+     * 实测位移约340px，回落到80px以内时状态行已归顶、列表也位于时钟下方，此时才允许玻璃淡入。
+     */
+    private static final float VERTICAL_SETTLE_SPRING_PX = 80f;
 
     private static final Runnable KEEPER = new Runnable() {
         @Override public void run() {
@@ -877,8 +882,22 @@ public final class NotificationLargeClockHook {
         // 但根窗口仍在屏幕上。必须单独以详情页的真实可见性挂起大时钟，否则它会重新出现
         // 并盖在蓝牙/WLAN/互传等详情内容上；关闭详情返回磁贴页后仍由上面两项决定显隐。
         boolean detailShowing = ControlCentreModule.isDetailPageVisible();
-        boolean overlaySuppressed = controlCenterMasking || detailShowing;
         boolean horizontalMove = Math.abs(panelDx) > 0.5f && !controlCenterMasking;
+        // 52.20：从控制中心上角按钮纵向下拉时，原生控制中心根页只做 alpha 1→0、scale 1→0.85
+        // 淡出，之后仍保持可见直到松手，但 alpha 在淡出首帧就低于 0.999。旧遮挡只看
+        // isControlCenterMaskingNotification()，会立刻把根层玻璃钟画到尚未退场的磁贴/按钮上；
+        // 页内通知头部也还在跟随下拉位移，继续与固定位置的大时钟重叠。纵向淡出全程压住
+        // 大时钟并保持其入场量为0；控制中心退出后还要等通知页弹簧回落到布局就绪，再由现有
+        // 220ms入场曲线淡入到位，避免淡入的半透明时钟仍压在下移的状态行和图标上。
+        boolean verticalFade = ControlCentreModule.isControlCenterFadingVertically();
+        float settleSpring = footerSpring(source);
+        if (verticalFade) s.awaitingVerticalSettle = true;
+        boolean verticalSettleHold = s.awaitingVerticalSettle
+                && Math.abs(settleSpring) > VERTICAL_SETTLE_SPRING_PX;
+        if (!verticalFade && !verticalSettleHold) s.awaitingVerticalSettle = false;
+        boolean overlaySuppressed = controlCenterMasking || verticalFade || verticalSettleHold
+                || detailShowing;
+        if (verticalFade || verticalSettleHold) s.clockGrow = 0f;
         boolean snapshotShowing = false;
         boolean liveHorizontalSupported = big.supportsHorizontalLiveMotion();
         boolean liveHorizontalShowing = false;
@@ -1569,6 +1588,7 @@ public final class NotificationLargeClockHook {
         boolean horizontalActive;
         float horizontalExit;
         long horizontalLastTime;
+        boolean awaitingVerticalSettle;
         boolean motionTickScheduled;
         long lastFrameTime;
         long revealStart;

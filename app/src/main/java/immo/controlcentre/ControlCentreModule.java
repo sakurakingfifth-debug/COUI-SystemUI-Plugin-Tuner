@@ -76,6 +76,19 @@ public final class ControlCentreModule extends Module {
         return false;
     }
 
+    /** 控制中心根页是否正在纵向缩小/淡出，用于避免大时钟提前叠到退场控件上。 */
+    public static boolean isControlCenterFadingVertically() {
+        ControlCentreModule module = sInstance;
+        if (module == null) return false;
+        try {
+            for (PanelSession session : module.sessions.values()) {
+                if (session != null && session.isControlCenterFadingVertically()) return true;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return false;
+    }
+
     /** 控制中心是否仍占屏幕任一部分，用于无快照返程时避免实时时钟叠到尚未完全滑出的磁贴上。 */
     public static boolean isControlCenterOnScreen() {
         ControlCentreModule module = sInstance;

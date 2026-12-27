@@ -320,6 +320,16 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
                 || notificationPage.getAlpha() < 0.999f;
     }
 
+    /**
+     * 控制中心是否正在纵向淡出。ColorOS 从磁贴页返回通知页时只缩小/淡化根页，
+     * alpha 很早便低于 0.999 而仍保持可见；横向分页则保持根页尺寸和 alpha 不变。
+     */
+    boolean isControlCenterFadingVertically() {
+        if (!isControlCenterVisible() || root.getVisibility() != View.VISIBLE
+                || root.getTranslationX() > 0.5f) return false;
+        return root.getAlpha() < 0.999f || root.getScaleX() < 0.999f;
+    }
+
     /** 控制中心根页是否仍有像素留在屏幕内，包含横向滑出/滑入的过渡阶段。 */
     boolean isControlCenterOnScreen() {
         if (!active || !enabled || !root.isShown() || root.getVisibility() != View.VISIBLE
