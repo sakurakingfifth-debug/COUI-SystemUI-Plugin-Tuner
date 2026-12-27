@@ -901,7 +901,8 @@ public final class WearableDetailSheet {
 
             link.setOnClickListener(v -> {
                 if (WatchFaceCardBridge.pendingId() != null) return;
-                if (!WatchFaceCardBridge.items().isEmpty()) {
+                if (!WatchFaceCardBridge.items().isEmpty()
+                        && !WatchFaceCardBridge.isUsingCachedData()) {
                     WatchFaceCardBridge.openCenter(ctx);
                     dialog.dismiss();
                 } else {
@@ -934,6 +935,7 @@ public final class WearableDetailSheet {
             List<WatchFaceCardBridge.Item> items = WatchFaceCardBridge.items();
             boolean loading = WatchFaceCardBridge.isLoading();
             String pending = WatchFaceCardBridge.pendingId();
+            boolean cached = WatchFaceCardBridge.isUsingCachedData();
 
             if (pending != null) {
                 link.setText("正在切换…");
@@ -944,7 +946,7 @@ public final class WearableDetailSheet {
                 link.setTextColor(0xFF999999);
                 link.setClickable(false);
             } else if (!items.isEmpty()) {
-                link.setText("表盘中心 ›");
+                link.setText(cached ? "打开 OHealth ›" : "表盘中心 ›");
                 link.setTextColor(0xFF666666);
                 link.setClickable(true);
             } else {
@@ -998,8 +1000,10 @@ public final class WearableDetailSheet {
                 }
                 tile.setClickable(true);
                 tile.setFocusable(true);
-                tile.setContentDescription(item.name + (selected ? "，当前表盘"
-                        : switchingThis ? "，正在切换" : "，点击切换表盘"));
+                tile.setContentDescription(item.name + (selected
+                        ? (cached ? "，当前表盘，来自上次同步" : "，当前表盘")
+                        : switchingThis ? "，正在切换"
+                        : cached ? "，上次同步的表盘，切换需要 OHealth" : "，点击切换表盘"));
                 if (!selected && pending == null) {
                     tile.setOnClickListener(v -> WatchFaceCardBridge.switchTo(ctx, item));
                 }

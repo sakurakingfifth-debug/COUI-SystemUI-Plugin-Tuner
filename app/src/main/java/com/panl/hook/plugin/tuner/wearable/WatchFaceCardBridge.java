@@ -97,6 +97,7 @@ public final class WatchFaceCardBridge {
     private static boolean sClientReceiverRegistered;
 
     /** MyDevices 进程：给当前面板的快照和切换状态。 */
+    private static final Object CACHE_LOCK = new Object();
     private static volatile List<Item> sItems = Collections.emptyList();
     private static volatile boolean sLoading;
     private static volatile boolean sLoadedOnce;
@@ -106,6 +107,10 @@ public final class WatchFaceCardBridge {
     private static volatile String sWorkMode;
     /** 当前表盘原始 RGBA 预览（466×466）；只更新卡片主图，不用于列表缩略图。 */
     private static volatile Bitmap sCurrentFace;
+    /** 当前表盘原始 PNG，和列表一起写入 MyDevices 私有快照，供 OHealth 不在时恢复主图。 */
+    private static volatile byte[] sHeroBytes;
+    private static volatile boolean sCacheOnly;
+    private static boolean sCacheLoadAttempted;
     private static volatile int sActiveRequest = -1;
     private static volatile int sSwitchGeneration;
     private static volatile Listener sListener;
@@ -120,13 +125,17 @@ public final class WatchFaceCardBridge {
         public final int styleIndex;
         public boolean current;
         public final Bitmap thumbnail;
+        /** OHealth 回传的 180×180 JPEG 字节；缓存直接复用原图，不再次有损压缩。 */
+        final byte[] thumbnailBytes;
 
-        Item(String id, String name, int styleIndex, boolean current, Bitmap thumbnail) {
+        Item(String id, String name, int styleIndex, boolean current, Bitmap thumbnail,
+             byte[] thumbnailBytes) {
             this.id = id;
             this.name = name == null || name.isEmpty() ? "手表表盘" : name;
             this.styleIndex = styleIndex;
             this.current = current;
             this.thumbnail = thumbnail;
+            this.thumbnailBytes = thumbnailBytes;
         }
     }
 
@@ -156,6 +165,11 @@ public final class WatchFaceCardBridge {
 
     public static String pendingId() {
         return sPendingId;
+    }
+
+    /** 列表是否来自 MyDevices 的磁盘快照，且当前尚未收到 OHealth 的实时回应。 */
+    public static boolean isUsingCachedData() {
+        return sCacheOnly && !sItems.isEmpty();
     }
 
     public static Bitmap currentFace() {
@@ -214,14 +228,23 @@ public final class WatchFaceCardBridge {
                     String error = intent.getStringExtra(EX_ERROR);
                     if (error != null && !error.isEmpty()) {
                         sLoading = false;
-                        sLastError = error;
-                        log("list error: " + error);
+                        if (!sItems.isEmpty()) {
+                            sCacheOnly = true;
+                            sLastError = null;
+                            log("list error (" + error + "), showing snapshot count=" + sItems.size());
+                        } else {
+                            sLastError = error;
+                            log("list error: " + error);
+                        }
                         notifyListener();
                         return;
                     }
                     ArrayList<Item> parsed = parseListResponse(intent);
-                    Bitmap hero = decodeHero(intent.getByteArrayExtra(EX_HERO));
-                    if (hero != null) sCurrentFace = hero;
+                    byte[] heroBytes = intent.getByteArrayExtra(EX_HERO);
+                    Bitmap hero = decodeHero(heroBytes);
+                    // 以本次实时回应为准；原图缺失/损坏时退回产品外壳底图，不沿用旧表盘大图。
+                    sCurrentFace = hero;
+                    sHeroBytes = hero != null ? heroBytes : null;
                     if (intent.hasExtra(EX_MODE)) {
                         sWorkMode = normalizeMode(intent.getStringExtra(EX_MODE));
                     }
@@ -229,7 +252,12 @@ public final class WatchFaceCardBridge {
                     sLoading = false;
                     sLoadedOnce = true;
                     sLastError = null;
+                    sCacheOnly = false;
                     log("list received count=" + parsed.size());
+                    if (!parsed.isEmpty()) {
+                        boolean saved = WatchFaceCache.save(context, parsed, sHeroBytes);
+                        log("snapshot saved ok=" + saved + " count=" + parsed.size());
+                    }
                     notifyListener();
                 } else if (ACTION_MODE_RESULT.equals(action)) {
                     String mode = normalizeMode(intent.getStringExtra(EX_MODE));
@@ -247,8 +275,10 @@ public final class WatchFaceCardBridge {
                     sPendingId = null;
                     int gen = sSwitchGeneration;
                     if (ok) {
-                        Bitmap hero = decodeHero(intent.getByteArrayExtra(EX_HERO));
-                        if (hero != null) sCurrentFace = hero;
+                        byte[] heroBytes = intent.getByteArrayExtra(EX_HERO);
+                        Bitmap hero = decodeHero(heroBytes);
+                        sCurrentFace = hero;
+                        sHeroBytes = hero != null ? heroBytes : null;
                         List<Item> updated = new ArrayList<>();
                         for (Item old : sItems) {
                             Item copy = old; // Item.current is only mutated below on the main thread.
@@ -256,7 +286,9 @@ public final class WatchFaceCardBridge {
                             updated.add(copy);
                         }
                         sItems = Collections.unmodifiableList(updated);
-                        log("switch success id=" + id);
+                        sCacheOnly = false;
+                        boolean saved = WatchFaceCache.save(context, sItems, sHeroBytes);
+                        log("switch success id=" + id + " snapshot saved=" + saved);
                     } else {
                         log("switch failed id=" + id + " message=" + message);
                     }
@@ -272,17 +304,53 @@ public final class WatchFaceCardBridge {
                 }
             } catch (Throwable t) {
                 sLoading = false;
-                sLastError = "表盘数据解析失败";
-                log("client receive failed: " + t);
+                if (!sItems.isEmpty()) {
+                    sCacheOnly = true;
+                    sLastError = null;
+                    log("client receive failed, showing snapshot count=" + sItems.size() + ": " + t);
+                } else {
+                    sLastError = "表盘数据解析失败";
+                    log("client receive failed: " + t);
+                }
                 notifyListener();
             }
         }
     };
 
-    /** 面板打开时请求一次真实表盘列表；已有缓存会先显示，再静默刷新。 */
+    /**
+     * 首次进入卡片时从 MyDevices 私有目录恢复最近一次真实快照。只尝试一次，之后由实时回应
+     * 覆盖；调用发生在主线程，文件通常不足 1MB，读取和解码均为本地操作，不唤醒 OHealth。
+     */
+    private static boolean ensureCacheLoaded(Context context) {
+        if (sCacheLoadAttempted) return !sItems.isEmpty();
+        synchronized (CACHE_LOCK) {
+            if (sCacheLoadAttempted) return !sItems.isEmpty();
+            sCacheLoadAttempted = true;
+            WatchFaceCache.Snapshot snapshot = WatchFaceCache.load(context);
+            if (snapshot == null || snapshot.items.isEmpty()) {
+                log("no watch-face snapshot on disk");
+                return !sItems.isEmpty();
+            }
+            if (sItems.isEmpty()) {
+                sItems = snapshot.items;
+                sCurrentFace = snapshot.hero;
+                sHeroBytes = snapshot.heroBytes;
+                sLoadedOnce = true;
+                sLastError = null;
+                sCacheOnly = true;
+                log("snapshot loaded count=" + snapshot.items.size()
+                        + " hero=" + (snapshot.hero == null ? 0 : 1)
+                        + " ageMs=" + Math.max(0L, System.currentTimeMillis() - snapshot.savedAt));
+            }
+            return !sItems.isEmpty();
+        }
+    }
+
+    /** 面板打开时先恢复本地真实快照，再向 OHealth 请求一次实时列表；OHealth 不在时保留缓存。 */
     public static void requestRefresh(Context context) {
         try {
             ensureClientReceiver(context);
+            ensureCacheLoaded(context);
             int rid = SEQ.incrementAndGet();
             sActiveRequest = rid;
             sLoading = true;
@@ -297,21 +365,42 @@ public final class WatchFaceCardBridge {
                 if (sActiveRequest == rid && sLoading) {
                     sActiveRequest = -1;
                     sLoading = false;
-                    sLastError = "表盘服务未连接，请启用 OHealth 作用域";
-                    log("list request timed out rid=" + rid);
+                    if (!sItems.isEmpty()) {
+                        sCacheOnly = true;
+                        sLastError = null;
+                        log("list request timed out rid=" + rid + "; showing snapshot count="
+                                + sItems.size());
+                    } else {
+                        sLastError = "表盘服务未连接，请打开 OHealth 同步一次";
+                        log("list request timed out rid=" + rid);
+                    }
                     notifyListener();
                 }
             }, REQUEST_TIMEOUT_MS);
         } catch (Throwable t) {
             sLoading = false;
-            sLastError = "表盘服务不可用";
-            log("request failed: " + t);
+            if (!sItems.isEmpty()) {
+                sCacheOnly = true;
+                sLastError = null;
+                log("request failed, showing snapshot count=" + sItems.size() + ": " + t);
+            } else {
+                sLastError = "表盘服务不可用";
+                log("request failed: " + t);
+            }
             notifyListener();
         }
     }
 
     public static void switchTo(Context context, Item item) {
         if (item == null || item.current || sPendingId != null) return;
+        if (isUsingCachedData()) {
+            log("switch deferred: OHealth unavailable, showing snapshot");
+            try {
+                android.widget.Toast.makeText(context, "请先打开 OHealth 后再切换表盘",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Throwable ignored) {}
+            return;
+        }
         try {
             ensureClientReceiver(context);
             sPendingId = item.id;
@@ -377,12 +466,13 @@ public final class WatchFaceCardBridge {
         for (int i = 0; i < ids.length; i++) {
             int len = i < lens.length ? lens[i] : 0;
             if (len <= 0 || offset + len > data.length) break;
-            Bitmap bm = BitmapFactory.decodeByteArray(data, offset, len);
+            byte[] thumbnailBytes = java.util.Arrays.copyOfRange(data, offset, offset + len);
+            Bitmap bm = BitmapFactory.decodeByteArray(thumbnailBytes, 0, len);
             offset += len;
             if (bm == null) continue;
             out.add(new Item(ids[i], names != null && i < names.length ? names[i] : "",
                     styles != null && i < styles.length ? styles[i] : 0,
-                    current != null && i < current.length && current[i], bm));
+                    current != null && i < current.length && current[i], bm, thumbnailBytes));
         }
         return out;
     }
