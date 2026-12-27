@@ -22,7 +22,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="调节流体云卡片的不透明度、模糊深度与色调" />
+            android:value="本插件主目的是给PUI Themed作辅助美化效果，但是也可以单独脱离PUI Themed使用。" />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />
