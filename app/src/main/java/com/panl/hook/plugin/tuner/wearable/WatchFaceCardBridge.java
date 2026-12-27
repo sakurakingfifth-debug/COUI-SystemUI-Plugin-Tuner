@@ -6,8 +6,6 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
-import android.graphics.Color;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -125,7 +123,7 @@ public final class WatchFaceCardBridge {
         public final int styleIndex;
         public boolean current;
         public final Bitmap thumbnail;
-        /** OHealth 回传的 180×180 JPEG 字节；缓存直接复用原图，不再次有损压缩。 */
+        /** OHealth 回传的 180×180 透明 WebP 字节；缓存直接复用原图，不再次压缩。 */
         final byte[] thumbnailBytes;
 
         Item(String id, String name, int styleIndex, boolean current, Bitmap thumbnail,
@@ -893,15 +891,14 @@ public final class WatchFaceCardBridge {
             Bitmap source = BitmapFactory.decodeFile(f.getAbsolutePath());
             if (source == null) return null;
             Bitmap scaled = Bitmap.createScaledBitmap(source, THUMB_PX, THUMB_PX, true);
-            Bitmap flattened = Bitmap.createBitmap(THUMB_PX, THUMB_PX, Bitmap.Config.ARGB_8888);
-            Canvas canvas = new Canvas(flattened);
-            canvas.drawColor(Color.WHITE);
-            canvas.drawBitmap(scaled, 0, 0, null);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            flattened.compress(Bitmap.CompressFormat.JPEG, 86, bytes);
+            // 原厂预览是透明圆形 RGBA PNG。旧实现铺白底再压成 JPEG，浅色卡片上不明显，
+            // 暗色卡片上会露出白色方块。WebP 有损压缩保留 Alpha，体积也低于二十张 PNG
+            // 的广播载荷上限；圆外保持完全透明，表盘自身颜色不被主题强制反转。
+            boolean ok = scaled.compress(Bitmap.CompressFormat.WEBP_LOSSY, 90, bytes);
             if (scaled != source) scaled.recycle();
-            flattened.recycle();
             source.recycle();
+            if (!ok || bytes.size() == 0) return null;
             return bytes.toByteArray();
         } catch (Throwable t) {
             log("thumbnail failed: " + t);

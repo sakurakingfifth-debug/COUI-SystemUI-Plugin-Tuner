@@ -754,6 +754,11 @@ public final class WearableDetailSheet {
         return Math.round(value * density);
     }
 
+    private static boolean isNightMode(Context context) {
+        return (context.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
     private static final class WatchModeBadge {
         private final float d;
         private final TextView view;
@@ -858,6 +863,8 @@ public final class WearableDetailSheet {
             header.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
             link = new TextView(ctx);
             link.setText("表盘中心 ›");
+            // 链接使用自管深色前景，避免自动深色化把原来的中灰压成暗底低对比灰。
+            link.setForceDarkAllowed(false);
             link.setTextColor(0xFF666666);
             link.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 12.5f : 13);
             link.setTypeface(semibold);
@@ -936,22 +943,25 @@ public final class WearableDetailSheet {
             boolean loading = WatchFaceCardBridge.isLoading();
             String pending = WatchFaceCardBridge.pendingId();
             boolean cached = WatchFaceCardBridge.isUsingCachedData();
+            boolean night = isNightMode(ctx);
+            int linkColor = night ? 0xFFE8E8E8 : 0xFF666666;
+            int mutedLinkColor = night ? 0xFFBDBDBD : 0xFF999999;
 
             if (pending != null) {
                 link.setText("正在切换…");
-                link.setTextColor(0xFF999999);
+                link.setTextColor(mutedLinkColor);
                 link.setClickable(false);
             } else if (items.isEmpty() && loading) {
                 link.setText("读取中…");
-                link.setTextColor(0xFF999999);
+                link.setTextColor(mutedLinkColor);
                 link.setClickable(false);
             } else if (!items.isEmpty()) {
                 link.setText(cached ? "打开 OHealth ›" : "表盘中心 ›");
-                link.setTextColor(0xFF666666);
+                link.setTextColor(linkColor);
                 link.setClickable(true);
             } else {
                 link.setText("打开 OHealth ›");
-                link.setTextColor(0xFF666666);
+                link.setTextColor(linkColor);
                 link.setClickable(true);
             }
 
@@ -989,12 +999,12 @@ public final class WearableDetailSheet {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
                 faceLp.setMargins(inset, inset, inset, inset);
                 tile.addView(face, faceLp);
-                // 缩略图自带不透明的方形底，圆环若放在 background 会被盖住斜向部分，
-                // 只剩上下左右四段绿弧。改为在外圈满尺寸的透明层上自绘完整圆框，
-                // 绿圈与表盘之间保留一圈白色间隙，不再是贴边的断续弧。
+                // 缩略图保留原厂透明圆外区域；选择环画在外圈满尺寸的透明层上，
+                // 圆环与圆形表盘之间露出卡片底色间隙，暗色模式下不再出现白色方块。
                 if (selected || switchingThis) {
                     FaceSelectionRingView outline = new FaceSelectionRingView(
-                            ctx, dp(d, 2), selected ? 0xFF19C15B : 0xFF9A9A9A);
+                            ctx, dp(d, 2), selected ? 0xFF19C15B
+                                    : night ? 0xFFC2C2C2 : 0xFF9A9A9A);
                     tile.addView(outline, new FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 }
@@ -1055,7 +1065,10 @@ public final class WearableDetailSheet {
 
         DotsView(Context context) {
             super(context);
-            paint.setColor(INK);
+            // 自绘 Canvas 不参与原生文字/图标的反色策略，按主题显式取色并退出自动深色化；
+            // 否则原来的深色三个点会被深色背景吞没（暗色界面几乎看不见“更多”按钮）。
+            setForceDarkAllowed(false);
+            paint.setColor(isNightMode(context) ? 0xFFF2F2F2 : INK);
             setLayerType(LAYER_TYPE_SOFTWARE, null);
         }
 
@@ -1078,7 +1091,9 @@ public final class WearableDetailSheet {
 
         ChevronView(Context context) {
             super(context);
-            paint.setColor(0xFF9B9B9B);
+            // 自绘箭头在深色卡片上使用更亮的次级前景，保持与主文字、卡片的清晰层次。
+            setForceDarkAllowed(false);
+            paint.setColor(isNightMode(context) ? 0xFFC8C8C8 : 0xFF9B9B9B);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(1.7f * context.getResources().getDisplayMetrics().density);
             paint.setStrokeCap(Paint.Cap.ROUND);
@@ -1105,6 +1120,7 @@ public final class WearableDetailSheet {
 
         FaceSelectionRingView(Context context, float strokePx, int color) {
             super(context);
+            setForceDarkAllowed(false);
             paint.setColor(color);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(strokePx);

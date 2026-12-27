@@ -29,14 +29,16 @@ import java.util.List;
  */
 final class WatchFaceCache {
     private static final int MAGIC = 0x46574331; // "FWC1"
-    private static final int FORMAT_VERSION = 1;
+    /** v2 起缩略图为透明 WebP；v1 的铺白底 JPEG 在深色卡片上会出现白块，直接弃用。 */
+    private static final int FORMAT_VERSION = 2;
     private static final int MAX_ITEMS = 128;
     private static final int MAX_THUMB_BYTES = 256 * 1024;
     private static final int MAX_HERO_BYTES = 1024 * 1024;
     private static final long MAX_PAYLOAD_BYTES = 2L * 1024 * 1024;
     private static final long MAX_FILE_BYTES = 4L * 1024 * 1024;
     private static final String CACHE_DIR = "watchface-cache";
-    private static final String CACHE_FILE = "snapshot-v1.bin";
+    private static final String CACHE_FILE = "snapshot-v2.bin";
+    private static final String LEGACY_CACHE_FILE = "snapshot-v1.bin";
 
     private WatchFaceCache() {
     }
@@ -113,6 +115,8 @@ final class WatchFaceCache {
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
             }
             tmp = null;
+            // 新格式原子落盘后再清理旧版白底快照，避免升级后离线仍读到白块。
+            try { new File(dir, LEGACY_CACHE_FILE).delete(); } catch (Throwable ignored) {}
             return true;
         } catch (Throwable error) {
             return false;
