@@ -71,6 +71,8 @@
     <string name="cc_done">Disabled</string>
     <string name="lbl_cc_enable">Resizable tiles</string>
     <string name="sub_cc_enable">Drag tiles while editing to change size and position</string>
+    <string name="lbl_cc_device_space">Show device space</string>
+    <string name="sub_cc_device_space">Remove the device-space card from resizable tiles</string>
     <string name="lbl_cc_cascade">Expansion cascade</string>
     <string name="desc_cc_cascade">Delay between rows when the panel expands, 100% is standard</string>
     <string name="lbl_about">About</string>

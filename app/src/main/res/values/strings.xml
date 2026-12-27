@@ -75,6 +75,8 @@
     <string name="lbl_cc_enable">可调整磁贴</string>
     <string name="lbl_cc_free">磁贴自由位置</string>
     <string name="sub_cc_free">打开后拖到哪就停在哪，不自动补位</string>
+    <string name="lbl_cc_device_space">显示设备空间</string>
+    <string name="sub_cc_device_space">关闭后从可调整磁贴中移除设备空间卡片</string>
     <string name="lbl_cc_glass_clock">通知中心大时钟</string>
     <string name="sub_cc_glass_clock">将通知中心顶部的时间放大并居中显示，保留原生字体、字重、颜色与材质</string>
     <string name="lbl_cc_clock_click">点击大时钟打开时钟应用</string>

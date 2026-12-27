@@ -143,7 +143,7 @@ final class DeviceSpaceSource implements TileSource {
         return columns == 4 ? TileLayout.Span.FULL_WIDE
                 : columns == 3 ? TileLayout.Span.WIDE3 : TileLayout.Span.WIDE;
     }
-    @Override public boolean removable() { return false; }
+    @Override public boolean removable() { return true; }
     @Override public boolean nativeTouch(TileLayout.Span span) { return true; }
     @Override public boolean reuseViewOnResize() { return true; }
 

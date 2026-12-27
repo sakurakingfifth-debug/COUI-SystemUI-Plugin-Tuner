@@ -1173,6 +1173,7 @@ internal fun ControlCentreSection() {
     }
     var ccSwipeMoreRange by remember { mutableIntStateOf(ccSwipeMoreRaw) }
     val ccFreeToggle = remember { PrefToggleState(Prefs.getInt(ctx, "fct_cc_free", 0) != 0) }
+    val ccDeviceSpaceToggle = remember { PrefToggleState(Prefs.getInt(ctx, "fct_cc_device_space", 1) != 0) }
     val largeClockToggle = remember {
         PrefToggleState(Prefs.getInt(ctx, com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_LARGE_CLOCK, 0) != 0)
     }
@@ -1233,6 +1234,24 @@ internal fun ControlCentreSection() {
                     val token = ccFreeToggle.request(want)
                     Prefs.putGlobalAsync(ctx, "fct_cc_free", if (want) 1 else 0) { r ->
                         if (ccFreeToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                    }
+                },
+                showDivider = true,
+                enabled = ccOnToggle.checked
+            )
+            PuiSwitchRow(
+                icon = null,
+                title = stringResource(R.string.lbl_cc_device_space),
+                subtitle = stringResource(R.string.sub_cc_device_space),
+                checked = ccDeviceSpaceToggle.checked,
+                onChange = { want ->
+                    val token = ccDeviceSpaceToggle.request(want)
+                    Prefs.putGlobalAsync(ctx, "fct_cc_device_space", if (want) 1 else 0) { r ->
+                        if (ccDeviceSpaceToggle.settle(token, want, r)) {
+                            showSaveFailure(appCtx, r)
+                        } else if (ccDeviceSpaceToggle.isLatest(token) && want) {
+                            Toast.makeText(ctx, R.string.cc_need_restart, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 },
                 showDivider = true,

@@ -143,6 +143,8 @@ final class TileGrid extends ViewGroup {
     private List<TileLayout.Cell> resizeTargetLayout;
     private FullWidthResize lastFullWidthResize;
     private ResizeSpring spring;
+    /** 从目录新加磁贴后，等本次布局算出页码再滚到该页。 */
+    private TileView pendingReveal;
 
     private record FullWidthResize(TileView tile, TileLayout.Span previousSize,
                                    List<TileLayout.Cell> before, List<TileLayout.Cell> after) {}
@@ -196,11 +198,13 @@ final class TileGrid extends ViewGroup {
                 tiles.remove(id);
             }
         }
+        List<TileView> added = new ArrayList<>();
         for (TileSource source : sources) {
             if (tiles.containsKey(source.id())) continue;
             TileView view = new TileView(source);
             tiles.put(source.id(), view);
             addView(view);
+            added.add(view);
             if (listening) view.start();
         }
         views.clear();
@@ -233,6 +237,11 @@ final class TileGrid extends ViewGroup {
         for (int i = 0; i < views.size(); i++) views.get(i).cell = restored.get(i);
         if (views.isEmpty()) occupied.clear();
         else saveLayout();
+        // 从「点击开关添加」目录新加的磁贴通常落在末尾的新页。若不切到那一页，
+        // 目录关闭后仍停留在第一页，用户会以为没加上或找不到删除入口。
+        if (!added.isEmpty() && getParent() instanceof Pager pager && pager.catalogOpen) {
+            pendingReveal = added.get(added.size() - 1);
+        }
         requestLayout();
     }
 
@@ -299,6 +308,8 @@ final class TileGrid extends ViewGroup {
         requestLayout();
         invalidate();
     }
+
+    private boolean isEditing() { return editing; }
 
     boolean hasTiles() {
         return !views.isEmpty();
@@ -393,6 +404,13 @@ final class TileGrid extends ViewGroup {
             if (view != gesture) view.place(view.destination, animateLayout);
         }
         animateLayout = false;
+        if (pendingReveal != null) {
+            TileView reveal = pendingReveal;
+            pendingReveal = null;
+            if (reveal.cell != null && getParent() instanceof Pager pager) {
+                pager.showPage(Math.min(reveal.cell.page(), pageCount - 1), true);
+            }
+        }
     }
 
     private void saveLayout() {
@@ -640,22 +658,6 @@ final class TileGrid extends ViewGroup {
             float row = view.cell.pageRow() / (float) (TileLayout.rowsPerPage - 1);
             view.pageContent.setTranslationX(lag * (.35f + .65f * row));
         }
-    }
-
-    private record IndicatorPose(float bottom, float alpha, float horizontal) {}
-
-    private IndicatorPose indicatorPose(int page) {
-        TileView bottom = null;
-        for (TileView view : views) {
-            if (view.cell.page() == page && (bottom == null || view.getBottom() > bottom.getBottom())) bottom = view;
-        }
-        if (bottom == null) {
-            return new IndicatorPose(getPaddingTop() + spanPixelsY(TileLayout.rowsPerPage), 1, 0);
-        }
-        View row = bottom.verticalContent;
-        float edge = bottom.getBottom() + bottom.getTranslationY() + row.getTranslationY()
-                + (row.getScaleY() - 1) * (row.getHeight() - row.getPivotY());
-        return new IndicatorPose(edge, row.getTransitionAlpha(), row.getTranslationX());
     }
 
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
@@ -1495,17 +1497,18 @@ final class TileGrid extends ViewGroup {
             canvas.clipRect(left, 0, right, getHeight());
             super.dispatchDraw(canvas);
             int pages = grid().pageCount;
-            if (pages > 1 && !catalogOpen && indicatorAlpha > 0 && getWidth() > 0) {
+            if (pages > 1 && !catalogOpen && getWidth() > 0) {
                 float step = Math.min(indicatorSpace(this) * .46f, getWidth() / (float) pages);
                 float progress = getScrollX() / (float) grid().pageStep;
-                IndicatorPose anchor = grid().indicatorPose(0);
-                IndicatorPose pose = shadeSwipe && !moving ? grid().indicatorPose(page) : anchor;
-                float start = getScrollX() + (getWidth() - step * (pages - 1)) / 2
-                        + (shadeSwipe ? pose.horizontal() : 0);
-                float y = anchor.bottom() + indicatorSpace(this) * .47f;
+                // 固定在页容器底部居中，避免最后一页/编辑空行变化时页码跳到网格中间。
+                float start = getScrollX() + (getWidth() - step * (pages - 1)) / 2;
+                float y = getHeight() - indicatorSpace(this);
+                // 页码始终可见（和多页原生控制中心一致）；滑动时临时提亮，编辑态更清晰，
+                // 方便找到后面的磁贴并点左上角删除。
+                float visibility = Math.max(indicatorAlpha, grid().isEditing() ? .9f : .55f);
                 for (int i = 0; i < pages; i++) {
                     float selected = 1 - clampedProgress(Math.abs(progress - i));
-                    int alpha = Math.round((96 + (238 - 96) * selected) * indicatorAlpha * pose.alpha());
+                    int alpha = Math.round((96 + (238 - 96) * selected) * visibility);
                     dots.setColor((alpha << 24) | 0xffffff);
                     canvas.drawCircle(start + step * i, y, Math.min(step * .26f, indicatorSpace(this) * .14f), dots);
                 }

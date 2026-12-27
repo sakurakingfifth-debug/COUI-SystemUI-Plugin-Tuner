@@ -120,6 +120,7 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
     private boolean active;
     private boolean closed;
     private boolean enabled;
+    private boolean deviceSpaceEnabled = true;
     private float openingCascade = 1;
     private boolean animationBound;
     /**
@@ -201,6 +202,7 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
             enabled = settings.getBoolean(immo.compat.GlobalPrefs.ENABLED, false);
             openingCascade = Math.max(0, Math.min(200, settings.getInt(immo.compat.GlobalPrefs.CASCADE, 100))) / 100f;
             grid.setFreePositions(settings.getBoolean(immo.compat.GlobalPrefs.FREE, false));
+            deviceSpaceEnabled = settings.getBoolean(immo.compat.GlobalPrefs.DEVICE_SPACE, true);
         } catch (RuntimeException error) {
             Log.w(ControlCentreModule.TAG, "Unable to read the grid setting", error);
         }
@@ -631,7 +633,9 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         Entry oldDevice = entries.get(DeviceSpaceSource.ID);
         TileSource deviceSpace = oldDevice != null && oldDevice.source() instanceof DeviceSpaceSource
                 ? oldDevice.source() : new DeviceSpaceSource(other.getContext());
-        result.put(DeviceSpaceSource.ID, new Entry(deviceSpace, null, api.targetOther));
+        if (deviceSpaceEnabled) {
+            result.put(DeviceSpaceSource.ID, new Entry(deviceSpace, null, api.targetOther));
+        }
         addTiles(result, (List<?>) api.personalTiles.invoke(state), api.targetPersonal);
         addTiles(result, (List<?>) api.otherTiles.invoke(state), api.targetOther);
     }
@@ -670,6 +674,16 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
     private void remove(String id) {
         Entry entry = entries.get(id);
         if (entry == null || !entry.source().removable() || !active) return;
+        if (DeviceSpaceSource.ID.equals(id)) {
+            // 设备空间是系统插件，没有对应的 TileViewModel/GridData，无法走原生 RemoveOneTileIntent。
+            // 这里只从自定义网格中隐藏它；原生设置和插件实例保持不动，模块设置里可重新打开。
+            deviceSpaceEnabled = false;
+            settings.edit().putBoolean(immo.compat.GlobalPrefs.DEVICE_SPACE, false).apply();
+            lastState = null;
+            grid.compact();
+            root.invalidate();
+            return;
+        }
         try {
             if (api.editing.getBoolean(controller) && !api.adding.getBoolean(controller)) {
                 api.sendIntent.invoke(model, api.removeIntent.newInstance(entry.data()), entry.target());

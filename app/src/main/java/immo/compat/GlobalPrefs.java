@@ -24,6 +24,7 @@ public final class GlobalPrefs implements SharedPreferences {
     public static final String ENABLED = "enabled";
     public static final String CASCADE = "opening_cascade";
     public static final String FREE = "free_position";
+    public static final String DEVICE_SPACE = "device_space";
 
     static final String K_ENABLED = "fct_cc_enabled";
     static final String K_CASCADE = "fct_cc_cascade";
