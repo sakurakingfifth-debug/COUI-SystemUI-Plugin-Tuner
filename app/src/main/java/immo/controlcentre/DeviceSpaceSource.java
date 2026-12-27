@@ -1,12 +1,16 @@
 package immo.controlcentre;
 
 import android.content.Context;
+import android.graphics.Outline;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
 import java.lang.reflect.Constructor;
@@ -37,6 +41,28 @@ final class DeviceSpaceSource implements TileSource {
     private Field panelField;
     private final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout hostView;
+    private ViewTreeObserver cardShapeObserver;
+    private int rectangleEntranceIconId = -1;
+    private int noDeviceSpaceIconId = -1;
+    private static final ViewOutlineProvider CIRCLE_OUTLINE = new ViewOutlineProvider() {
+        @Override public void getOutline(View view, Outline outline) {
+            int width = view.getWidth();
+            int height = view.getHeight();
+            if (width <= 0 || height <= 0) return;
+            int diameter = Math.min(width, height);
+            int left = (width - diameter) / 2;
+            int top = (height - diameter) / 2;
+            outline.setOval(left, top, left + diameter, top + diameter);
+        }
+    };
+    private final ViewTreeObserver.OnPreDrawListener cardShapeGuard =
+            new ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() {
+                    // 新绑定/重建时原生会恢复宽卡和圆角矩形描边；绘制前先纠正，
+                    // 若改了布局则跳过本帧，等系统按方形重新测量后再绘制。
+                    return !normalizeCardsBeforeDraw();
+                }
+            };
     private int attachAttempts;
     private String lastAlignment;
     /** 外层 TileView 当前的列宽（1×2/1×3/1×4）；原生插件自身始终保持4列内部排版。 */
@@ -55,6 +81,7 @@ final class DeviceSpaceSource implements TileSource {
             // 注意：部分 ColorOS 版本 onPreDraw 时 root.isShown() 为 false，grid不会调用
             // source.start()，因此不能把 observer!=null 当作运行条件；宿主创建即启动看门狗。
             if (hostView == null || cachedPlugin == null) return;
+            ensureCardShapeGuard();
             Object panel = null;
             try { panel = panelField.get(cachedPlugin); }
             catch (ReflectiveOperationException | RuntimeException ignored) {}
@@ -199,6 +226,7 @@ final class DeviceSpaceSource implements TileSource {
             });
             attachPlugin(host, TileLayout.Span.FULL_WIDE);
             attachAttempts = 0;
+            ensureCardShapeGuard();
             main.removeCallbacks(ensureAttached);
             main.postDelayed(ensureAttached, 400L);
             return host;
@@ -263,8 +291,9 @@ final class DeviceSpaceSource implements TileSource {
      * 或200×200，左右/上下都居中贴列，使电量环保持正圆、与同一行其它1×1磁贴一致。
      * 外层TileView的列宽另由上方 visible cards → requiredColumns/preferredSize 决定，
      * 所以3张卡时只占1×3、2张卡时只占1×2，未连接设备仍保留并计入，不靠裁剪隐藏。
-     * 原生 RectangleDeviceCardView
-     * （平板等宽卡）在自定义网格里也统一锁成1×1，其中的电量环改为居中而不是原宽卡左侧。
+     * 原生宽卡（RectangleDeviceCardView / RectangleEntranceCardView / NoDeviceEntranceCardView）
+     * 原生占两列，这里强制收成与高度同宽的一列，隐藏文字并把电量环/图标居中，再对卡片做
+     * 圆形裁切；这样所有设备空间子卡都以真正的圆形1×1显示，圆环和图标不会被横向压扁。
      * 每400ms复核（也覆盖原生重建新panel后的新子卡），数据变化/重排后自动重新贴合。
      */
     private void alignNativeRow() {
@@ -280,16 +309,11 @@ final class DeviceSpaceSource implements TileSource {
             android.view.ViewGroup row = (android.view.ViewGroup) rowView;
             java.util.ArrayList<View> cards = new java.util.ArrayList<>();
             int repaired = 0;
+            boolean restyled = false;
             for (int i = 0; i < row.getChildCount(); i++) {
                 View card = row.getChildAt(i);
                 if (card.getVisibility() != View.VISIBLE) continue;
-                if (centerRectangleCardGauge(card)) {
-                    Log.i(ControlCentreModule.TAG,
-                            "DeviceSpace centered battery gauge for 1x1 rectangle device card");
-                    row.requestLayout();
-                    recycler.requestLayout();
-                    host.requestLayout();
-                }
+                if (normalizeCardShape(card)) restyled = true;
                 if (card.getWidth() <= 0 && card.getHeight() > 0) {
                     // ColorOS 插件有时把已填充的 SquareDeviceCardView 留在入场动画的起始宽度0px，
                     // 原生行因此只剩空壳、旧对齐也因无法取比例而跳过。卡片的自然高度就是其方形边长；
@@ -301,13 +325,30 @@ final class DeviceSpaceSource implements TileSource {
                         repaired++;
                     }
                 } else if (card.getWidth() > 0) {
+                    if (isRectangleCard(card) && card.getHeight() > 0
+                            && card.getWidth() > card.getHeight()) {
+                        // 原生矩形卡占两列：必须按高度收回正方形占位，不能再靠 scaleX/scaleY
+                        // 非等比压进1×1，否则电量环和图标会被压成椭圆。
+                        android.view.ViewGroup.LayoutParams lp = card.getLayoutParams();
+                        if (lp != null && lp.width > card.getHeight()) {
+                            lp.width = card.getHeight();
+                            card.setLayoutParams(lp);
+                            repaired++;
+                        }
+                    }
                     cards.add(card);
                 }
             }
-            if (repaired > 0) {
-                Log.i(ControlCentreModule.TAG, "DeviceSpace repaired zero-width native cards count="
-                        + repaired + " natural=" + row.getChildAt(0).getHeight() + " host="
-                        + host.getWidth() + "x" + host.getHeight());
+            if (restyled || repaired > 0) {
+                if (restyled) {
+                    Log.i(ControlCentreModule.TAG,
+                            "DeviceSpace normalized native cards to circular 1x1");
+                }
+                if (repaired > 0) {
+                    Log.i(ControlCentreModule.TAG, "DeviceSpace repaired native card width count="
+                            + repaired + " natural=" + row.getChildAt(0).getHeight() + " host="
+                            + host.getWidth() + "x" + host.getHeight());
+                }
                 row.requestLayout();
                 recycler.requestLayout();
                 host.requestLayout();
@@ -377,29 +418,151 @@ final class DeviceSpaceSource implements TileSource {
         }
     }
 
+    private boolean isRectangleCard(View card) {
+        String name = card.getClass().getName();
+        return name.endsWith(".RectangleDeviceCardView")
+                || name.endsWith(".RectangleEntranceCardView")
+                || name.endsWith(".NoDeviceEntranceCardView");
+    }
+
     /**
-     * RectangleDeviceCardView 的原生布局面向宽矩形：圆形电量环靠左(horizontalBias=0.1)，
-     * 右侧留给设备名/状态文字。本模块把所有设备卡锁为1×1后，右侧文字被裁掉，但电量环
-     * 仍停在左侧，看起来就像在方形卡内歪了。这里只把该原生环的约束重心改到(0.5,0.5)，
-     * 让图形在1×1正中央；不改电量、设备名、状态、颜色或原生点击。其它卡片原样不动。
+     * 原生矩形设备/入口卡面仍保留设备名、状态和横向电量条。自定义网格强制每张子卡
+     * 只占1×1后，只保留居中的圆形电量环/主图标，其余兄弟内容透明隐藏；外层卡统一
+     * 套圆形描边裁切。文字隐藏只改 alpha，不触发布局，也不会被插件绑定状态时恢复。
      */
-    private static boolean centerRectangleCardGauge(View card) {
-        if (!card.getClass().getName().endsWith(".RectangleDeviceCardView")) return false;
-        View gauge = findChildByClassSuffix(card, "BatteryCircularProgressLayout");
-        if (gauge == null) return false;
-        android.view.ViewGroup.LayoutParams lp = gauge.getLayoutParams();
+    private boolean normalizeCardShape(View card) {
+        boolean changed = false;
+        String name = card.getClass().getName();
+        View icon = null;
+        if (name.endsWith(".RectangleDeviceCardView")) {
+            icon = findChildByClassSuffix(card, "BatteryCircularProgressLayout");
+        } else if (name.endsWith(".RectangleEntranceCardView")) {
+            icon = findDeviceCardIcon(card, "rectangle_entrance_icon");
+        } else if (name.endsWith(".NoDeviceEntranceCardView")) {
+            icon = findDeviceCardIcon(card, "no_device_space_icon");
+        }
+        if (icon != null) {
+            if (icon.getParent() instanceof ViewGroup) {
+                ViewGroup parent = (ViewGroup) icon.getParent();
+                for (int i = 0; i < parent.getChildCount(); i++) {
+                    View child = parent.getChildAt(i);
+                    if (child != icon && child.getAlpha() != 0f) {
+                        child.setAlpha(0f);
+                        changed = true;
+                    }
+                }
+            }
+            if (centerInParent(icon)) changed = true;
+        }
+        if (card.getOutlineProvider() != CIRCLE_OUTLINE) {
+            card.setOutlineProvider(CIRCLE_OUTLINE);
+        }
+        if (!card.getClipToOutline()) card.setClipToOutline(true);
+        return changed;
+    }
+
+    private View findDeviceCardIcon(View card, String resourceName) {
+        int id;
+        if ("rectangle_entrance_icon".equals(resourceName)) {
+            if (rectangleEntranceIconId < 0) {
+                rectangleEntranceIconId = context.getResources()
+                        .getIdentifier(resourceName, "id", "com.android.systemui");
+            }
+            id = rectangleEntranceIconId;
+        } else {
+            if (noDeviceSpaceIconId < 0) {
+                noDeviceSpaceIconId = context.getResources()
+                        .getIdentifier(resourceName, "id", "com.android.systemui");
+            }
+            id = noDeviceSpaceIconId;
+        }
+        if (id != 0) {
+            View found = card.findViewById(id);
+            if (found != null) return found;
+        }
+        // 资源名不可用时，原生入口布局中深度优先的第一个 ImageView 就是主图标。
+        return findFirstImageView(card);
+    }
+
+    private static View findFirstImageView(View view) {
+        if (view instanceof android.widget.ImageView) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findFirstImageView(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static boolean centerInParent(View icon) {
+        android.view.ViewGroup.LayoutParams lp = icon.getLayoutParams();
         if (lp == null) return false;
         try {
             Field horizontal = lp.getClass().getField("horizontalBias");
             Field vertical = lp.getClass().getField("verticalBias");
-            float oldX = horizontal.getFloat(lp);
-            float oldY = vertical.getFloat(lp);
-            if (oldX == 0.5f && oldY == 0.5f) return false;
-            horizontal.setFloat(lp, 0.5f);
-            vertical.setFloat(lp, 0.5f);
-            gauge.setLayoutParams(lp);
-            return true;
+            boolean changed = false;
+            if (horizontal.getFloat(lp) != 0.5f) {
+                horizontal.setFloat(lp, 0.5f);
+                changed = true;
+            }
+            if (vertical.getFloat(lp) != 0.5f) {
+                vertical.setFloat(lp, 0.5f);
+                changed = true;
+            }
+            if (changed) icon.setLayoutParams(lp);
+            return changed;
         } catch (ReflectiveOperationException | RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private void ensureCardShapeGuard() {
+        FrameLayout host = hostView;
+        if (host == null) return;
+        ViewTreeObserver observer = host.getViewTreeObserver();
+        if (!observer.isAlive() || observer == cardShapeObserver) return;
+        if (cardShapeObserver != null && cardShapeObserver.isAlive()) {
+            cardShapeObserver.removeOnPreDrawListener(cardShapeGuard);
+        }
+        observer.addOnPreDrawListener(cardShapeGuard);
+        cardShapeObserver = observer;
+    }
+
+    private boolean normalizeCardsBeforeDraw() {
+        try {
+            FrameLayout host = hostView;
+            if (host == null || cachedPlugin == null || panelField == null) return false;
+            Object current = panelField.get(cachedPlugin);
+            if (!(current instanceof View) || ((View) current).getParent() != host) return false;
+            ViewGroup recycler = findRecycler((View) current);
+            if (recycler == null || recycler.getChildCount() == 0) return false;
+            View rowView = recycler.getChildAt(0);
+            if (!(rowView instanceof ViewGroup)) return false;
+            ViewGroup row = (ViewGroup) rowView;
+            boolean changed = false;
+            for (int i = 0; i < row.getChildCount(); i++) {
+                View card = row.getChildAt(i);
+                if (card.getVisibility() != View.VISIBLE) continue;
+                if (normalizeCardShape(card)) changed = true;
+                if (isRectangleCard(card) && card.getHeight() > 0
+                        && card.getWidth() > card.getHeight()) {
+                    ViewGroup.LayoutParams lp = card.getLayoutParams();
+                    if (lp != null && lp.width > card.getHeight()) {
+                        lp.width = card.getHeight();
+                        card.setLayoutParams(lp);
+                        changed = true;
+                    }
+                }
+            }
+            if (changed) {
+                row.requestLayout();
+                recycler.requestLayout();
+                host.requestLayout();
+            }
+            return changed;
+        } catch (ReflectiveOperationException | RuntimeException error) {
             return false;
         }
     }
@@ -450,5 +613,11 @@ final class DeviceSpaceSource implements TileSource {
 
     // Host本身由该源持有到下次创建；插件是进程级单例，销毁动作由插件下一次 onCreateView负责。
     @Override public void updateView(View view) {}
-    @Override public void releaseView(View view) {}
+    @Override public void releaseView(View view) {
+        if (view != hostView) return;
+        if (cardShapeObserver != null && cardShapeObserver.isAlive()) {
+            cardShapeObserver.removeOnPreDrawListener(cardShapeGuard);
+        }
+        cardShapeObserver = null;
+    }
 }
