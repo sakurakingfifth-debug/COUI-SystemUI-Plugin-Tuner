@@ -12,9 +12,11 @@ import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.icu.text.TimeZoneNames;
 import android.text.Editable;
 import android.text.TextPaint;
 import android.text.TextWatcher;
+import android.text.format.DateFormat;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Surface;
@@ -37,7 +39,9 @@ import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
+import java.util.Calendar;
 import java.util.Collections;
+import java.util.Date;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
@@ -105,6 +109,13 @@ public final class NotificationLargeClockHook {
     /** 参考时钟 App 的日期行样式：时区名与日期用“ | ”分隔，整体放大并加粗到约 20sp。 */
     private static final float DATE_TEXT_SIZE_SP = 20f;
     private static final float DATE_MIN_TEXT_SIZE_SP = 14f;
+    /** 与时钟 App 世界时钟主表盘完全一致的星期文案（周一在前，周日最后）。 */
+    private static final String[] CLOCK_WEEKDAYS_SIMPLIFIED = {
+            "周一", "周二", "周三", "周四", "周五", "周六", "周日"
+    };
+    private static final String[] CLOCK_WEEKDAYS_TRADITIONAL = {
+            "週一", "週二", "週三", "週四", "週五", "週六", "週日"
+    };
     /**
      * 移动 OplusQuickStatusBarHeader 的父容器（header_container），把运营商/状态图标行放到页面顶部。
      * 展开稳定时原生 header 顶部在屏幕 y≈325；位移 -257px 后整行视图落在 y≈68–159，实机可见的
@@ -1553,14 +1564,7 @@ public final class NotificationLargeClockHook {
         try {
             CharSequence cs = date.getText();
             String current = cs == null ? "" : cs.toString();
-            String raw = null;
-            if (current.equals(d.formattedText)) {
-                raw = d.rawText;
-            } else if (!d.appliedPrefix.isEmpty() && current.startsWith(d.appliedPrefix)) {
-                raw = current.substring(d.appliedPrefix.length());
-            } else {
-                raw = current;
-            }
+            String raw = current.equals(d.formattedText) ? d.rawText : current;
             d.settingText = true;
             try {
                 if (!current.equals(raw)) date.setText(raw);
@@ -1610,27 +1614,21 @@ public final class NotificationLargeClockHook {
     }
 
     /**
-     * 参考时钟 App 世界时钟的日期行：时区全称 + “ | ” + 原生日期。字号放大并在可用宽度内自适应，
+     * 文本完整复刻时钟 App 世界时钟主表盘的日期行（WorldClockViewModel.b + TimeInfoBuilder.d）：
+     * 时区名取 ICU TimeZoneNames 当前生效的标准/夏令时长名称，与日期之间用 “ | ” 连接；
+     * 中文日期为 DateFormat “MMMd日” + 两个空格 + 周几，其它语言为本地化 “EEEMMMd”，
+     * 最后按时钟 App 的做法把中文逗号替换为普通空格。字号放大并在可用宽度内自适应，
      * 颜色、字体、字重、居中和动画仍沿用原生日期视图。
      */
     private static boolean formatDateText(TextView date, DateSaved d) {
         if (d.settingText) return false;
         CharSequence cs = date.getText();
         String current = cs == null ? "" : cs.toString();
-        String raw;
-        if (!d.formattedText.isEmpty() && current.equals(d.formattedText)) {
-            raw = d.rawText;
-        } else if (!d.appliedPrefix.isEmpty() && current.startsWith(d.appliedPrefix)) {
-            raw = current.substring(d.appliedPrefix.length());
-        } else {
-            raw = current;
-        }
+        String raw = !d.formattedText.isEmpty() && current.equals(d.formattedText)
+                ? d.rawText : current;
         if (raw.isEmpty()) return false;
-        TimeZone zone = TimeZone.getDefault();
-        String zoneName = zone.getDisplayName(false, TimeZone.LONG, Locale.getDefault());
-        if (zoneName == null || zoneName.trim().isEmpty()) zoneName = zone.getID();
-        String prefix = zoneName + " | ";
-        String target = prefix + raw;
+        String target = clockAppDateLine(date.getContext());
+        if (target == null || target.trim().isEmpty()) return false;
         DisplayMetrics dm = date.getResources().getDisplayMetrics();
         float basePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
                 DATE_TEXT_SIZE_SP, dm);
@@ -1647,10 +1645,7 @@ public final class NotificationLargeClockHook {
         }
         boolean textChanged = !target.equals(current);
         boolean sizeChanged = Math.abs(date.getTextSize() - textPx) > 0.5f;
-        boolean stateChanged = !raw.equals(d.rawText) || !prefix.equals(d.appliedPrefix)
-                || !target.equals(d.formattedText);
         d.rawText = raw;
-        d.appliedPrefix = prefix;
         d.formattedText = target;
         if (!textChanged && !sizeChanged) return false;
         d.settingText = true;
@@ -1660,8 +1655,72 @@ public final class NotificationLargeClockHook {
         } finally {
             d.settingText = false;
         }
-        if (stateChanged || textChanged || sizeChanged) d.hasTarget = false;
+        d.hasTarget = false;
         return true;
+    }
+
+    /** 时钟 App 使用应用资源当前 Locale；SystemUI 中取当前生效配置的首选 Locale。 */
+    private static Locale appLocale(Context context) {
+        try {
+            Configuration config = context.getResources().getConfiguration();
+            if (config != null && config.getLocales() != null
+                    && !config.getLocales().isEmpty()) {
+                return config.getLocales().get(0);
+            }
+        } catch (Throwable ignored) {
+        }
+        return Locale.getDefault();
+    }
+
+    private static boolean isTraditionalChinese(Locale locale) {
+        String script = locale.getScript();
+        if (script != null && !script.isEmpty()) {
+            return "Hant".equalsIgnoreCase(script);
+        }
+        String country = locale.getCountry();
+        return "TW".equalsIgnoreCase(country) || "HK".equalsIgnoreCase(country)
+                || "MO".equalsIgnoreCase(country);
+    }
+
+    /**
+     * 时钟 App 世界时钟主表盘日期行原文。中文：时区 + " | " + "M月d日" + 两个空格 + 周几；
+     * 其它语言：时区 + " | " + 本地化 "EEEMMMd"（如英文 "Sun, Dec 27"），并替换中文逗号。
+     * 时区名称按当前时刻是否夏令时选用 LONG_DAYLIGHT / LONG_STANDARD。
+     */
+    private static String clockAppDateLine(Context context) {
+        Calendar calendar = Calendar.getInstance();
+        Locale locale = appLocale(context);
+        String zoneName = "";
+        try {
+            TimeZoneNames names = TimeZoneNames.getInstance(locale);
+            TimeZone zone = calendar.getTimeZone();
+            Date now = calendar.getTime();
+            String canonical = android.icu.util.TimeZone.getCanonicalID(zone.getID());
+            String display = names.getDisplayName(canonical,
+                    zone.inDaylightTime(now) ? TimeZoneNames.NameType.LONG_DAYLIGHT
+                            : TimeZoneNames.NameType.LONG_STANDARD,
+                    now.getTime());
+            if (display != null) zoneName = display;
+        } catch (Throwable ignored) {
+        }
+        String dateText = "";
+        try {
+            String language = locale.getLanguage();
+            if (language != null && language.endsWith("zh")) {
+                CharSequence datePart = DateFormat.format("MMMd日", calendar);
+                String[] weekdays = isTraditionalChinese(locale)
+                        ? CLOCK_WEEKDAYS_TRADITIONAL : CLOCK_WEEKDAYS_SIMPLIFIED;
+                int index = (calendar.get(Calendar.DAY_OF_WEEK) + 5) % 7;
+                dateText = datePart + "  " + weekdays[index];
+            } else {
+                String pattern = DateFormat.getBestDateTimePattern(Locale.getDefault(),
+                        "EEEMMMd");
+                dateText = DateFormat.format(pattern, calendar).toString().trim();
+            }
+        } catch (Throwable ignored) {
+        }
+        dateText = dateText.replace("，", " ");
+        return zoneName + " | " + dateText;
     }
 
     private static View findAncestor(View view, String resourceName) {
@@ -1688,7 +1747,6 @@ public final class NotificationLargeClockHook {
         final float baseTranslationX, baseTranslationY, baseAlpha;
         final float originalTextSize;
         String rawText = "";
-        String appliedPrefix = "";
         String formattedText = "";
         boolean settingText;
         float targetTx, targetTy;
