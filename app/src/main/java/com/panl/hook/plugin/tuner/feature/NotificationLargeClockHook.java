@@ -922,16 +922,10 @@ public final class NotificationLargeClockHook {
                         clamp01(s.clockGrow + elapsed / (float) GLASS_GROW_MS));
             }
         }
-        // reveal参与布局让位系数；clockGrow单独驱动玻璃体的淡入淡出、轻微缩放与位移。
-        s.glassMix = progress * s.reveal;
-        float overlayWeight = glassOverlayWeight(s);
-        float layoutWeight = glassEase(s);
-        float liftWeight = smoothStep(s.clockGrow / 0.86f);
-        float arc = (float) Math.sin(Math.PI * liftWeight);
-        float verticalScale = 1f - GLASS_LIFT_BREATH * arc;
-        float lift = DESKTOP_CLOCK_OFFSET_Y * (1f - liftWeight);
-        // 横向切页：读取通知页的整页平移；透明快照挂在页内继承这一层位移，再同步 COUI
-        // 渐进动画施加在通知行上的第二层位移。实时玻璃层只在稳定通知态显示。
+        // 横向切页读取两层位移：通知页整页 translationX，以及 COUI 渐进动画施加在
+        // 通知行/头部上的第二层位移。松手后原生会立刻把整页 translationX 归零，剩余位移
+        // 全部由第二层弹簧承载（返回通知页时还可能向右过冲），因此两层都必须算作横向进行中，
+        // 否则弹簧阶段大钟会提前停在原位而内容继续滑动。
         float panelDx = ControlCentreModule.notificationPageTranslationX();
         View movingLayer = s.overlayLayer != null ? s.overlayLayer : big;
         if (movingLayer.getScrollX() != 0) movingLayer.scrollTo(0, 0);
@@ -942,7 +936,6 @@ public final class NotificationLargeClockHook {
         // 但根窗口仍在屏幕上。必须单独以详情页的真实可见性挂起大时钟，否则它会重新出现
         // 并盖在蓝牙/WLAN/互传等详情内容上；关闭详情返回磁贴页后仍由上面两项决定显隐。
         boolean detailShowing = ControlCentreModule.isDetailPageVisible();
-        boolean horizontalMove = Math.abs(panelDx) > 0.5f && !controlCenterMasking;
         // 52.20：从控制中心上角按钮纵向下拉时，原生控制中心根页只做 alpha 1→0、scale 1→0.85
         // 淡出，之后仍保持可见直到松手，但 alpha 在淡出首帧就低于 0.999。旧遮挡只看
         // isControlCenterMaskingNotification()，会立刻把根层玻璃钟画到尚未退场的磁贴/按钮上；
@@ -958,6 +951,41 @@ public final class NotificationLargeClockHook {
         boolean overlaySuppressed = controlCenterMasking || verticalFade || verticalSettleHold
                 || detailShowing;
         if (verticalFade || verticalSettleHold) s.clockGrow = 0f;
+        float contentTx = 0f;
+        if (s.snapshotHost != null && (s.snapshotWasActive || Math.abs(panelDx) > 0.5f)) {
+            contentTx = notificationContentTranslationX(s);
+        }
+        float horizontalOffset = panelDx + contentTx;
+        boolean horizontalMove = Math.abs(horizontalOffset) > 0.5f
+                && !controlCenterMasking && !verticalFade && !verticalSettleHold;
+        s.horizontalPresence = horizontalMove;
+        if (horizontalMove) {
+            // 横向滑回通知页（包括从桌面直接打开控制中心后再滑回来）时，通知页本身就是
+            // 展开态：不能等原生 footer 进度/入场曲线从 0 慢慢淡入，否则大钟晚出现、
+            // 日期也会跟着进度在页面里错位滑动。横向期间直接按完整展开态处理。
+            s.reveal = 1f;
+            s.clockGrow = 1f;
+            s.retreating = false;
+        }
+        // reveal参与布局让位系数；clockGrow单独驱动玻璃体的淡入淡出、轻微缩放与位移。
+        s.glassMix = horizontalMove ? 1f : progress * s.reveal;
+        float overlayWeight = glassOverlayWeight(s);
+        float layoutWeight = glassEase(s);
+        float liftWeight = smoothStep(s.clockGrow / 0.86f);
+        float arc = (float) Math.sin(Math.PI * liftWeight);
+        float verticalScale = 1f - GLASS_LIFT_BREATH * arc;
+        float lift = DESKTOP_CLOCK_OFFSET_Y * (1f - liftWeight);
+        // 日期若在横滑途中才首次绑定/恢复，立即按当前展开态应用，避免原生小号日期晚出现。
+        TextView horizontalDate = sDate == null ? null : sDate.get();
+        if (horizontalMove && horizontalDate != null) {
+            DateSaved horizontalSaved = DATE_SAVED.get(horizontalDate);
+            if (horizontalSaved == null || !horizontalSaved.hasTarget
+                    || horizontalSaved.layoutWidth != horizontalDate.getWidth()
+                    || horizontalSaved.layoutLeft != horizontalDate.getLeft()
+                    || horizontalSaved.layoutStaticX != layoutXInRoot(horizontalDate)) {
+                applyDate(horizontalDate);
+            }
+        }
         boolean snapshotShowing = false;
         boolean liveHorizontalSupported = big.supportsHorizontalLiveMotion();
         boolean liveHorizontalShowing = false;
@@ -984,8 +1012,7 @@ public final class NotificationLargeClockHook {
                         || (liveNativeRunning != null ? liveNativeRunning.booleanValue()
                         : now < s.snapshotHoldUntil);
                 if (liveHorizontalShowing) {
-                    float liveContentTx = notificationContentTranslationX(s);
-                    float liveDx = panelDx + liveContentTx;
+                    float liveDx = panelDx + contentTx;
                     float travelLimit = big.horizontalTravelLimit();
                     float nodeTx = Math.max(-travelLimit, Math.min(travelLimit, liveDx));
                     big.setTranslationX(nodeTx);
@@ -1009,7 +1036,6 @@ public final class NotificationLargeClockHook {
                         : now < s.snapshotHoldUntil);
                 if (snapshotShowing) {
                     if (s.snapshotInNativePage) {
-                        float contentTx = notificationContentTranslationX(s);
                         if (s.snapshotView.getTranslationX() != contentTx) {
                             s.snapshotView.setTranslationX(contentTx);
                         }
@@ -1512,27 +1538,38 @@ public final class NotificationLargeClockHook {
 
     private static void applyDate(TextView date) {
         if (date.getWidth() <= 0 || date.getHeight() <= 0) return;
+        TextView source = sClock == null ? null : sClock.get();
+        float progress = source == null ? 1f : openProgress(source);
+        Saved state = source == null ? null : SAVED.get(source);
+        boolean horizontalPresence = state != null && state.horizontalPresence;
         DateSaved d = DATE_SAVED.get(date);
         if (d == null) {
-            d = new DateSaved(date);
+            d = new DateSaved(date, horizontalPresence);
             DATE_SAVED.put(date, d);
         }
         ensureDateWatcher(date);
         formatDateText(date, d);
-        TextView source = sClock == null ? null : sClock.get();
-        float progress = source == null ? 1f : openProgress(source);
         // 仅在展开稳定时量取居中目标；过渡中父容器带弹簧位移，不能把瞬时位置当基准。
         // 控制中心页可见时父页面正在平移/淡出，更不能用当时位置重算固定坐标。
-        if (!d.hasTarget && ControlCentreModule.isControlCenterVisible()) return;
-        if (!d.hasTarget || (!ControlCentreModule.isControlCenterVisible()
+        if (!d.hasTarget && ControlCentreModule.isControlCenterVisible() && !horizontalPresence) return;
+        int layoutWidth = date.getWidth();
+        int layoutLeft = date.getLeft();
+        int layoutX = layoutXInRoot(date);
+        boolean layoutChanged = layoutWidth != d.layoutWidth || layoutLeft != d.layoutLeft
+                || layoutX != d.layoutStaticX;
+        if (!d.hasTarget || (horizontalPresence && layoutChanged)
+                || (!horizontalPresence && !ControlCentreModule.isControlCenterVisible()
                 && progress >= 0.999f && Math.abs(footerSpring(source)) < 0.5f)) {
-            int[] loc = new int[2];
-            date.getLocationInWindow(loc);
-            float currentTx = date.getTranslationX();
-            float baseCenterX = loc[0] + date.getWidth() * 0.5f - currentTx;
+            // 用相对父布局的 left 计算居中目标，不受页面 translationX、第二层弹簧和
+            // 原生临时 translationX 影响；横滑途中首次应用或收尾重算都不会把日期钉回
+            // 屏幕中央，也不会把原生临时位移误当成基准。
+            float baseCenterX = layoutX + layoutWidth * 0.5f;
             float screenCenter = date.getResources().getDisplayMetrics().widthPixels * 0.5f;
             d.targetTx = d.baseTranslationX + screenCenter - baseCenterX;
             d.targetTy = d.baseTranslationY + DATE_DOWN_PX;
+            d.layoutWidth = layoutWidth;
+            d.layoutLeft = layoutLeft;
+            d.layoutStaticX = layoutX;
             d.hasTarget = true;
         }
         syncDateMotion();
@@ -1558,7 +1595,9 @@ public final class NotificationLargeClockHook {
             d.hiddenForControlCenter = false;
         }
         float weight = glassEase(SAVED.get(source));
-        float mix = openProgress(source) * weight;
+        Saved state = SAVED.get(source);
+        boolean horizontalPresence = state != null && state.horizontalPresence;
+        float mix = horizontalPresence ? 1f : openProgress(source) * weight;
         float tx = d.baseTranslationX + (d.targetTx - d.baseTranslationX) * mix;
         float ty = d.baseTranslationY + (d.targetTy - d.baseTranslationY) * mix;
         ty -= footerSpring(source) * weight;
@@ -1587,6 +1626,17 @@ public final class NotificationLargeClockHook {
         date.setTranslationX(d.baseTranslationX);
         date.setTranslationY(d.baseTranslationY);
         if (date.getAlpha() != d.baseAlpha) date.setAlpha(d.baseAlpha);
+    }
+
+    /** 沿父链累加布局 left，得到不受任何 translation/动画驱动的静态屏幕 x。 */
+    private static int layoutXInRoot(View view) {
+        int x = 0;
+        View cur = view;
+        while (cur != null) {
+            x += cur.getLeft();
+            cur = cur.getParent() instanceof View ? (View) cur.getParent() : null;
+        }
+        return x;
     }
 
     /** 原生日期每分钟更新时会在 afterTextChanged 里同步重排，避免时区前缀被覆盖。 */
@@ -1764,12 +1814,22 @@ public final class NotificationLargeClockHook {
         String formattedText = "";
         boolean settingText;
         float targetTx, targetTy;
+        int layoutWidth, layoutLeft, layoutStaticX;
         boolean hasTarget;
         boolean hiddenForControlCenter;
-        DateSaved(TextView tv) {
-            baseTranslationX = tv.getTranslationX();
-            baseTranslationY = tv.getTranslationY();
-            baseAlpha = tv.getAlpha();
+        DateSaved(TextView tv, boolean horizontalPresence) {
+            // 原生日期在静止态的 translationX 为 0；控制中心/横滑途中读取到的非零值
+            // 只是临时动画位移，不能记录成基准。
+            baseTranslationX = 0f;
+            if (horizontalPresence) {
+                // 横滑途中首次绑定日期时，原生可能正把临时 translationX 施加在日期上；
+                // 不能把它记录成基准位移，否则会永久偏移居中目标。
+                baseTranslationY = 0f;
+                baseAlpha = 1f;
+            } else {
+                baseTranslationY = tv.getTranslationY();
+                baseAlpha = tv.getAlpha();
+            }
             originalTextSize = tv.getTextSize();
         }
     }
@@ -1818,6 +1878,7 @@ public final class NotificationLargeClockHook {
         boolean horizontalActive;
         float horizontalExit;
         long horizontalLastTime;
+        boolean horizontalPresence;
         boolean awaitingVerticalSettle;
         boolean motionTickScheduled;
         long lastFrameTime;
