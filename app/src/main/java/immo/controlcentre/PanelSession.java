@@ -122,6 +122,12 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
     private boolean enabled;
     private float openingCascade = 1;
     private boolean animationBound;
+    /**
+     * 当前这轮纵向手势是面板已展开后的向下越界回弹（或随后从该越界状态回位）。
+     * 原生这里只做非等比的行位移；用户设置的“展开级联”只能用于真正开合动画，
+     * 不能把回弹位移差继续按百分比放大，否则松手时整组磁贴会被额外拉扯、收紧。
+     */
+    private boolean overscrollPose;
     private boolean swipeBound;
     private boolean verticalActive;
     private final List<PanelAnimation.RowPose> nativeRows = new ArrayList<>();
@@ -412,14 +418,17 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         PanelAnimation animation = api.animation;
         Object animator = animation.animator.invoke(controller);
         Object chain = animation.elementsChain.invoke(animator);
+        boolean draggingPastEnd = animation.draggingPastEnd.getBoolean(chain);
+        if (draggingPastEnd) overscrollPose = true;
         // The native overscroll spring can still hold the rows while the rebound chain is idle.
-        boolean atRest = expanded && !animation.draggingPastEnd.getBoolean(chain)
+        boolean atRest = expanded && !draggingPastEnd
                 && !(boolean) animation.fractionRunning.invoke(animator)
                 && (boolean) animation.isIdle.invoke(animation.springSystem.get(chain));
         if (atRest && !verticalActive) return;
         nativeRows.clear();
         atRest &= readNativeRows(personalMotion, animator, atRest);
         atRest &= readNativeRows(otherMotion, animator, atRest);
+        float cascade = overscrollPose || api.closing.getBoolean(controller) ? 1f : openingCascade;
         if (atRest) {
             settleVerticalRows();
             return;
@@ -430,7 +439,7 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
         scroll.setScaleX(personal.getScaleX());
         scroll.setScaleY(personal.getScaleY());
         scroll.setTranslationY(personal.getTranslationY());
-        grid.mirrorVerticalRows(nativeRows, api.closing.getBoolean(controller) ? 1 : openingCascade);
+        grid.mirrorVerticalRows(nativeRows, cascade);
         scroll.onVerticalPoseChanged();
         if (!animationBound && !nativeRows.isEmpty()) {
             animationBound = true;
@@ -455,6 +464,7 @@ final class PanelSession implements ViewTreeObserver.OnPreDrawListener {
     }
 
     private void settleVerticalRows() {
+        overscrollPose = false;
         if (!verticalActive) return;
         verticalActive = false;
         scroll.setScaleX(1);
