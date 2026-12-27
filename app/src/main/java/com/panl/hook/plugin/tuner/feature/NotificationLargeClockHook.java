@@ -12,6 +12,11 @@ import android.graphics.RenderEffect;
 import android.graphics.RuntimeShader;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.text.Editable;
+import android.text.TextPaint;
+import android.text.TextWatcher;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.Surface;
 import android.net.Uri;
 import android.os.Handler;
@@ -33,7 +38,9 @@ import android.widget.TextView;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.WeakHashMap;
 
 import immo.controlcentre.ControlCentreModule;
@@ -93,6 +100,9 @@ public final class NotificationLargeClockHook {
     private static final int OVERLAY_TOP_PX = 190;
     /** 日期在原原生坐标基础上居中并下移。 */
     private static final int DATE_DOWN_PX = 120;
+    /** 参考时钟 App 的日期行样式：时区名与日期用“ | ”分隔，整体放大并加粗到约 20sp。 */
+    private static final float DATE_TEXT_SIZE_SP = 20f;
+    private static final float DATE_MIN_TEXT_SIZE_SP = 14f;
     /**
      * 移动 OplusQuickStatusBarHeader 的父容器（header_container），把运营商/状态图标行放到页面顶部。
      * 展开稳定时原生 header 顶部在屏幕 y≈325；位移 -257px 后整行视图落在 y≈68–159，实机可见的
@@ -121,6 +131,8 @@ public final class NotificationLargeClockHook {
             Collections.synchronizedMap(new WeakHashMap<TextView, Saved>());
     private static final Map<TextView, DateSaved> DATE_SAVED =
             Collections.synchronizedMap(new WeakHashMap<TextView, DateSaved>());
+    private static final Map<TextView, Boolean> DATE_WATCHED =
+            Collections.synchronizedMap(new WeakHashMap<TextView, Boolean>());
     private static volatile WeakReference<TextView> sClock;
     private static volatile WeakReference<TextView> sDate;
     private static volatile ContentObserver sObserver;
@@ -212,6 +224,7 @@ public final class NotificationLargeClockHook {
                         String name = tv.getResources().getResourceEntryName(tv.getId());
                         if ("oplus_date".equals(name)) {
                             sDate = new WeakReference<>(tv);
+                            ensureDateWatcher(tv);
                             ensureObserver(tv.getContext());
                             tv.post(NotificationLargeClockHook::refresh);
                         } else if ("qs_footer_clock".equals(name)) {
@@ -1457,6 +1470,8 @@ public final class NotificationLargeClockHook {
             d = new DateSaved(date);
             DATE_SAVED.put(date, d);
         }
+        ensureDateWatcher(date);
+        formatDateText(date, d);
         TextView source = sClock == null ? null : sClock.get();
         float progress = source == null ? 1f : openProgress(source);
         // 仅在展开稳定时量取居中目标；过渡中父容器带弹簧位移，不能把瞬时位置当基准。
@@ -1507,9 +1522,118 @@ public final class NotificationLargeClockHook {
     private static void restoreDate(TextView date) {
         DateSaved d = DATE_SAVED.remove(date);
         if (d == null) return;
+        try {
+            CharSequence cs = date.getText();
+            String current = cs == null ? "" : cs.toString();
+            String raw = null;
+            if (current.equals(d.formattedText)) {
+                raw = d.rawText;
+            } else if (!d.appliedPrefix.isEmpty() && current.startsWith(d.appliedPrefix)) {
+                raw = current.substring(d.appliedPrefix.length());
+            } else {
+                raw = current;
+            }
+            d.settingText = true;
+            try {
+                if (!current.equals(raw)) date.setText(raw);
+                if (Math.abs(date.getTextSize() - d.originalTextSize) > 0.5f) {
+                    date.setTextSize(TypedValue.COMPLEX_UNIT_PX, d.originalTextSize);
+                }
+            } finally {
+                d.settingText = false;
+            }
+        } catch (Throwable ignored) {
+        }
         date.setTranslationX(d.baseTranslationX);
         date.setTranslationY(d.baseTranslationY);
         if (date.getAlpha() != d.baseAlpha) date.setAlpha(d.baseAlpha);
+    }
+
+    /** 原生日期每分钟更新时会在 afterTextChanged 里同步重排，避免时区前缀被覆盖。 */
+    private static void ensureDateWatcher(final TextView date) {
+        synchronized (DATE_WATCHED) {
+            if (DATE_WATCHED.containsKey(date)) return;
+            DATE_WATCHED.put(date, Boolean.TRUE);
+        }
+        date.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                onDateTextChanged(date);
+            }
+        });
+    }
+
+    private static void onDateTextChanged(final TextView date) {
+        try {
+            if (sDate == null || sDate.get() != date) return;
+            Context ctx = date.getContext();
+            if (!enabled(ctx) || isClockHidden(ctx)) return;
+            DateSaved d = DATE_SAVED.get(date);
+            if (d == null || d.settingText) return;
+            if (!formatDateText(date, d)) return;
+            date.post(new Runnable() {
+                @Override public void run() {
+                    if (sDate != null && sDate.get() == date) applyDate(date);
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 参考时钟 App 世界时钟的日期行：时区全称 + “ | ” + 原生日期。字号放大并在可用宽度内自适应，
+     * 颜色、字体、字重、居中和动画仍沿用原生日期视图。
+     */
+    private static boolean formatDateText(TextView date, DateSaved d) {
+        if (d.settingText) return false;
+        CharSequence cs = date.getText();
+        String current = cs == null ? "" : cs.toString();
+        String raw;
+        if (!d.formattedText.isEmpty() && current.equals(d.formattedText)) {
+            raw = d.rawText;
+        } else if (!d.appliedPrefix.isEmpty() && current.startsWith(d.appliedPrefix)) {
+            raw = current.substring(d.appliedPrefix.length());
+        } else {
+            raw = current;
+        }
+        if (raw.isEmpty()) return false;
+        TimeZone zone = TimeZone.getDefault();
+        String zoneName = zone.getDisplayName(false, TimeZone.LONG, Locale.getDefault());
+        if (zoneName == null || zoneName.trim().isEmpty()) zoneName = zone.getID();
+        String prefix = zoneName + " | ";
+        String target = prefix + raw;
+        DisplayMetrics dm = date.getResources().getDisplayMetrics();
+        float basePx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
+                DATE_TEXT_SIZE_SP, dm);
+        float minPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP,
+                DATE_MIN_TEXT_SIZE_SP, dm);
+        float textPx = basePx;
+        TextPaint measure = new TextPaint(date.getPaint());
+        measure.setTextSize(basePx);
+        float measured = measure.measureText(target);
+        float available = dm.widthPixels
+                - 2f * Math.max(24f * dm.density, dm.widthPixels * 0.06f);
+        if (available > 0f && measured > available) {
+            textPx = Math.max(minPx, basePx * available / measured);
+        }
+        boolean textChanged = !target.equals(current);
+        boolean sizeChanged = Math.abs(date.getTextSize() - textPx) > 0.5f;
+        boolean stateChanged = !raw.equals(d.rawText) || !prefix.equals(d.appliedPrefix)
+                || !target.equals(d.formattedText);
+        d.rawText = raw;
+        d.appliedPrefix = prefix;
+        d.formattedText = target;
+        if (!textChanged && !sizeChanged) return false;
+        d.settingText = true;
+        try {
+            if (sizeChanged) date.setTextSize(TypedValue.COMPLEX_UNIT_PX, textPx);
+            if (textChanged) date.setText(target);
+        } finally {
+            d.settingText = false;
+        }
+        if (stateChanged || textChanged || sizeChanged) d.hasTarget = false;
+        return true;
     }
 
     private static View findAncestor(View view, String resourceName) {
@@ -1534,6 +1658,11 @@ public final class NotificationLargeClockHook {
 
     private static final class DateSaved {
         final float baseTranslationX, baseTranslationY, baseAlpha;
+        final float originalTextSize;
+        String rawText = "";
+        String appliedPrefix = "";
+        String formattedText = "";
+        boolean settingText;
         float targetTx, targetTy;
         boolean hasTarget;
         boolean hiddenForControlCenter;
@@ -1541,6 +1670,7 @@ public final class NotificationLargeClockHook {
             baseTranslationX = tv.getTranslationX();
             baseTranslationY = tv.getTranslationY();
             baseAlpha = tv.getAlpha();
+            originalTextSize = tv.getTextSize();
         }
     }
 
