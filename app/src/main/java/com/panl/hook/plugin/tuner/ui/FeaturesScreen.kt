@@ -77,6 +77,9 @@ private const val K_POP_GALLERY = "fct_pop_gallery"
 private const val K_POP_MS = "fct_pop_ms"
 private const val K_GAL_SEC = "fct_gallery_sec"
 private const val K_GAL_DETAIL_CARD = "fct_gallery_detail_card"
+private const val K_GAL_DETAIL_BLUR = "fct_gallery_detail_blur"
+private const val K_GAL_DETAIL_BLUR_LEVEL = "fct_gallery_detail_blur_level"
+private const val K_GAL_DETAIL_BLUR_TRANSPARENCY = "fct_gallery_detail_blur_transparency"
 
 /** 单个设置开关的待确认状态：先展示用户意图，落盘失败时回到最近一次确认值。 */
 internal class PrefToggleState(initial: Boolean) {
@@ -1297,6 +1300,19 @@ internal fun GallerySection() {
     val detailCardToggle = remember {
         PrefToggleState(Prefs.getBool(ctx, K_GAL_DETAIL_CARD, false))
     }
+    val detailBlurToggle = remember {
+        PrefToggleState(Prefs.getBool(ctx, K_GAL_DETAIL_BLUR, false))
+    }
+    var blurLevel by remember {
+        mutableIntStateOf(
+            ((Prefs.getInt(ctx, K_GAL_DETAIL_BLUR_LEVEL, 80) + 2) / 5 * 5).coerceIn(0, 100)
+        )
+    }
+    var blurTransparency by remember {
+        mutableIntStateOf(
+            ((Prefs.getInt(ctx, K_GAL_DETAIL_BLUR_TRANSPARENCY, 20) + 2) / 5 * 5).coerceIn(0, 100)
+        )
+    }
     var sec by remember {
         mutableIntStateOf(Prefs.getInt(ctx, K_GAL_SEC, 60).coerceIn(3, 60))
     }
@@ -1318,8 +1334,60 @@ internal fun GallerySection() {
                         }
                     }
                 },
-                showDivider = false
+                showDivider = true
             )
+            PuiSwitchRow(
+                icon = null,
+                vector = com.panl.pui.PuiGallery,
+                title = stringResource(R.string.lbl_gallery_detail_blur),
+                subtitle = stringResource(R.string.sub_gallery_detail_blur),
+                checked = detailBlurToggle.checked,
+                onChange = { want ->
+                    val token = detailBlurToggle.request(want)
+                    Prefs.putGlobalAsync(ctx, K_GAL_DETAIL_BLUR, if (want) 1 else 0) { r ->
+                        if (detailBlurToggle.settle(token, want, r)) {
+                            showSaveFailure(appCtx, r)
+                        } else if (want && detailBlurToggle.isLatest(token)) {
+                            Toast.makeText(ctx, R.string.gallery_restart_needed, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                showDivider = true
+            )
+            PuiSliderRow(
+                icon = null,
+                vector = com.panl.pui.PuiGallery,
+                label = stringResource(R.string.lbl_gallery_detail_blur_level),
+                value = blurLevel,
+                enabled = detailBlurToggle.checked,
+                min = 0,
+                max = 100,
+                suffix = "%",
+                step = 5,
+                showDivider = true,
+                format = { "$it%" }
+            ) {
+                blurLevel = it
+                Haptics.edgeIf(it, 0, 100)
+                Prefs.putGlobalAsync(ctx, K_GAL_DETAIL_BLUR_LEVEL, it)
+            }
+            PuiSliderRow(
+                icon = null,
+                vector = com.panl.pui.PuiGallery,
+                label = stringResource(R.string.lbl_gallery_detail_blur_transparency),
+                value = blurTransparency,
+                enabled = detailBlurToggle.checked,
+                min = 0,
+                max = 100,
+                suffix = "%",
+                step = 5,
+                showDivider = false,
+                format = { "$it%" }
+            ) {
+                blurTransparency = it
+                Haptics.edgeIf(it, 0, 100)
+                Prefs.putGlobalAsync(ctx, K_GAL_DETAIL_BLUR_TRANSPARENCY, it)
+            }
         }
 
         Spacer(Modifier.height(20.dp))

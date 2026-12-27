@@ -47,6 +47,7 @@ final class GalleryHooks {
         if (hookMaxDurationMs(cl)) ok++;
         if (hookMaxDurationSec(cl)) ok++;
         if (hookFlagReader(cl)) ok++;
+        GalleryDetailBlur.install(cl);
         // 安装发生在 Application 之前，那时读不到设置；等 attach 完再重读一次
         try {
             XposedHelpers.findAndHookMethod(android.app.Application.class, "attach",

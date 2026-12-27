@@ -31,6 +31,15 @@ public final class HookConfig {
     public static final String KEY_GALLERY_SEC = "fct_gallery_sec";
     /** 相册详情页强制圆角卡片样式（独立开关，不依赖实况照片总开关） */
     public static final String KEY_GALLERY_DETAIL_CARD = "fct_gallery_detail_card";
+    /** 相册详情页使用模糊照片背景（独立开关） */
+    public static final String KEY_GALLERY_DETAIL_BLUR = "fct_gallery_detail_blur";
+    /** 相册详情模糊背景的模糊度（0..100） */
+    public static final String KEY_GALLERY_DETAIL_BLUR_LEVEL = "fct_gallery_detail_blur_level";
+    /** 相册详情模糊背景的透明度（0..100，越高越透出模糊照片） */
+    public static final String KEY_GALLERY_DETAIL_BLUR_TRANSPARENCY =
+            "fct_gallery_detail_blur_transparency";
+    public static final int DEFAULT_GALLERY_DETAIL_BLUR_LEVEL = 80;
+    public static final int DEFAULT_GALLERY_DETAIL_BLUR_TRANSPARENCY = 20;
     /** 模块 UI 每次改设置都刷新，用来判断相机本地缓存是否过期 */
     public static final String KEY_REV = "fct_pop_rev";
 
@@ -131,6 +140,28 @@ public final class HookConfig {
         return direct != null && direct != 0;
     }
 
+    /** 相册详情模糊背景：现场读取，关闭时放行原生纯色背景。 */
+    public static boolean galleryDetailBlurEnabled() {
+        Integer direct = readNow(KEY_GALLERY_DETAIL_BLUR, 0);
+        return direct != null && direct != 0;
+    }
+
+    /** 相册详情模糊度：0..100，读不到时回退到安全的默认强度。 */
+    public static int galleryDetailBlurLevel() {
+        Integer direct = readNow(KEY_GALLERY_DETAIL_BLUR_LEVEL,
+                DEFAULT_GALLERY_DETAIL_BLUR_LEVEL);
+        int value = direct == null ? DEFAULT_GALLERY_DETAIL_BLUR_LEVEL : direct;
+        return Math.max(0, Math.min(100, value));
+    }
+
+    /** 相册详情模糊背景透明度：0..100，数值越高越透出模糊照片。 */
+    public static int galleryDetailBlurTransparency() {
+        Integer direct = readNow(KEY_GALLERY_DETAIL_BLUR_TRANSPARENCY,
+                DEFAULT_GALLERY_DETAIL_BLUR_TRANSPARENCY);
+        int value = direct == null ? DEFAULT_GALLERY_DETAIL_BLUR_TRANSPARENCY : direct;
+        return Math.max(0, Math.min(100, value));
+    }
+
     /**
      * 仅安装期使用（PopHook / CameraHooks.install）：拿不到 Context（Application 还没建好）时
      * 返回 true，先允许把回调挂上；运行期严格版读不到真实的 1 仍会直通原结果。
@@ -172,6 +203,19 @@ public final class HookConfig {
                     ctx.getContentResolver(), KEY_GALLERY_DETAIL_CARD, 0) != 0;
         } catch (Throwable t) {
             XLog.w("gallery detail install gate read failed, skip install: " + t);
+            return false;
+        }
+    }
+
+    /** 相册详情模糊背景安装期判定，规则同其它相册独立开关。 */
+    public static boolean galleryDetailBlurEnabledForInstall() {
+        android.content.Context ctx = currentContext();
+        if (ctx == null) return true;
+        try {
+            return android.provider.Settings.Global.getInt(
+                    ctx.getContentResolver(), KEY_GALLERY_DETAIL_BLUR, 0) != 0;
+        } catch (Throwable t) {
+            XLog.w("gallery detail blur install gate read failed, skip install: " + t);
             return false;
         }
     }

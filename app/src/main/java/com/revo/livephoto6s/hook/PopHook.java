@@ -50,9 +50,11 @@ public final class PopHook {
             HookConfig.load();
             boolean livePhoto = HookConfig.galleryEnabledForInstall();
             boolean detailCard = HookConfig.galleryDetailCardEnabledForInstall();
-            if (!livePhoto && !detailCard) {
-                XLog.i("gallery hooks disabled by fct_pop_gallery=0 and "
-                        + "fct_gallery_detail_card=0 (enable after gallery restart)");
+            boolean detailBlur = HookConfig.galleryDetailBlurEnabledForInstall();
+            if (!livePhoto && !detailCard && !detailBlur) {
+                XLog.i("gallery hooks disabled by fct_pop_gallery=0, "
+                        + "fct_gallery_detail_card=0 and fct_gallery_detail_blur=0 "
+                        + "(enable after gallery restart)");
                 return;
             }
             logVersion(lp, "gallery");

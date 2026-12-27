@@ -40,6 +40,10 @@
     <string name="grp_gallery_detail">Details page</string>
     <string name="lbl_gallery_detail_card">Rounded card</string>
     <string name="sub_gallery_detail_card">Use the old rounded card instead of the new inline details</string>
+    <string name="lbl_gallery_detail_blur">Blurred background</string>
+    <string name="sub_gallery_detail_blur">Use a blurred photo as the details background</string>
+    <string name="lbl_gallery_detail_blur_level">Blur strength</string>
+    <string name="lbl_gallery_detail_blur_transparency">Transparency</string>
     <string name="lbl_gallery_master">Live Photo</string>
     <string name="sub_gallery_master">All options below are disabled when off</string>
     <string name="lbl_gallery_sec">Export live photo length</string>
