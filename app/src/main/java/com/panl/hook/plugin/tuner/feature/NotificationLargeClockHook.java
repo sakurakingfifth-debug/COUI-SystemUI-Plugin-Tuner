@@ -73,6 +73,8 @@ public final class NotificationLargeClockHook {
     public static final String K_LARGE_CLOCK_OPEN_CLOCK = "fct_cc_large_clock_open_clock";
     /** 从屏幕顶部向下允许上滑查看更多通知的比例：0=原厂，100=全屏。缺省按100%。 */
     public static final String K_SWIPE_MORE_RANGE = "fct_cc_swipe_more_range";
+    /** “上滑查看更多通知”总开关；键缺失时按旧版行为兼容（范围大于0即视为开启）。 */
+    public static final String K_SWIPE_MORE_ENABLED = "fct_cc_swipe_more";
     public static final int DEF_SWIPE_MORE_RANGE = 100;
     private static final String OLD_KEY = "fct_cc_glass_clock";
     private static final String TAG = "[FCT-LargeClock] ";
@@ -263,13 +265,39 @@ public final class NotificationLargeClockHook {
         }
     }
 
-    /** 读取上滑查看更多通知范围（0..100），缺失或异常时使用100%整块大时钟区域。 */
-    public static int swipeMoreRange(Context c) {
+    /** 读取滑杆保存的范围（0..100），缺失或异常时使用100%。 */
+    private static int rawSwipeMoreRange(Context c) {
         try {
             return Math.max(0, Math.min(100, Settings.Global.getInt(
                     c.getContentResolver(), K_SWIPE_MORE_RANGE, DEF_SWIPE_MORE_RANGE)));
         } catch (Throwable ignored) {
             return DEF_SWIPE_MORE_RANGE;
+        }
+    }
+
+    /**
+     * “上滑查看更多通知”总开关是否开启。总开关键尚未写入时沿用旧版语义：
+     * 范围大于0视为开启，范围为0视为关闭，升级后不改变原有行为。
+     */
+    public static boolean swipeMoreEnabled(Context c) {
+        int range = rawSwipeMoreRange(c);
+        try {
+            return Settings.Global.getInt(c.getContentResolver(), K_SWIPE_MORE_ENABLED,
+                    range > 0 ? 1 : 0) != 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 读取生效的上滑查看更多通知范围；总开关关闭或范围为0时返回0（保持原厂行为）。 */
+    public static int swipeMoreRange(Context c) {
+        int range = rawSwipeMoreRange(c);
+        if (range <= 0) return 0;
+        try {
+            return Settings.Global.getInt(c.getContentResolver(), K_SWIPE_MORE_ENABLED,
+                    range > 0 ? 1 : 0) != 0 ? range : 0;
+        } catch (Throwable ignored) {
+            return 0;
         }
     }
 

@@ -1164,19 +1164,27 @@ internal fun ControlCentreSection() {
     var ccCascade by remember {
         mutableIntStateOf(Prefs.getInt(ctx, "fct_cc_cascade", 100).coerceIn(0, 200))
     }
-    var ccSwipeMoreRange by remember {
-        mutableIntStateOf(Prefs.getInt(
+    val ccSwipeMoreRaw = remember {
+        Prefs.getInt(
             ctx,
             com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_SWIPE_MORE_RANGE,
             com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.DEF_SWIPE_MORE_RANGE
-        ).coerceIn(0, 100))
+        ).coerceIn(0, 100)
     }
+    var ccSwipeMoreRange by remember { mutableIntStateOf(ccSwipeMoreRaw) }
     val ccFreeToggle = remember { PrefToggleState(Prefs.getInt(ctx, "fct_cc_free", 0) != 0) }
     val largeClockToggle = remember {
         PrefToggleState(Prefs.getInt(ctx, com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_LARGE_CLOCK, 0) != 0)
     }
     val clockTapToggle = remember {
         PrefToggleState(Prefs.getInt(ctx, com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_LARGE_CLOCK_OPEN_CLOCK, 0) != 0)
+    }
+    val swipeMoreToggle = remember {
+        PrefToggleState(Prefs.getInt(
+            ctx,
+            com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_SWIPE_MORE_ENABLED,
+            if (ccSwipeMoreRaw > 0) 1 else 0
+        ) != 0)
     }
     Column {
         PuiGroup(title = null) {
@@ -1266,11 +1274,59 @@ internal fun ControlCentreSection() {
                 showDivider = true,
                 enabled = largeClockToggle.checked
             )
+            PuiSwitchRow(
+                icon = null,
+                title = stringResource(R.string.lbl_cc_swipe_more),
+                subtitle = stringResource(R.string.sub_cc_swipe_more),
+                checked = swipeMoreToggle.checked,
+                onChange = { want ->
+                    val token = swipeMoreToggle.request(want)
+                    val previousRange = ccSwipeMoreRange
+                    val bumpRange = want && previousRange == 0
+                    if (bumpRange) {
+                        val targetRange =
+                            com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.DEF_SWIPE_MORE_RANGE
+                        ccSwipeMoreRange = targetRange
+                        // 范围为 0 时打开总开关，默认给到 100% 全屏，避免开了却没有效果。
+                        // 范围键先写、总开关键后写：整批回读成功才算开启成功。
+                        Prefs.putGlobalIntsAsync(
+                            ctx,
+                            arrayOf(
+                                com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_SWIPE_MORE_RANGE,
+                                com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_SWIPE_MORE_ENABLED
+                            ),
+                            intArrayOf(targetRange, 1)
+                        ) { r ->
+                            if (r != Prefs.OK && swipeMoreToggle.isLatest(token)) {
+                                val actual = Prefs.getInt(
+                                    ctx,
+                                    com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_SWIPE_MORE_RANGE,
+                                    0
+                                ).coerceIn(0, 100)
+                                ccSwipeMoreRange = actual
+                            }
+                            if (swipeMoreToggle.settle(token, want, r)) {
+                                showSaveFailure(appCtx, r)
+                            }
+                        }
+                    } else {
+                        Prefs.putGlobalAsync(
+                            ctx,
+                            com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.K_SWIPE_MORE_ENABLED,
+                            if (want) 1 else 0
+                        ) { r ->
+                            if (swipeMoreToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                        }
+                    }
+                },
+                showDivider = true,
+                enabled = largeClockToggle.checked
+            )
             PuiSliderRow(
                 icon = null,
                 label = stringResource(R.string.lbl_cc_swipe_more_range),
                 value = ccSwipeMoreRange,
-                enabled = largeClockToggle.checked,
+                enabled = largeClockToggle.checked && swipeMoreToggle.checked,
                 min = 0,
                 max = 100,
                 suffix = "%",
