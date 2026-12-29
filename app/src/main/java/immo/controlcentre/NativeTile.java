@@ -14,6 +14,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -211,6 +212,16 @@ final class NativeTile implements TileSource {
     @Override public TileLayout.Span allowedSize(TileLayout.Span span) {
         return span.equals(TileLayout.Span.TALL) ? TileLayout.Span.SMALL
                 : TileSource.super.allowedSize(span);
+    }
+    /**
+     * ColorOS 原生可缩放磁贴只有 1×1 / 2×1 / 2×2 三种模板，没有 1×2 竖卡。
+     * 之前这里沿用默认的 SMALL/WIDE/TALL/LARGE：拖手柄向下时弹簧会吸附到 TALL，
+     * 用 2×2 的原生模板（巨型图标圆盘）硬塞进 1×2 画布；松手后又因 allowedSize
+     * 把 TALL 折回 SMALL，于是出现巨幅白色圆盘溢出盖住相邻磁贴、且大小没变。
+     * 缩放档位必须和 allowedSize 保持一致，不提供 TALL。
+     */
+    @Override public List<TileLayout.Span> resizeSizes() {
+        return List.of(TileLayout.Span.SMALL, TileLayout.Span.WIDE, TileLayout.Span.LARGE);
     }
     @Override public boolean nativeTouch(TileLayout.Span span) { return true; }
     @Override public View resizeContent(View view) { return api.resizeContent(view); }

@@ -701,6 +701,10 @@ final class TileGrid extends ViewGroup {
             List<float[]> stops = new ArrayList<>();
             for (TileLayout.Span size : view.source.resizeSizes()) {
                 if (!fits(view, size)) continue;
+                // 缩放档位必须是来源真正允许的尺寸。原生系统磁贴不支持 1×2（allowedSize 会把
+                // TALL 折回 SMALL），如果这里仍把 TALL 加进弹簧档位，拖动时会进入 1×2 预览，
+                // 松手又被折回原尺寸，轻则回弹、重则 2×2 模板的图标圆盘被放大溢出。
+                if (!size.equals(view.source.allowedSize(size))) continue;
                 List<TileLayout.Cell> layout = size.equals(snap) ? occupied : resizePlacement(view, size);
                 if (layout == null) continue;
                 int width = spanPixelsX(size.columns()), height = spanPixelsY(size.rows());
@@ -1123,6 +1127,10 @@ final class TileGrid extends ViewGroup {
         TileLayout.Span previousSize = view.cell.span();
         if (size.equals(previousSize) || !fits(view, size)) return false;
         List<TileLayout.Cell> resized = resizePlacement(view, size);
+        de.robv.android.xposed.XposedBridge.log("[FCT] resize " + view.source.id()
+                + " " + previousSize.columns() + "x" + previousSize.rows()
+                + " -> " + size.columns() + "x" + size.rows()
+                + " ok=" + (resized != null));
         if (resized == null) return false;
         lastFullWidthResize = size.columns() == TileLayout.COLUMNS && previousSize.columns() == TileLayout.COLUMNS
                 ? new FullWidthResize(view, previousSize, List.copyOf(occupied), resized) : null;
@@ -1727,7 +1735,9 @@ final class TileGrid extends ViewGroup {
             if (nativeView != null && !source.reuseViewOnResize()) {
                 for (int i = 0; i < renderers.length; i++) {
                     TileLayout.Span span = TileLayout.SIZES.get(i);
-                    float alpha = renderWeight(span);
+                    // 只给来源真正允许的尺寸建渲染器；比如原生磁贴不支持 1×2/4×1，
+                    // 设备空间专用的 3×1 也不应被其它磁贴拿来交叉淡化。
+                    float alpha = span.equals(source.allowedSize(span)) ? renderWeight(span) : 0;
                     View renderer = alpha > .005f ? obtainRenderer(i) : renderers[i];
                     if (renderer != null) renderer.setAlpha(activeMorph && i == 0 ? 1 : alpha);
                     if (activeMorph && i != 0 && rendererBadges[i] != null) rendererBadges[i].setAlpha(0);
@@ -1741,7 +1751,29 @@ final class TileGrid extends ViewGroup {
             caption.invalidate();
         }
 
+        /**
+         * 原生系统磁贴没有 1×2 竖卡模板（见 NativeTile.allowedSize）：形变时不能用 TALL 这一档，
+         * 否则 1×1 白圆盘会被 activeMorph 按 TALL 渲染器（其实是 2×2 模板）的图标圆盘放大。
+         */
+        private boolean noTallMorph() {
+            return source instanceof NativeTile
+                    && !TileLayout.Span.TALL.equals(source.allowedSize(TileLayout.Span.TALL));
+        }
+
         private float renderWeight(TileLayout.Span span) {
+            // 3×1 只有设备空间使用，走 reuseViewOnResize 单视图路径，不参与多渲染器交叉淡化。
+            // 之前 columns=3 落进 default 分支，被当成 1 列尺寸拿到和 1×1 相同的权重 1：
+            // 任意磁贴缩放时都会多建一个 3×1 原生渲染器，activeMorph 再把 1×1 的白色图标圆盘
+            // 按它的圆盘中心/大小放大到 1.68 倍并偏移，就是用户看到的巨幅白圆盖住旁边磁贴。
+            if (span.columns() == 3) return 0;
+            if (noTallMorph()) {
+                // 只保留 1×1 / 2×1 / 2×2 三档，权重和恒为 1：宽度还只有一列时全部算 1×1，
+                // 宽度到两列后再按高度在 2×1 与 2×2 之间过渡。
+                if (span.equals(TileLayout.Span.SMALL)) return 1 - widthBlend;
+                if (span.equals(TileLayout.Span.WIDE)) return widthBlend * (1 - heightBlend);
+                if (span.equals(TileLayout.Span.LARGE)) return widthBlend * heightBlend;
+                if (span.equals(TileLayout.Span.TALL)) return 0;
+            }
             float x = switch (span.columns()) {
                 case 4 -> fullWidthBlend;
                 case 2 -> widthBlend - fullWidthBlend;
@@ -2146,7 +2178,8 @@ final class TileGrid extends ViewGroup {
 
         private void drawCaptions(Canvas canvas, float w, float h, float alphaMultiplier) {
             float wide = blending ? widthBlend : renderedSpan.columns() == 2 ? 1 : 0;
-            float tall = blending ? heightBlend : renderedSpan.rows() == 2 ? 1 : 0;
+            float tall = blending ? (noTallMorph() ? widthBlend * heightBlend : heightBlend)
+                    : renderedSpan.rows() == 2 ? 1 : 0;
             float visible = (1 - (1 - tall) * (1 - wide)) * alphaMultiplier;
             if (visible < .005f) {
                 // 1x1 磁贴：系统「显示快捷开关名称」开着时，图标下方居中显示名字
