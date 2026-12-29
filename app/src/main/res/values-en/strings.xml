@@ -87,6 +87,8 @@
     <string name="sub_pop_gallery">Also lift the limit for Video editor → Export as live photo</string>
     <string name="grp_pop_duration">Duration</string>
     <string name="lbl_pop_ms">Live photo length</string>
+    <string name="lbl_nav_master">Enable</string>
+    <string name="sub_nav_master">When off, the stock back arrow style is restored and all options below are inactive</string>
     <string name="back_title">Back capsule</string>
     <string name="grp_capsule">Capsule</string>
     <string name="lbl_pill_alpha">Opacity</string>

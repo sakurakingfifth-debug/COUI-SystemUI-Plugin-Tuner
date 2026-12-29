@@ -106,7 +106,7 @@
     <string name="lbl_pop_ms">实况录制时长</string>
     <string name="back_title">返回胶囊</string>
     <string name="lbl_nav_master">启用</string>
-    <string name="sub_nav_master"></string>
+    <string name="sub_nav_master">关闭后恢复系统原版返回样式，下方选项全部不生效</string>
     <string name="grp_capsule">胶囊</string>
     <string name="lbl_pill_alpha">不透明度</string>
     <string name="grp_size">尺寸</string>

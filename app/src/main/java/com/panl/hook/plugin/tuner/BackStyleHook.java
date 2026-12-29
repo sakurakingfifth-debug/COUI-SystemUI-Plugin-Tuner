@@ -147,6 +147,8 @@ public final class BackStyleHook {
     private static long sLoggedHold = -1L;
 
     private static long sCfgAt;
+    /** 全面屏手势总开关（Settings.Global fct_nav_on）：关闭时完全放行系统原版返回样式 */
+    private static boolean sNavOn;
     private static float sScale = 1f;
     private static float sWidthRatio = PILL_W;
     private static float sInsetDp = INSET_DP;
@@ -287,10 +289,59 @@ public final class BackStyleHook {
      */
     private static void refreshConfig(View v) {
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - sCfgAt < 1000L) return;
+        if (now - sCfgAt < 300L) return;
         sCfgAt = now;
         try {
             android.content.ContentResolver cr = v.getContext().getContentResolver();
+            boolean navOn = android.provider.Settings.Global.getFloat(cr, KEY_NAV_ON, 0f) > 0.5f;
+            boolean wasNavOn = sNavOn;
+            sNavOn = navOn;
+            boolean wasBlurOn = sBlurOn;
+            boolean wantBlur = navOn
+                    && android.provider.Settings.Global.getFloat(cr, KEY_BLUR_ON, 0f) > 0.5f;
+            sBlurOn = wantBlur;
+            // 模糊/总开关刚被关掉：立即作废代号并释放静态截屏，不等空闲超时。
+            // 重新打开时清掉上一次失败的退避，第一帧就能重新截。
+            if (wasBlurOn && !sBlurOn) {
+                evictShot(navOn ? "已关闭背景模糊" : "已关闭总开关");
+            } else if (!wasBlurOn && sBlurOn) {
+                resetShotBackoff();
+            }
+            if (wasNavOn && !navOn) {
+                // 总开关刚关掉：清掉手势中的临时状态，撤销已经排队的侧边栏任务
+                sWasActive = false;
+                sPredictive = false;
+                sSidebarOpen = false;
+                sAnim = 0f;
+                sAnimAt = 0L;
+                sGeoView = null;
+                cancelSidebarTimer();
+                // 还原我们给图标画笔加过的染色，避免原版箭头带着残留滤镜
+                try {
+                    Paint ip = (Paint) XposedHelpers.getObjectField(v, "iconPaint");
+                    if (ip != null) ip.setColorFilter(null);
+                    sFilter = null;
+                } catch (Throwable ignored) {
+                }
+                XposedBridge.log(TAG + ": 总开关已关闭，恢复系统原版返回样式");
+            }
+            if (!navOn) {
+                // 总开关关闭：所有子项回落到原厂默认值，且不再读取用户子项；
+                // onDraw 直接放行系统的原版贝塞尔形状与箭头，本页所有选项都不生效。
+                sScale = 1f;
+                sWidthRatio = PILL_W;
+                sInsetDp = INSET_DP;
+                sAnimMs = ANIM_MS;
+                sFadeDp = FADE_DP;
+                sBlurPx = BLUR_MIN;
+                sInvert = 1f;
+                sAlpha = 1f;
+                sPillH = PILL_H;
+                sSidebarOn = false;
+                sSidebarHoldMs = SIDEBAR_HOLD_MS;
+                return;
+            }
+            // 总开关开启：子项样式只在总开关开启时读取并生效
             sScale = clamp(android.provider.Settings.Global.getFloat(cr, KEY_SCALE, 1f), 0.3f, 6f);
             sWidthRatio = clamp(android.provider.Settings.Global.getFloat(cr, KEY_WIDTH, PILL_W),
                     0.25f, 1.4f);
@@ -300,29 +351,9 @@ public final class BackStyleHook {
                     0f, 600f);
             sFadeDp = clamp(android.provider.Settings.Global.getFloat(cr, KEY_FADE, FADE_DP),
                     2f, 200f);
-            boolean wasBlurOn = sBlurOn;
-            sBlurOn = android.provider.Settings.Global.getFloat(cr, KEY_BLUR_ON, 0f) > 0.5f;
             // 老版本把开关写在这个键里（0/1），会被 clamp 到 30，行为正确
             sBlurPx = clamp(android.provider.Settings.Global.getFloat(cr, KEY_BLUR, BLUR_MIN),
                     BLUR_MIN, BLUR_MAX);
-            // 总开关：关掉时全部回落默认值，等于本页所有选项不生效
-            if (android.provider.Settings.Global.getFloat(cr, KEY_NAV_ON, 0f) <= 0.5f) {
-                sScale = 1f;
-                sWidthRatio = PILL_W;
-                sInsetDp = INSET_DP;
-                sAnimMs = ANIM_MS;
-                sFadeDp = FADE_DP;
-                sBlurOn = false;
-                sInvert = 1f;
-                sSidebarOn = false;
-            }
-            // 模糊/总开关刚被关掉：立即作废代号并释放静态截屏，不等空闲超时。
-            // 重新打开时清掉上一次失败的退避，第一帧就能重新截。
-            if (wasBlurOn && !sBlurOn) {
-                evictShot("已关闭背景模糊");
-            } else if (!wasBlurOn && sBlurOn) {
-                resetShotBackoff();
-            }
             sInvert = clamp(android.provider.Settings.Global.getFloat(cr, KEY_INVERT, 1f), 0f, 1f);
             sSidebarOn = android.provider.Settings.Global.getFloat(cr, KEY_SIDEBAR, 0f) > 0.5f;
             float holdMs = android.provider.Settings.Global.getFloat(cr, KEY_SIDEBAR_MS, -1f);
@@ -468,6 +499,9 @@ public final class BackStyleHook {
                         XposedBridge.log(TAG + ": onDraw 首次回调 — 视图 " + v.getWidth()
                                 + "x" + v.getHeight() + ", 可见 " + v.getVisibility());
                     }
+                    // 先刷新总开关：关闭时不压系统形状、不画胶囊，完全走原版 onDraw
+                    refreshConfig(v);
+                    if (!sNavOn) return;
                     try {
                         suppressBlob(v);
                     } catch (Throwable t) {
@@ -817,6 +851,7 @@ public final class BackStyleHook {
      * 挂在上面的 hook 永远不回调。反射调用不受内联影响，拿到的是同一个 Path 对象。
      */
     private static void suppressBlob(View v) {
+        if (!sNavOn) return;           // 总开关关闭：原版贝塞尔形状保持不动
         if (!canDrawPill(v)) return;   // 图标还没准备好就先不动系统的东西
 
         Object calc = XposedHelpers.callMethod(v, "getBezierCalculator");
@@ -851,6 +886,7 @@ public final class BackStyleHook {
 
     private static void drawPill(View v, Canvas canvas) {
         refreshConfig(v);
+        if (!sNavOn) return;   // 总开关关闭：不画自定义胶囊
 
         // 视图已卸载 / 所在窗口不可见：不再绘制，也不该再把截屏留在静态缓存里
         try {
@@ -1430,7 +1466,7 @@ public final class BackStyleHook {
     }
 
     private static void armSidebarTimer() {
-        if (!sSidebarOn) return;
+        if (!sNavOn || !sSidebarOn) return;
         // 0ms 是"不呼出"：否则每次起手都会立刻弹出侧边栏
         if (sSidebarHoldMs <= 0L) return;
         cancelSidebarTimer();
@@ -1438,6 +1474,7 @@ public final class BackStyleHook {
             @Override
             public void run() {
                 sSidebarTask = null;
+                if (!sNavOn || !sSidebarOn) return;   // 等待期间总开关/侧边栏被关掉
                 if (!holdStillActive()) return;   // 中途松手了，作废
                 showSidebar();
             }
@@ -1451,6 +1488,7 @@ public final class BackStyleHook {
      * 触摸 hook 挂不上时退回"最近 400ms 内还有形状帧"的粗略判断。
      */
     private static boolean holdStillActive() {
+        if (!sNavOn || !sSidebarOn) return false;
         if (!sWasActive) return false;
         if (sTouchHooked) return sTouchDown;
         long now = android.os.SystemClock.uptimeMillis();
@@ -1475,6 +1513,7 @@ public final class BackStyleHook {
      * / strokeColor / strokeWidth / velocityX / showState / gestureIconDismissTime）。
      */
     private static void showSidebar() {
+        if (!sNavOn || !sSidebarOn) return;
         View v = sGeoView;
         if (v == null) return;
         try {
@@ -1618,6 +1657,7 @@ public final class BackStyleHook {
     };
 
     private static void callShowSideBar() {
+        if (!sNavOn || !sSidebarOn) return;
         Object h = sSidebarHandler;
         Rect rect = sPendingRect;
         if (h == null || rect == null) return;
@@ -1831,6 +1871,8 @@ public final class BackStyleHook {
 
     private static final Object LOCK = new Object();
     private static boolean resolved;
+    private static boolean sAospOrigSaved;
+    private static float sAospOrigH = -1f, sAospOrigEdge = -1f, sAospOrigFar = -1f;
     private static Object holder;
     private static Field fWidth, fHeight, fEdge, fFar;
     private static boolean loggedFirstDraw;
@@ -1862,6 +1904,8 @@ public final class BackStyleHook {
     }
 
     private static void applyAosp(Object panel) {
+        View v = (View) panel;
+        refreshConfig(v);
         if (!resolved) {
             synchronized (LOCK) {
                 if (!resolved) {
@@ -1872,7 +1916,20 @@ public final class BackStyleHook {
         }
         if (holder == null || fWidth == null || fHeight == null) return;
 
-        View v = (View) panel;
+        // 第一次接管前记下原厂高度/圆角；总开关关闭时逐帧恢复，避免停留在上次改过的值
+        if (!sAospOrigSaved) {
+            sAospOrigH = read(fHeight);
+            sAospOrigEdge = read(fEdge);
+            sAospOrigFar = read(fFar);
+            sAospOrigSaved = true;
+        }
+        if (!sNavOn) {
+            if (sAospOrigH > 0f) write(fHeight, sAospOrigH);
+            if (fEdge != null && sAospOrigEdge > 0f) write(fEdge, sAospOrigEdge);
+            if (fFar != null && sAospOrigFar > 0f) write(fFar, sAospOrigFar);
+            return;
+        }
+
         float density = v.getResources().getDisplayMetrics().density;
         float height = HEIGHT_DP * density;
         int viewHeight = v.getHeight();

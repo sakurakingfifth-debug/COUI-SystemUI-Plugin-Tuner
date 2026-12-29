@@ -593,6 +593,7 @@ internal fun NavSection() {
                 title = stringResource(R.string.lbl_blur_on),
                 subtitle = stringResource(R.string.desc_blur_on),
                 checked = blurToggle.checked,
+                enabled = masterToggle.checked,
                 onChange = { want ->
                     val token = blurToggle.request(want)
                     Prefs.putGlobalFloatAsync(ctx, K_BLUR_ON, if (want) 1f else 0f) { r ->
@@ -626,6 +627,7 @@ internal fun NavSection() {
                 title = stringResource(R.string.lbl_sidebar),
                 subtitle = stringResource(R.string.desc_sidebar),
                 checked = sidebarToggle.checked,
+                enabled = masterToggle.checked,
                 onChange = { want ->
                     val token = sidebarToggle.request(want)
                     Prefs.putGlobalFloatAsync(ctx, K_SIDEBAR, if (want) 1f else 0f) { r ->
