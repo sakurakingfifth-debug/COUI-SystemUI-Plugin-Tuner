@@ -77,7 +77,8 @@ public final class Remote {
             // 首次启动 + 每次版本号变化都打一行，方便判断「app 存进去了没」
             if (!logged || ver != oldVer) {
                 logged = true;
-                XposedBridge.log("[FCT] prefs op=" + INSTANCE.opacity
+                XposedBridge.log("[FCT] prefs enabled=" + INSTANCE.enabled
+                        + " op=" + INSTANCE.opacity
                         + " blur=" + INSTANCE.blurScale
                         + " color=" + Integer.toHexString(INSTANCE.color)
                         + " cardBg=" + INSTANCE.cardBg

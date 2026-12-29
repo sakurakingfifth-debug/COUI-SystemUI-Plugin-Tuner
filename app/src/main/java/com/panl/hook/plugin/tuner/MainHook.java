@@ -400,10 +400,15 @@ public class MainHook implements IXposedHookLoadPackage {
                     "card_background_gradient_middle_color",
                     "card_background_gradient_top_color",
                     "card_background_gradient_bottom_color",
+                    "card_background_gradient_middle_color_c3",
+                    "card_background_gradient_top_color_c3",
+                    "card_background_gradient_bottom_color_c3",
                     "card_background_blend_color",
+                    "card_background_blend_color_old",
                     "card_background_mix_color",
                     "card_background_color_above_blur",
                     "card_background_color_no_blur",
+                    "card_background_color_no_blur_C3",
                     "notification_card_low_gaussian_mixed_color_top_layer",
                     "notification_card_low_gaussian_mixed_color_bottom_layer",
             };
@@ -445,6 +450,8 @@ public class MainHook implements IXposedHookLoadPackage {
                     }
                     int a = Math.round(android.graphics.Color.alpha(c) * f);
                     p.setResult((clampAlpha(a) << 24) | (c & 0xFFFFFF));
+                    dlog("grad", (capsule ? "capsule" : "card") + " " + Integer.toHexString(id)
+                            + " a=" + android.graphics.Color.alpha(c) + "->" + a + " f=" + f);
                 }
             };
             int n = 0;
@@ -459,7 +466,8 @@ public class MainHook implements IXposedHookLoadPackage {
                 }
             }
 
-            // 有些控件拿的是 ColorStateList，单独处理一层
+            // 有些控件拿的是 ColorStateList（XML/主题色走的是这条，不会经过 getColor）：
+            // 胶囊颜色按透明度缩放、展开卡片底色按 cardBg 缩放，逐颜色保留各自的原始 alpha 比例。
             XC_MethodHook csl = new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam p) {
@@ -467,14 +475,9 @@ public class MainHook implements IXposedHookLoadPackage {
                         return;
                     }
                     int id = (Integer) p.args[0];
-                    boolean isCapsule = false;
-                    for (int v : capsuleIds) {
-                        if (v != 0 && v == id) {
-                            isCapsule = true;
-                            break;
-                        }
-                    }
-                    if (!isCapsule) {
+                    boolean isCapsule = contains(capsuleIds, id);
+                    boolean isCard = !isCapsule && contains(cardIds, id);
+                    if (!isCapsule && !isCard) {
                         return;
                     }
                     Object out = p.getResult();
@@ -482,11 +485,16 @@ public class MainHook implements IXposedHookLoadPackage {
                         return;
                     }
                     Remote r = Remote.get();
-                    if (!r.enabled || r.opacity >= 0.999f) {
+                    if (!r.enabled) {
                         return;
                     }
-                    p.setResult(((android.content.res.ColorStateList) out)
-                            .withAlpha(Math.round(255 * r.opacity)));
+                    float f = isCapsule ? r.opacity : r.cardBg;
+                    if (f >= 0.999f) {
+                        return;
+                    }
+                    p.setResult(scaleColorStateList((android.content.res.ColorStateList) out, f));
+                    dlog("grad", (isCapsule ? "capsule" : "card") + "-csl " + Integer.toHexString(id)
+                            + " f=" + f);
                 }
             };
             for (Method m : Resources.class.getDeclaredMethods()) {
@@ -506,20 +514,59 @@ public class MainHook implements IXposedHookLoadPackage {
         }
     }
 
-    /** 同名资源在 SystemUI.apk 与插件 APK 里 id 不同：优先用 SystemUI 的（绘制代码在它里面）。 */
+    /**
+     * 同名资源在 SystemUI.apk 与插件 APK 里 id 不同，而且两边的表里经常同时存在同名颜色：
+     * 绘制代码在 SystemUI 进程里可能读 SystemUI 自己的 id，也可能通过插件 Resources 读插件 id。
+     * 这里把两边的 id 都收进来（之前只在 SystemUI 找不到时才用插件 id，会漏掉插件侧那一份，
+     * 在 ColorOS 17.0.1 等资源表有差异的机型上表现为颜色/底色修改不生效）。
+     */
     private static int[] mergeIds(Resources sys, Resources plugin, String[] names) {
         java.util.LinkedHashSet<Integer> out = new java.util.LinkedHashSet<>();
         for (String name : names) {
-            int id = (sys == null) ? 0 : sys.getIdentifier(name, "color", "com.android.systemui");
-            if (id == 0 && plugin != null) {
-                id = plugin.getIdentifier(name, "color", "com.oplus.systemui.plugins");
-            }
-            if (id != 0) out.add(id);
+            int sid = (sys == null) ? 0 : sys.getIdentifier(name, "color", "com.android.systemui");
+            if (sid != 0) out.add(sid);
+            int pid = (plugin == null) ? 0 : plugin.getIdentifier(name, "color", "com.oplus.systemui.plugins");
+            if (pid != 0) out.add(pid);
         }
         int[] ids = new int[out.size()];
         int i = 0;
         for (int v : out) ids[i++] = v;
         return ids;
+    }
+
+    /** 按倍率缩放 ColorStateList 里每个颜色的 alpha，保留各状态原有 alpha 比例。 */
+    private static android.content.res.ColorStateList scaleColorStateList(
+            android.content.res.ColorStateList src, float f) {
+        try {
+            // getColors/getStates/构造器在 SDK 桩里不可见，走反射；失败则退回 withAlpha
+            int[] colors = null;
+            int[][] states = null;
+            try {
+                colors = (int[]) android.content.res.ColorStateList.class
+                        .getMethod("getColors").invoke(src);
+                states = (int[][]) android.content.res.ColorStateList.class
+                        .getMethod("getStates").invoke(src);
+            } catch (Throwable ignored) {
+            }
+            if (colors == null || states == null) {
+                return src.withAlpha(Math.round(255 * f));
+            }
+            int[] out = new int[colors.length];
+            for (int i = 0; i < colors.length; i++) {
+                int c = colors[i];
+                int a = Math.round(android.graphics.Color.alpha(c) * f);
+                out[i] = (clampAlpha(a) << 24) | (c & 0xFFFFFF);
+            }
+            java.lang.reflect.Constructor<android.content.res.ColorStateList> ctor =
+                    android.content.res.ColorStateList.class.getConstructor(int[][].class, int[].class);
+            return ctor.newInstance(states, out);
+        } catch (Throwable t) {
+            try {
+                return src.withAlpha(Math.round(255 * f));
+            } catch (Throwable ignored) {
+                return src;
+            }
+        }
     }
 
     private static boolean contains(int[] ids, int id) {
@@ -1185,9 +1232,13 @@ public class MainHook implements IXposedHookLoadPackage {
         return ok;
     }
 
-    /** 原厂状态：不染色 + 不透明度 100%，此时模块不该动任何东西。 */
+    /**
+     * 原厂状态：不染色 + 不透明度 100% + 展开卡片底色 100%，此时模块不该动任何东西。
+     * 之前漏判了 cardBg：只调「展开卡片底色」时会被当成原厂状态，胶囊/卡片相关的
+     * scrim、混色、实时重建等 hook 全部提前 return，表现就是滑杆不生效。
+     */
     private static boolean isStock(Remote r) {
-        return r.color == 0 && r.opacity >= 0.999f;
+        return r.color == 0 && r.opacity >= 0.999f && r.cardBg >= 0.999f;
     }
 
     private static boolean fromCardHandler() {
