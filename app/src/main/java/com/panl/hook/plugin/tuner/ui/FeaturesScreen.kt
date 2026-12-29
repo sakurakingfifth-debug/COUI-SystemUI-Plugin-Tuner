@@ -165,7 +165,7 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
             Entry("gallery", ctx.getString(R.string.lbl_pop_gallery), "gallery album export"),
             Entry("haptic", ctx.getString(R.string.entry_haptic), "vibration haptic motor 振感 振动 强度"),
             Entry("legacy", ctx.getString(R.string.entry_oldchip), "oldchip legacy performance blur 旧芯片 专场 模糊 性能"),
-            Entry("feature", ctx.getString(R.string.entry_feature_completion), "feature aod texture 特性补全 全景 息屏 灵感 质感 视效 模糊"),
+            Entry("feature", ctx.getString(R.string.entry_feature_completion), "feature aod texture 特性补全 全景 息屏 灵感 质感 视效 模糊 暗色 白名单 dark whitelist"),
             Entry("system_trim", ctx.getString(R.string.entry_system_software_trim), "system app trim clean 系统软件精简 精简 系统应用 软件商店"),
             Entry("market_clean", ctx.getString(R.string.entry_software_store), "market store software 软件商店 推荐 广告 探索"),
             Entry("legacy", ctx.getString(R.string.lbl_oldchip_notification_blur_off), "blur notification oldchip 旧芯片 通知界面 模糊"),
@@ -1120,6 +1120,7 @@ internal fun scopeAppLabel(pkg: String): String = when (pkg) {
     "com.heytap.market" -> "软件商店"
     "com.heytap.mydevices" -> "设备空间"
     "com.heytap.health.international" -> "健康（OHealth）"
+    "com.android.settings" -> "设置"
     else -> pkg
 }
 

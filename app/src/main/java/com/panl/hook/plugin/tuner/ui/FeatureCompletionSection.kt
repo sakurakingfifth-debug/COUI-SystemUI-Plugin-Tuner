@@ -24,6 +24,7 @@ import com.panl.hook.plugin.tuner.Const
 import com.panl.hook.plugin.tuner.Prefs
 import com.panl.hook.plugin.tuner.R
 import com.panl.hook.plugin.tuner.WatchRecoveryScript
+import com.panl.hook.plugin.tuner.feature.DarkModeWhitelistHook
 import com.panl.hook.plugin.tuner.feature.FeatureProperties
 import com.panl.pui.PuiGroup
 import com.panl.pui.PuiButton
@@ -38,6 +39,7 @@ internal fun FeatureCompletionSection() {
     val appCtx = ctx.applicationContext
     val aod = remember { PrefToggleState(Prefs.getInt(ctx, "fct_feature_aod", 0) != 0) }
     val texture = remember { PrefToggleState(Prefs.getInt(ctx, "fct_feature_texture", 0) != 0) }
+    val darkWhitelist = remember { PrefToggleState(Prefs.getInt(ctx, DarkModeWhitelistHook.K_ON, 0) != 0) }
     val volume = remember { PrefToggleState(Prefs.getInt(ctx, FeatureProperties.K_VOLUME, 0) != 0) }
     val animOn = remember { PrefToggleState(Prefs.getInt(ctx, FeatureProperties.K_ANIM_ON, 0) != 0) }
     var animLevel by remember {
@@ -77,6 +79,20 @@ internal fun FeatureCompletionSection() {
                     val token = texture.request(want)
                     Prefs.putGlobalAsync(ctx, "fct_feature_texture", if (want) 1 else 0) { r ->
                         if (texture.settle(token, want, r)) showSaveFailure(appCtx, r)
+                    }
+                },
+                showDivider = true
+            )
+            PuiSwitchRow(
+                icon = null,
+                vector = ImageVector.vectorResource(R.drawable.ic_feature_award),
+                title = stringResource(R.string.lbl_feature_dark_whitelist),
+                subtitle = stringResource(R.string.sub_feature_dark_whitelist),
+                checked = darkWhitelist.checked,
+                onChange = { want ->
+                    val token = darkWhitelist.request(want)
+                    Prefs.putGlobalAsync(ctx, DarkModeWhitelistHook.K_ON, if (want) 1 else 0) { r ->
+                        if (darkWhitelist.settle(token, want, r)) showSaveFailure(appCtx, r)
                     }
                 },
                 showDivider = false

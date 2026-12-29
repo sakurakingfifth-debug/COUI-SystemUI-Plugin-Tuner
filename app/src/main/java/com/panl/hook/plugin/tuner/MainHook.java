@@ -86,6 +86,11 @@ public class MainHook implements IXposedHookLoadPackage {
             com.panl.hook.plugin.tuner.feature.FeatureRestore.hookUxDesign(lp.classLoader);
             return;
         }
+        // 特性补全：解除三方应用暗色白名单（设置进程负责列表展示与写入 open_app/click_app）。
+        if ("com.android.settings".equals(lp.packageName)) {
+            com.panl.hook.plugin.tuner.feature.DarkModeWhitelistHook.installSettings(lp.classLoader);
+            return;
+        }
         if ("com.heytap.market".equals(lp.packageName)) {
             com.panl.hook.plugin.tuner.feature.MarketHooks.install(lp.classLoader);
             return;
@@ -127,6 +132,11 @@ public class MainHook implements IXposedHookLoadPackage {
                 com.panl.hook.plugin.tuner.haptic.HapticHooks.install(lp.classLoader);
             } catch (Throwable t) {
                 de.robv.android.xposed.XposedBridge.log("MainHook: HapticHooks install failed — " + t);
+            }
+            try {
+                com.panl.hook.plugin.tuner.feature.DarkModeWhitelistHook.installSystemServer(lp.classLoader);
+            } catch (Throwable t) {
+                de.robv.android.xposed.XposedBridge.log("MainHook: DarkModeWhitelistHook install failed — " + t);
             }
             return;
         }

@@ -226,6 +226,8 @@
     <string name="sub_feature_aod">恢复全景、灵感息屏与全天显示</string>
     <string name="lbl_feature_texture">质感视效</string>
     <string name="sub_feature_texture">恢复完整材质动画效果</string>
+    <string name="lbl_feature_dark_whitelist">解除暗色模式白名单</string>
+    <string name="sub_feature_dark_whitelist">解除「三方应用暗色（体验版）」白名单，所有应用均可添加</string>
     <string name="lbl_feature_volume_blur">音量条模糊</string>
     <string name="lbl_feature_anim_custom">自定义系统动画等级</string>
     <string name="sub_feature_anim_custom">调整动画等级：1最高，4最低</string>
