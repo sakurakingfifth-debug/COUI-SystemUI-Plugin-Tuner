@@ -1,22 +1,30 @@
 package com.panl.hook.plugin.tuner.feature;
 
+import android.content.ContentProvider;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.provider.Settings;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -65,6 +73,17 @@ public final class DarkModeWhitelistHook {
     private static volatile long sLastLogAt;
     private static volatile String sLastLogMsg;
     private static volatile int sApplied;
+
+    // OplusSettingsProvider 补全清单（不依赖设置作用域）
+    private static final String MANAGED_REL = "/darkmode/sys_dark_mode_third_app_managed.xml";
+    private static final Pattern P_TAG = Pattern.compile("<p\\b[^>]*>");
+    private static final Pattern A_ATTR = Pattern.compile("\\battr=\"([^\"]+)\"");
+    private static final Pattern A_CUR = Pattern.compile("\\bcurType=\"([^\"]+)\"");
+    private static final Pattern A_OLD = Pattern.compile("\\boldType=\"([^\"]+)\"");
+    private static volatile String sManagedCache;
+    private static volatile String sManagedCacheKey;
+    private static volatile long sManagedCacheAt = -100000L;
+    private static volatile int sProviderHits;
 
     private static void log(String s) {
         try { XposedBridge.log(TAG + s); } catch (Throwable ignored) {}
@@ -285,10 +304,132 @@ public final class DarkModeWhitelistHook {
             });
             n++;
 
-            log("server hooks installed " + n + "/5");
+            // 6) 设置进程不在 LSPosed 作用域时的兜底：OplusSettingsProvider 运行在 system_server，
+            //    Settings 通过 content://OplusSettings/darkmode/sys_dark_mode_third_app_managed.xml
+            //    读取白名单。开启开关后给设置进程返回「补全后的 XML」，未 hook 设置进程也能列出所有应用。
+            try {
+                Class<?> prov = XposedHelpers.findClass("com.android.server.oplus.OplusSettingsProvider", cl);
+                XposedBridge.hookAllMethods(prov, "openFile", new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        try {
+                            if (!enabled()) return;
+                            if (p.args == null || p.args.length < 2) return;
+                            if (!(p.args[0] instanceof Uri) || !(p.args[1] instanceof String)) return;
+                            Uri uri = (Uri) p.args[0];
+                            String mode = (String) p.args[1];
+                            if (mode == null || mode.indexOf('r') < 0 || mode.indexOf('w') >= 0) return;
+                            String path = uri.getPath();
+                            if (path == null || !path.endsWith(MANAGED_REL)) return;
+                            Context ctx = null;
+                            try {
+                                if (p.thisObject instanceof ContentProvider) {
+                                    ctx = ((ContentProvider) p.thisObject).getContext();
+                                }
+                            } catch (Throwable ignored) {}
+                            if (ctx == null) return;
+                            ParcelFileDescriptor fd = buildManagedXmlFd(ctx, uri, path);
+                            if (fd != null) p.setResult(fd);
+                        } catch (Throwable t) {
+                            logLimited("openFile hook failed: " + t);
+                        }
+                    }
+                });
+                n++;
+            } catch (Throwable t) {
+                logLimited("provider hook skipped: " + t);
+            }
+
+            log("server hooks installed " + n + "/6");
         } catch (Throwable t) {
             log("server hooks skipped: " + t);
         }
+    }
+
+    /**
+     * 读取 /data/oplus/os[/userId]/darkmode/sys_dark_mode_third_app_managed.xml，追加所有带桌面入口的
+     * 应用（以及原 XML 中被 curType/oldType=1 隐藏的同名覆盖条目），写入 system_server 可读的临时文件，
+     * 返回只读 ParcelFileDescriptor 交给设置进程解析。
+     */
+    private static ParcelFileDescriptor buildManagedXmlFd(Context ctx, Uri uri, String path) throws Exception {
+        int userId = 0;
+        try {
+            String uidStr = uri.getQueryParameter("ParamsUserId");
+            if (uidStr != null) userId = Integer.parseInt(uidStr.trim());
+        } catch (Throwable ignored) {}
+        String base = "/data/oplus/os" + (userId > 0 ? "/" + userId : "");
+        File orig = new File(base + path);
+        if (!orig.isFile()) return null;
+
+        long now = android.os.SystemClock.elapsedRealtime();
+        String key = userId + ":" + orig.lastModified() + ":" + orig.length();
+        String xml = sManagedCache;
+        if (xml == null || !key.equals(sManagedCacheKey) || now - sManagedCacheAt > 2000L) {
+            String original = new String(Files.readAllBytes(orig.toPath()), "UTF-8");
+            xml = augmentManagedXml(ctx, original);
+            sManagedCache = xml;
+            sManagedCacheKey = key;
+            sManagedCacheAt = now;
+        }
+
+        File dir = new File("/data/system");
+        File out = new File(dir, "fct_dark_managed_" + userId + ".xml");
+        File tmp = new File(dir, "fct_dark_managed_" + userId + ".xml.tmp");
+        synchronized (DarkModeWhitelistHook.class) {
+            FileOutputStream fos = new FileOutputStream(tmp);
+            try {
+                fos.write(xml.getBytes("UTF-8"));
+                fos.flush();
+            } finally {
+                try { fos.close(); } catch (Throwable ignored) {}
+            }
+            if (out.exists()) out.delete();
+            if (!tmp.renameTo(out)) {
+                FileOutputStream fos2 = new FileOutputStream(out);
+                try { fos2.write(xml.getBytes("UTF-8")); } finally {
+                    try { fos2.close(); } catch (Throwable ignored) {}
+                }
+                tmp.delete();
+            }
+            ParcelFileDescriptor pfd = ParcelFileDescriptor.open(out, ParcelFileDescriptor.MODE_READ_ONLY);
+            int hits = sProviderHits + 1;
+            sProviderHits = hits;
+            if (hits == 1 || hits % 20 == 0) {
+                log("provider serving augmented dark list #" + hits + " user=" + userId);
+            }
+            return pfd;
+        }
+    }
+
+    /** 原清单 + 缺失/被隐藏的桌面应用条目；正常白名单条目（含推荐标记）原样保留。 */
+    private static String augmentManagedXml(Context ctx, String original) {
+        if (original == null) return "";
+        Set<String> healthy = new HashSet<>();
+        Matcher m = P_TAG.matcher(original);
+        while (m.find()) {
+            String tag = m.group();
+            Matcher a = A_ATTR.matcher(tag);
+            if (!a.find()) continue;
+            String pkg = a.group(1);
+            boolean hidden = false;
+            Matcher c = A_CUR.matcher(tag);
+            if (c.find() && "1".equals(c.group(1).trim())) hidden = true;
+            Matcher o = A_OLD.matcher(tag);
+            if (o.find() && "1".equals(o.group(1).trim())) hidden = true;
+            if (!hidden) healthy.add(pkg);
+        }
+        StringBuilder add = new StringBuilder();
+        int n = 0;
+        for (String pkg : launchablePackages(ctx)) {
+            if (pkg == null || pkg.isEmpty() || healthy.contains(pkg)) continue;
+            add.append("\t<p attr=\"").append(pkg).append("\"/>\n");
+            n++;
+        }
+        if (n == 0) return original;
+        int idx = original.lastIndexOf("</filter-conf>");
+        String inject = add.toString();
+        if (idx >= 0) return original.substring(0, idx) + inject + original.substring(idx);
+        return original + "\n" + inject;
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
