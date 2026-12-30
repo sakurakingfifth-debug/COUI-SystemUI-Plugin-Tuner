@@ -397,7 +397,7 @@ public final class LauncherAppTiltAnim {
         return false;
     }
 
-    private static Method sSet4x4, sSetMatrix2d;
+    private static Method sSet4x4, sSetMatrix2d, sSetCornerRadius;
     private static boolean sSet4x4Tried;
 
     private static void resolveTxMethods() {
@@ -411,9 +411,18 @@ public final class LauncherAppTiltAnim {
                     && m.getParameterTypes()[0] == SurfaceControl.class) {
                 m.setAccessible(true);
                 sSetMatrix2d = m;
+            } else if (m.getName().equals("setCornerRadius") && m.getParameterCount() == 2
+                    && m.getParameterTypes()[0] == SurfaceControl.class && m.getParameterTypes()[1] == float.class) {
+                m.setAccessible(true);
+                sSetCornerRadius = m;
             }
         }
-        log("4x4=" + (sSet4x4 != null) + " matrix2d=" + (sSetMatrix2d != null));
+        log("4x4=" + (sSet4x4 != null) + " matrix2d=" + (sSetMatrix2d != null) + " corner=" + (sSetCornerRadius != null));
+    }
+
+    private static void setCornerRadiusLegacy(SurfaceControl.Transaction txn, SurfaceControl sc, float r) throws Exception {
+        resolveTxMethods();
+        if (sSetCornerRadius != null) sSetCornerRadius.invoke(txn, sc, r);
     }
 
     private static void setTransformMatrix4x4(SurfaceControl.Transaction txn, SurfaceControl sc, float[] m16)
@@ -427,9 +436,17 @@ public final class LauncherAppTiltAnim {
         if (sSetMatrix2d != null) sSetMatrix2d.invoke(txn, sc, 1f, 0f, 0f, 1f);
     }
 
-    /** oma.f(radius, weight, version)：4x4 路径下原厂 2D scale 归零，圆角按卡片 scale 同比例缩放以贴合屏幕观感。 */
-    private static boolean hookOmaRadius(ClassLoader cl) throws Exception {
+    /**
+     * 圆角：原厂 oma.f 走 setSmoothCornerRadius(setCornerRadiusExt) 超椭圆圆角，和 4x4 透视叠加时
+     * 圆角蒙版与透视后的卡片错位，底角会出现「台阶/切割」；改用普通 setCornerRadius 圆形圆角，
+     * 4x4 透视下轮廓干净无缝。半径仍按卡片 scale 同比例缩放以贴合屏幕观感。
+     */
+    private static boolean hookOmaRadius(final ClassLoader cl) throws Exception {
         final Class<?> c = load(cl, "oma");
+        final Class<?> pmaC = load(cl, "pma");
+        final Field fSc = field(c, "a");
+        final Field fPma = field(c, "b");
+        final Field fTxn = field(pmaC, "a");
         for (final Method m : c.getDeclaredMethods()) {
             if (!m.getName().equals("f") || m.getParameterCount() != 3) continue;
             if (m.getParameterTypes()[0] != float.class) continue;
@@ -438,8 +455,17 @@ public final class LauncherAppTiltAnim {
                     try {
                         Spec s = TL.get();
                         if (s == null || s.scale <= 0f) return;
-                        float radius = (Float) p.args[0];
-                        p.args[0] = radius * Math.min(1f, s.scale);
+                        float radius = ((Float) p.args[0]) * Math.min(1f, s.scale);
+                        resolveTxMethods();
+                        if (sSetCornerRadius == null) {
+                            p.args[0] = radius;
+                            return;
+                        }
+                        p.setResult(null);
+                        SurfaceControl sc = (SurfaceControl) fSc.get(p.thisObject);
+                        Object pma = fPma.get(p.thisObject);
+                        SurfaceControl.Transaction txn = (SurfaceControl.Transaction) fTxn.get(pma);
+                        setCornerRadiusLegacy(txn, sc, radius);
                     } catch (Throwable t) {
                         err("oma.f", t);
                     }
