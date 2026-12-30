@@ -38,13 +38,13 @@ public final class LauncherAppTiltAnim {
     private static volatile int sScreenW;
     /** 桌面开/关 App 动画进行中的时间窗（含原厂 0.9 缩放尾段与 FIV 浮层生命周期） */
     private static volatile long sAnimActiveUntil;
-    /** 打开动画期间需要隐藏的异步图标图层（IconSurface）及时间窗 */
-    private static volatile SurfaceControl sHideIconSc;
-    private static volatile long sHideIconUntil;
+    /** 打开动画期间临时压暗异步图标图层（IconSurface）的调用范围标记 */
+    private static final ThreadLocal<SurfaceControl> TL_HIDE_ICON = new ThreadLocal<>();
     private static final AtomicInteger sLogs = new AtomicInteger();
     private static final AtomicInteger sErrLogs = new AtomicInteger();
     private static final AtomicInteger sFivLogs = new AtomicInteger();
     private static final AtomicInteger sIconLogs = new AtomicInteger();
+    private static final AtomicInteger sFrameLogs = new AtomicInteger();
     private static boolean sInstalled;
     private static ClassLoader sCl;
     private static final ThreadLocal<Spec> TL = new ThreadLocal<>();
@@ -186,12 +186,17 @@ public final class LauncherAppTiltAnim {
 
     /**
      * 关闭打开动画的异步图标浮层（IconSurface，Dock/桌面图标走 OplusBubbleTextView 异步路径时，
-     * 除了 FIV 之外还会在任务卡片上方画一层放大的应用图标）。在 IconSurfaceSession.c 首次显示时
-     * 记下该图层的 SurfaceControl，并在动画时间窗内把它的 alpha 压成 0；关闭动画不受影响。
+     * 会在任务卡片上方额外画一层放大的应用图标）。只在打开动画自己的调用里把该图层 alpha 压成 0：
+     *  - IconSurfaceSession.c(..., isOpen=true, ...)：首次显示该图层；
+     *  - rp4.f(...)（IconLayerUpdater，字段 a=isOpenAnim）：打开动画逐帧更新。
+     * 用 ThreadLocal 限定在当次调用内生效，关闭动画复用同一 SurfaceControl 时不再受影响。
      */
     private static boolean hookIconSurface(ClassLoader cl) throws Exception {
         final Class<?> session = Class.forName("com.android.launcher3.anim.iconsurfacemanager.api.IconSurfaceSession", false, cl);
         final Class<?> omaC = load(cl, "oma");
+        final Class<?> rp4c = load(cl, "rp4");
+        final Class<?> n79c = load(cl, "n79");
+        final Field fOpen = field(rp4c, "a");
         boolean okC = false;
         for (final Method m : session.getDeclaredMethods()) {
             if (!m.getName().equals("c") || m.getParameterCount() != 8) continue;
@@ -204,15 +209,44 @@ public final class LauncherAppTiltAnim {
                         if (!isOn()) return;
                         Object sc = p.args[6];
                         if (!(sc instanceof SurfaceControl)) return;
-                        sHideIconSc = (SurfaceControl) sc;
-                        sHideIconUntil = android.os.SystemClock.uptimeMillis() + 1400L;
-                        if (sIconLogs.incrementAndGet() <= 4) log("hide async icon layer on open");
+                        TL_HIDE_ICON.set((SurfaceControl) sc);
+                        if (sIconLogs.incrementAndGet() <= 4) log("hide open icon layer (show)");
                     } catch (Throwable t) {
                         err("IconSurfaceSession.c", t);
                     }
                 }
+
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    TL_HIDE_ICON.remove();
+                }
             });
             okC = true;
+            break;
+        }
+        boolean okUpd = false;
+        for (final Method m : rp4c.getDeclaredMethods()) {
+            if (!m.getName().equals("f") || m.getParameterCount() != 8) continue;
+            if (m.getParameterTypes()[0] != n79c) continue;
+            if (m.getParameterTypes()[3] != SurfaceControl.class) continue;
+            XposedBridge.hookMethod(m, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        if (!isOn()) return;
+                        if (!fOpen.getBoolean(p.thisObject)) return;
+                        Object sc = p.args[3];
+                        if (!(sc instanceof SurfaceControl)) return;
+                        TL_HIDE_ICON.set((SurfaceControl) sc);
+                        if (sFrameLogs.incrementAndGet() <= 3) log("hide open icon layer (frame)");
+                    } catch (Throwable t) {
+                        err("rp4.f", t);
+                    }
+                }
+
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    TL_HIDE_ICON.remove();
+                }
+            });
+            okUpd = true;
             break;
         }
         boolean okB = false;
@@ -222,17 +256,16 @@ public final class LauncherAppTiltAnim {
             XposedBridge.hookMethod(m, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam p) {
                     try {
-                        SurfaceControl hidden = sHideIconSc;
-                        if (hidden == null) return;
-                        if (android.os.SystemClock.uptimeMillis() > sHideIconUntil) return;
-                        if (fSc.get(p.thisObject) == hidden) p.args[0] = 0f;
+                        SurfaceControl hide = TL_HIDE_ICON.get();
+                        if (hide == null) return;
+                        if (fSc.get(p.thisObject) == hide) p.args[0] = 0f;
                     } catch (Throwable ignored) {}
                 }
             });
             okB = true;
             break;
         }
-        return okC && okB;
+        return okC && okUpd && okB;
     }
 
     private static Class<?> load(ClassLoader cl, String name) throws ClassNotFoundException {
