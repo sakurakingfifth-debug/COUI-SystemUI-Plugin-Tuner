@@ -31,6 +31,11 @@ public final class LauncherAppTiltAnim {
     private static final String[] TYPES = {
             "LAUNCH_FROM_HOME", "SWIPE_TO_HOME", "REMOTE_CLOSE_TO_HOME", "PREDICTIVE_BACK_TO_HOME"
     };
+    /**
+     * 倾斜收尾阈值：卡片 scale ≥ 此值后透视已连续回正到 0，同时恢复原厂超椭圆圆角
+     * （其 220 半径专为贴合屏幕圆角调校，普通圆形圆角在末段会露出屏幕圆角外的壁纸）。
+     */
+    private static final float TILT_END_SCALE = 0.98f;
 
     private static volatile Context sApp;
     private static volatile boolean sEnabled;
@@ -455,6 +460,7 @@ public final class LauncherAppTiltAnim {
                     try {
                         Spec s = TL.get();
                         if (s == null || s.scale <= 0f) return;
+                        if (s.scale >= TILT_END_SCALE) return; // 末段回正后走原厂超椭圆圆角，与屏幕圆角一致
                         float radius = ((Float) p.args[0]) * Math.min(1f, s.scale);
                         resolveTxMethods();
                         if (sSetCornerRadius == null) {
@@ -482,11 +488,13 @@ public final class LauncherAppTiltAnim {
         RectF card = new RectF(s.crop);
         stock.mapRect(card);
         if (card.width() < 8f || card.height() < 8f) return null;
-        float small = 1f - Math.min(1f, Math.max(0f, s.scale));
         // 原生启动 scale≈0.175、关闭末端 scale≈0.12：映射为 1→0 的倾斜强度。
-        // scale→1 时 tilt 连续归零（θ=0 时单应为单位矩阵，结果等于原厂矩阵）；
-        // 不能在这里按阈值直接截断透视：阈值处底部会瞬间外扩约 1.5%，收尾看起来像跳了一帧。
-        float tilt = Math.min(1.06f, small / 0.80f);
+        // 倾斜随 scale 连续减小到 TILT_END_SCALE 时正好归零（不是硬截断，不会出现底部瞬间外扩）；
+        // 之后完全回到原厂仿射矩阵（4x4 透视行为 0，单应矩阵退化为单位矩阵）。
+        float tilt = 0f;
+        if (s.scale < TILT_END_SCALE) {
+            tilt = Math.min(1.06f, (TILT_END_SCALE - s.scale) / (TILT_END_SCALE - 0.20f));
+        }
         int screenW = screenWidth();
         if (screenW <= 0) screenW = 1272;
         float side = (screenW * 0.5f - card.centerX()) / (screenW * 0.40f);
