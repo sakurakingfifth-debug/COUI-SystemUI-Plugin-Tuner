@@ -457,12 +457,10 @@ public final class LauncherAppTiltAnim {
         stock.mapRect(card);
         if (card.width() < 8f || card.height() < 8f) return null;
         float small = 1f - Math.min(1f, Math.max(0f, s.scale));
-        // 原生启动 scale≈0.175、关闭末端 scale≈0.12：映射为 1→0 的倾斜强度
+        // 原生启动 scale≈0.175、关闭末端 scale≈0.12：映射为 1→0 的倾斜强度。
+        // scale→1 时 tilt 连续归零（θ=0 时单应为单位矩阵，结果等于原厂矩阵）；
+        // 不能在这里按阈值直接截断透视：阈值处底部会瞬间外扩约 1.5%，收尾看起来像跳了一帧。
         float tilt = Math.min(1.06f, small / 0.80f);
-        if (tilt <= 0.025f) {
-            // 动画收尾（卡片已铺满）仍走同一 4x4 通道写入原厂矩阵（等价恒等），避免残留上一帧透视
-            return new Matrix(stock);
-        }
         int screenW = screenWidth();
         if (screenW <= 0) screenW = 1272;
         float side = (screenW * 0.5f - card.centerX()) / (screenW * 0.40f);
