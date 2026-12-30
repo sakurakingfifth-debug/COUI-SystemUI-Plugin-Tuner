@@ -1677,6 +1677,9 @@ internal fun DesktopSection() {
     val iconAlignToggle = remember {
         PrefToggleState(Prefs.getBool(ctx, Const.K_DESKTOP_ICON_ALIGN, false))
     }
+    val appAnimToggle = remember {
+        PrefToggleState(Prefs.getBool(ctx, Const.K_DESKTOP_APP_TILT, false))
+    }
     var num by remember { mutableIntStateOf(Prefs.getInt(ctx, "fct_desktop_num", 3)) }
 
     Column {
@@ -1723,6 +1726,20 @@ internal fun DesktopSection() {
                     val token = iconAlignToggle.request(want)
                     Prefs.putGlobalAsync(ctx, Const.K_DESKTOP_ICON_ALIGN, if (want) 1 else 0) { r ->
                         if (iconAlignToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                    }
+                },
+                showDivider = true
+            )
+            PuiSwitchRow(
+                icon = null,
+                vector = com.panl.pui.PuiThreeSquares,
+                title = stringResource(R.string.desktop_app_anim),
+                subtitle = stringResource(R.string.desktop_app_anim_sub),
+                checked = appAnimToggle.checked,
+                onChange = { want ->
+                    val token = appAnimToggle.request(want)
+                    Prefs.putGlobalAsync(ctx, Const.K_DESKTOP_APP_TILT, if (want) 1 else 0) { r ->
+                        if (appAnimToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
                     }
                 },
                 showDivider = false

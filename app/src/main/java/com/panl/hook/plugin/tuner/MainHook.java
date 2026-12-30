@@ -159,6 +159,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 com.panl.hook.plugin.tuner.launcher.LauncherStackHaptic.install(lp.classLoader);
                 com.panl.hook.plugin.tuner.launcher.LauncherIconAlignment.install(lp.classLoader);
                 com.panl.hook.plugin.tuner.legacy.LauncherDrawerBackgroundHook.install(lp.classLoader);
+                com.panl.hook.plugin.tuner.launcher.LauncherAppTiltAnim.install(lp.classLoader);
                 // 桌面设备卡片点击原先直接启动 eBadge；仅将桥接手表的详情跳转改道到原生面板。
                 com.panl.hook.plugin.tuner.wearable.DeviceSpaceWatchBridge.installLaunchRouting();
             } catch (Throwable t) {

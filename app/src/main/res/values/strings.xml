@@ -51,13 +51,15 @@
     <string name="sub_gallery_master">关闭后下面所有选项都会失效</string>
     <string name="lbl_gallery_sec">导出实况秒数</string>
     <string name="entry_desktop">系统桌面</string>
-    <string name="sub_entry_desktop">全景虚拟屏、多浮窗上限、图标对齐</string>
+    <string name="sub_entry_desktop">全景虚拟屏、多浮窗上限、图标对齐、3D 卡片动画</string>
     <string name="desktop_enable">启用全景虚拟屏</string>
     <string name="desktop_enable_sub">解锁三分屏与多浮窗限制，重启生效</string>
     <string name="desktop_windows">最大窗口数</string>
     <string name="desktop_reboot_hint">修改后需要重启手机（或重启 system_server）才会生效。</string>
     <string name="desktop_icon_align">有字桌面图标对齐</string>
     <string name="desktop_icon_align_sub">优化部分设备可能出现的大小图标不对齐的问题</string>
+    <string name="desktop_app_anim">3D 卡片应用动画</string>
+    <string name="desktop_app_anim_sub">打开/退出应用时卡片带透视倾斜并缩放回图标，开关即时生效</string>
     <string name="entry_gallery">相册</string>
     <string name="sub_entry_gallery">实况照片与详情页样式</string>
     <string name="entry_cc">控制中心</string>

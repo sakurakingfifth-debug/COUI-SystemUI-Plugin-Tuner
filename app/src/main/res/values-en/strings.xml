@@ -48,13 +48,15 @@
     <string name="sub_gallery_master">All options below are disabled when off</string>
     <string name="lbl_gallery_sec">Export live photo length</string>
     <string name="entry_desktop">Home screen</string>
-    <string name="sub_entry_desktop">Panorama windows, floating window limit, icon alignment</string>
+    <string name="sub_entry_desktop">Panorama windows, floating window limit, icon alignment, 3D card animation</string>
     <string name="desktop_enable">Enable panorama windows</string>
     <string name="desktop_enable_sub">Unlock three-way split screen and extra floating windows (takes effect after reboot)</string>
     <string name="desktop_windows">Maximum windows</string>
     <string name="desktop_reboot_hint">Takes effect after rebooting the phone (or restarting system_server).</string>
     <string name="desktop_icon_align">Align icons on labeled home screens</string>
     <string name="desktop_icon_align_sub">Fixes possible misalignment between large and regular icons on some devices</string>
+    <string name="desktop_app_anim">3D card app animation</string>
+    <string name="desktop_app_anim_sub">App windows open/close with a 3D tilted card that scales from/to the icon (instant)</string>
     <string name="entry_gallery">Gallery</string>
     <string name="sub_entry_gallery">Live Photo and details page style</string>
     <string name="entry_cc">Control center</string>
