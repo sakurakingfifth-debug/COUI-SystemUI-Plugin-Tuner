@@ -36,8 +36,15 @@ public final class LauncherAppTiltAnim {
     private static volatile boolean sEnabled;
     private static volatile long sCheckedAt;
     private static volatile int sScreenW;
+    /** 桌面开/关 App 动画进行中的时间窗（含原厂 0.9 缩放尾段与 FIV 浮层生命周期） */
+    private static volatile long sAnimActiveUntil;
+    /** 打开动画期间需要隐藏的异步图标图层（IconSurface）及时间窗 */
+    private static volatile SurfaceControl sHideIconSc;
+    private static volatile long sHideIconUntil;
     private static final AtomicInteger sLogs = new AtomicInteger();
     private static final AtomicInteger sErrLogs = new AtomicInteger();
+    private static final AtomicInteger sFivLogs = new AtomicInteger();
+    private static final AtomicInteger sIconLogs = new AtomicInteger();
     private static boolean sInstalled;
     private static ClassLoader sCl;
     private static final ThreadLocal<Spec> TL = new ThreadLocal<>();
@@ -67,7 +74,7 @@ public final class LauncherAppTiltAnim {
         } catch (Throwable t) {
             log("app context hook failed: " + t);
         }
-        boolean okO79 = false, okK79 = false, okOma = false;
+        boolean okO79 = false, okK79 = false, okOma = false, okDrag = false, okFiv = false, okStart = false, okIcon = false;
         try {
             okO79 = hookO79(cl);
         } catch (Throwable t) {
@@ -83,7 +90,149 @@ public final class LauncherAppTiltAnim {
         } catch (Throwable t) {
             log("hookOmaRadius failed: " + t);
         }
-        log("installed o79=" + okO79 + " k79=" + okK79 + " omaRadius=" + okOma);
+        try {
+            okDrag = hookDragLayerScale();
+        } catch (Throwable t) {
+            log("hookDragLayerScale failed: " + t);
+        }
+        try {
+            okFiv = hookFloatingIcon(cl);
+        } catch (Throwable t) {
+            log("hookFloatingIcon failed: " + t);
+        }
+        try {
+            okStart = hookTransitionStart(cl);
+        } catch (Throwable t) {
+            log("hookTransitionStart failed: " + t);
+        }
+        try {
+            okIcon = hookIconSurface(cl);
+        } catch (Throwable t) {
+            log("hookIconSurface failed: " + t);
+        }
+        log("installed o79=" + okO79 + " k79=" + okK79 + " omaRadius=" + okOma
+                + " drag=" + okDrag + " fiv=" + okFiv + " start=" + okStart + " icon=" + okIcon);
+    }
+
+    private static void markAnimActive(long durationMs) {
+        long until = android.os.SystemClock.uptimeMillis() + durationMs;
+        if (until > sAnimActiveUntil) sAnimActiveUntil = until;
+    }
+
+    private static boolean hookTransitionStart(ClassLoader cl) throws Exception {
+        Class<?> helper = Class.forName("com.android.launcher3.anim.OplusLauncherAppTransitionHelper", false, cl);
+        boolean hooked = false;
+        for (final Method m : helper.getDeclaredMethods()) {
+            String name = m.getName();
+            if (!name.equals("startAppLaunchWindowAnim") && !name.equals("startAppCloseWindowAnim")) continue;
+            XposedBridge.hookMethod(m, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    if (isOn()) markAnimActive(620L);
+                }
+            });
+            hooked = true;
+        }
+        return hooked;
+    }
+
+    /**
+     * 背景不再缩放：原厂在 开/关 App 时把 OplusDragLayer 从 1.0 缩到 0.9（关闭时再 0.9→1），
+     * 参考视频里背景是原地虚化不缩放；这里在动画时间窗内把 OplusDragLayer 的缩放钉回 1.0。
+     */
+    private static boolean hookDragLayerScale() {
+        XC_MethodHook hook = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam p) {
+                try {
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (now > sAnimActiveUntil) return;
+                    Object self = p.thisObject;
+                    if (self == null) return;
+                    if (!self.getClass().getName().equals("com.android.launcher3.OplusDragLayer")) return;
+                    if (!isOn()) return;
+                    p.args[0] = 1.0f;
+                } catch (Throwable ignored) {}
+            }
+        };
+        XposedBridge.hookAllMethods(android.view.View.class, "setScaleX", hook);
+        XposedBridge.hookAllMethods(android.view.View.class, "setScaleY", hook);
+        return true;
+    }
+
+    /**
+     * 关闭打开 App 时的浮空图标过渡（冷启动白底卡片上叠着放大图标/图标从 Dock 飞入）：
+     * 跳过打开动画的 FloatingIconViewContainer.begin(..., isOpenAnim=true)，卡片直接自图标位置展开；
+     * 关闭动画仍保留图标落回 Dock 的过渡。
+     */
+    private static boolean hookFloatingIcon(ClassLoader cl) throws Exception {
+        Class<?> c = Class.forName("com.android.launcher3.views.FloatingIconViewContainer", false, cl);
+        for (final Method m : c.getDeclaredMethods()) {
+            if (!m.getName().equals("begin") || m.getParameterCount() != 3) continue;
+            XposedBridge.hookMethod(m, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        boolean openAnim = p.args[2] instanceof Boolean && (Boolean) p.args[2];
+                        if (!openAnim || !isOn()) return;
+                        p.setResult(null);
+                        if (sFivLogs.incrementAndGet() <= 6) log("skip FIV floating icon on open");
+                    } catch (Throwable t) {
+                        err("FIC.begin", t);
+                    }
+                }
+            });
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 关闭打开动画的异步图标浮层（IconSurface，Dock/桌面图标走 OplusBubbleTextView 异步路径时，
+     * 除了 FIV 之外还会在任务卡片上方画一层放大的应用图标）。在 IconSurfaceSession.c 首次显示时
+     * 记下该图层的 SurfaceControl，并在动画时间窗内把它的 alpha 压成 0；关闭动画不受影响。
+     */
+    private static boolean hookIconSurface(ClassLoader cl) throws Exception {
+        final Class<?> session = Class.forName("com.android.launcher3.anim.iconsurfacemanager.api.IconSurfaceSession", false, cl);
+        final Class<?> omaC = load(cl, "oma");
+        boolean okC = false;
+        for (final Method m : session.getDeclaredMethods()) {
+            if (!m.getName().equals("c") || m.getParameterCount() != 8) continue;
+            if (!java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
+            if (m.getParameterTypes()[6] != SurfaceControl.class) continue;
+            XposedBridge.hookMethod(m, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        if (!(p.args[2] instanceof Boolean) || !(Boolean) p.args[2]) return;
+                        if (!isOn()) return;
+                        Object sc = p.args[6];
+                        if (!(sc instanceof SurfaceControl)) return;
+                        sHideIconSc = (SurfaceControl) sc;
+                        sHideIconUntil = android.os.SystemClock.uptimeMillis() + 1400L;
+                        if (sIconLogs.incrementAndGet() <= 4) log("hide async icon layer on open");
+                    } catch (Throwable t) {
+                        err("IconSurfaceSession.c", t);
+                    }
+                }
+            });
+            okC = true;
+            break;
+        }
+        boolean okB = false;
+        final Field fSc = field(omaC, "a");
+        for (final Method m : omaC.getDeclaredMethods()) {
+            if (!m.getName().equals("b") || m.getParameterCount() != 1 || m.getParameterTypes()[0] != float.class) continue;
+            XposedBridge.hookMethod(m, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        SurfaceControl hidden = sHideIconSc;
+                        if (hidden == null) return;
+                        if (android.os.SystemClock.uptimeMillis() > sHideIconUntil) return;
+                        if (fSc.get(p.thisObject) == hidden) p.args[0] = 0f;
+                    } catch (Throwable ignored) {}
+                }
+            });
+            okB = true;
+            break;
+        }
+        return okC && okB;
     }
 
     private static Class<?> load(ClassLoader cl, String name) throws ClassNotFoundException {
@@ -143,6 +292,7 @@ public final class LauncherAppTiltAnim {
                             TL.remove();
                             return;
                         }
+                        markAnimActive(420L);
                         Spec s = new Spec();
                         s.type = type;
                         s.scale = scale;
