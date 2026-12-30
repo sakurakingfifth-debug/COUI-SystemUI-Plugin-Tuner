@@ -284,8 +284,9 @@ public final class LauncherAppTiltAnim {
         if (screenW <= 0) screenW = 1272;
         float side = (screenW * 0.5f - card.centerX()) / (screenW * 0.40f);
         side = Math.max(-1f, Math.min(1f, side));
-        // 顶部更近、底部后仰收窄（远侧缩向透视消失点）；并随卡片偏离屏幕中心的方向补一点竖向轴倾斜
-        float thetaX = (float) Math.toRadians(-16.0f * tilt);
+        // 顶部更近（宽）、底部后仰收窄：与参考视频一致，也让卡片底边不会提前盖住底部导航条。
+        // w = 1 + z/D，RotX 正角让顶部(y<0)的 z<0（更近、放大），底部 z>0（更远、收窄）。
+        float thetaX = (float) Math.toRadians(16.0f * tilt);
         float phiY = (float) Math.toRadians(-9.0f * tilt * side);
         float psiZ = (float) Math.toRadians(2.2f * tilt * side);
         float distance = screenW * 0.62f;
