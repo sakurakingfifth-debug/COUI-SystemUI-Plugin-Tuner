@@ -18,7 +18,7 @@ public final class Const {
     public static final String K_DESKTOP_ICON_ALIGN = "fct_desktop_icon_align";
     /** 系统桌面 App 打开/退出 3D 卡片动画：缺失或0保持原厂；1开启。 */
     public static final String K_DESKTOP_APP_TILT = "fct_desktop_app_tilt";
-    /** 3D 卡片动画剧烈程度（百分比）：0–150，默认 100。 */
+    /** 3D 卡片动画剧烈程度（百分比）：0–200，默认 100。 */
     public static final String K_DESKTOP_APP_TILT_STRENGTH = "fct_desktop_app_tilt_strength";
     /** 设备空间识别国际版 OHealth 已配对的欧加手表/手环；缺失/0关闭，1开启。 */
     public static final String K_DEVICE_SPACE_WATCH_BRIDGE = "fct_device_space_watch_bridge";

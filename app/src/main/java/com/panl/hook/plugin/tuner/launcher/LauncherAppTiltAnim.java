@@ -39,7 +39,7 @@ public final class LauncherAppTiltAnim {
 
     private static volatile Context sApp;
     private static volatile boolean sEnabled;
-    /** 倾斜强度倍率（0–1.5），来自设置项百分比 / 100 */
+    /** 倾斜强度倍率（0–2.0），来自设置项百分比 / 100 */
     private static volatile float sStrengthK = 1f;
     private static volatile long sCheckedAt;
     private static volatile int sScreenW;
@@ -601,7 +601,7 @@ public final class LauncherAppTiltAnim {
         try {
             int pct = Settings.Global.getInt(ctx.getContentResolver(), Const.K_DESKTOP_APP_TILT_STRENGTH, 100);
             if (pct < 0) pct = 0;
-            else if (pct > 150) pct = 150;
+            else if (pct > 200) pct = 200;
             sStrengthK = pct / 100f;
         } catch (Throwable ignored) {
             sStrengthK = 1f;

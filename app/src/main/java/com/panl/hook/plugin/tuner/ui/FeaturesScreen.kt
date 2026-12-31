@@ -1681,7 +1681,7 @@ internal fun DesktopSection() {
         PrefToggleState(Prefs.getBool(ctx, Const.K_DESKTOP_APP_TILT, false))
     }
     var appAnimStrength by remember {
-        mutableIntStateOf(Prefs.getInt(ctx, Const.K_DESKTOP_APP_TILT_STRENGTH, 100).coerceIn(0, 150))
+        mutableIntStateOf(Prefs.getInt(ctx, Const.K_DESKTOP_APP_TILT_STRENGTH, 100).coerceIn(0, 200))
     }
     var num by remember { mutableIntStateOf(Prefs.getInt(ctx, "fct_desktop_num", 3)) }
 
@@ -1754,14 +1754,31 @@ internal fun DesktopSection() {
                 value = appAnimStrength,
                 enabled = appAnimToggle.checked,
                 min = 0,
-                max = 150,
+                max = 200,
                 suffix = "%",
                 step = 5,
                 showDivider = false
             ) {
                 appAnimStrength = it
-                Haptics.edgeIf(it, 0, 150)
+                Haptics.edgeIf(it, 0, 200)
                 Prefs.putGlobalAsync(ctx, Const.K_DESKTOP_APP_TILT_STRENGTH, it)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp)
+                    .padding(bottom = 8.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                com.panl.pui.PuiButton(
+                    text = stringResource(R.string.btn_reset),
+                    onClick = {
+                        appAnimStrength = 100
+                        Prefs.putGlobalAsync(ctx, Const.K_DESKTOP_APP_TILT_STRENGTH, 100)
+                    },
+                    style = com.panl.pui.PuiButtonStyle.Text,
+                    enabled = appAnimToggle.checked && appAnimStrength != 100
+                )
             }
         }
     }
