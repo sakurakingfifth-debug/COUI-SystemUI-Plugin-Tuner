@@ -941,8 +941,9 @@ public final class NotificationLargeClockHook {
         boolean moduleActive = Math.abs(moduleDx) > 0.5f;
         boolean nativePrimary = !moduleActive && s.nativeHorizontal && Math.abs(nativeDx) > 1.5f;
         float panelDx = nativePrimary ? nativeDx : (moduleActive ? moduleDx : 0f);
-        // 通知页整页被滑出屏幕（切到控制中心）：直接压掉玻璃叠层，不在磁贴页上留残影。
-        boolean pageOffScreen = screenW > 0 && Math.abs(nativeDx) > screenW * 0.72f;
+        // 52.54：只有通知页整页真正离开屏幕（横向位移接近整屏）才压掉玻璃叠层。旧阈值 0.72
+        // 会在慢速横滑/停在半途时让仍可见的大钟突然消失；现在全程跟随页面平移滑出屏幕。
+        boolean pageOffScreen = screenW > 0 && Math.abs(panelDx) >= screenW - 2f;
         // 原生视图兜底：兄弟页（控制中心页）占满屏停稳=覆盖；alpha/scale 下降=上角下拉纵向淡出。
         int nativeSibling = nativeSiblingState(s.snapshotHost, screenW);
         boolean nativeCovered = nativeSibling == 1;
