@@ -922,11 +922,25 @@ public final class NotificationLargeClockHook {
                         clamp01(s.clockGrow + elapsed / (float) GLASS_GROW_MS));
             }
         }
-        // 横向切页读取两层位移：通知页整页 translationX，以及 COUI 渐进动画施加在
-        // 通知行/头部上的第二层位移。松手后原生会立刻把整页 translationX 归零，剩余位移
-        // 全部由第二层弹簧承载（返回通知页时还可能向右过冲），因此两层都必须算作横向进行中，
-        // 否则弹簧阶段大钟会提前停在原位而内容继续滑动。
-        float panelDx = ControlCentreModule.notificationPageTranslationX();
+        // 横向切页位移：优先读原生通知时钟在屏幕上的真实 X 位移（同时包含整页平移与 COUI 渐进
+        // 弹簧对头部的第二层位移，不依赖控制中心模块的开关状态/分页器内部字段，跨机型可靠）；
+        // 模块读数仅在原生位移尚未建立时兜底。
+        int[] loc = s.tmpLoc != null ? s.tmpLoc : (s.tmpLoc = new int[2]);
+        source.getLocationOnScreen(loc);
+        float screenX = loc[0];
+        float moduleDx = ControlCentreModule.notificationPageTranslationX();
+        if (Float.isNaN(s.pageRestX)) {
+            s.pageRestX = screenX - (Math.abs(moduleDx) > 0.5f ? moduleDx : 0f);
+        }
+        float nativeDx = screenX - s.pageRestX;
+        boolean nativePrimary = Math.abs(nativeDx) > 0.5f
+                && Math.abs(nativeDx) >= Math.abs(moduleDx) - 0.5f;
+        float panelDx = nativePrimary ? nativeDx : moduleDx;
+        int screenW = source.getResources().getDisplayMetrics().widthPixels;
+        // 通知页整页被滑出屏幕（切到控制中心）：直接压掉玻璃叠层，不在磁贴页上留残影。
+        boolean pageOffScreen = screenW > 0 && Math.abs(nativeDx) > screenW * 0.72f;
+        // 原生视图兜底：分页器里的兄弟页（控制中心页）已占满屏并停稳时同样压掉叠层。
+        boolean nativeCovered = nativeSiblingCovering(s.snapshotHost, screenW);
         View movingLayer = s.overlayLayer != null ? s.overlayLayer : big;
         if (movingLayer.getScrollX() != 0) movingLayer.scrollTo(0, 0);
         boolean controlCenterVisible = ControlCentreModule.isControlCenterVisible();
@@ -949,16 +963,24 @@ public final class NotificationLargeClockHook {
                 && Math.abs(settleSpring) > VERTICAL_SETTLE_SPRING_PX;
         if (!verticalFade && !verticalSettleHold) s.awaitingVerticalSettle = false;
         boolean overlaySuppressed = controlCenterMasking || verticalFade || verticalSettleHold
-                || detailShowing;
+                || detailShowing || pageOffScreen || nativeCovered;
         if (verticalFade || verticalSettleHold) s.clockGrow = 0f;
         float contentTx = 0f;
         if (s.snapshotHost != null && (s.snapshotWasActive || Math.abs(panelDx) > 0.5f)) {
             contentTx = notificationContentTranslationX(s);
         }
-        float horizontalOffset = panelDx + contentTx;
+        // 原生屏幕位移已经包含第二层弹簧，实时层不再重复叠加 contentTx。
+        float liveContentTx = nativePrimary ? 0f : contentTx;
+        float horizontalOffset = panelDx + liveContentTx;
         boolean horizontalMove = Math.abs(horizontalOffset) > 0.5f
-                && !controlCenterMasking && !verticalFade && !verticalSettleHold;
+                && !controlCenterMasking && !verticalFade && !verticalSettleHold
+                && !pageOffScreen && !nativeCovered;
         s.horizontalPresence = horizontalMove;
+        // 通知页稳定停在前台时刷新原生基准 X，旋转/分辨率变化或控件重建后自动重校。
+        if (!horizontalMove && !overlaySuppressed && !s.snapshotWasActive && !s.retreating
+                && progress >= 0.999f && s.reveal >= 1f && s.clockGrow >= 0.999f) {
+            s.pageRestX = screenX;
+        }
         if (horizontalMove) {
             // 横向滑回通知页（包括从桌面直接打开控制中心后再滑回来）时，通知页本身就是
             // 展开态：不能等原生 footer 进度/入场曲线从 0 慢慢淡入，否则大钟晚出现、
@@ -1012,7 +1034,7 @@ public final class NotificationLargeClockHook {
                         || (liveNativeRunning != null ? liveNativeRunning.booleanValue()
                         : now < s.snapshotHoldUntil);
                 if (liveHorizontalShowing) {
-                    float liveDx = panelDx + contentTx;
+                    float liveDx = panelDx + liveContentTx;
                     float travelLimit = big.horizontalTravelLimit();
                     float nodeTx = Math.max(-travelLimit, Math.min(travelLimit, liveDx));
                     big.setTranslationX(nodeTx);
@@ -1464,6 +1486,25 @@ public final class NotificationLargeClockHook {
         }
     }
 
+    /**
+     * 原生视图兜底：通知页在分页器里的兄弟页（控制中心页）已经占满屏并停稳时返回 true。
+     * 不依赖控制中心模块的开关状态或反射字段，模块未接管/字段改名时也能把大时钟叠层压住。
+     */
+    private static boolean nativeSiblingCovering(View page, int screenW) {
+        try {
+            if (page == null || screenW <= 0 || !(page.getParent() instanceof ViewGroup)) return false;
+            ViewGroup pager = (ViewGroup) page.getParent();
+            for (int i = 0; i < pager.getChildCount(); i++) {
+                View sibling = pager.getChildAt(i);
+                if (sibling == page || !sibling.isShown() || sibling.getVisibility() != View.VISIBLE) continue;
+                if (sibling.getAlpha() < 0.99f || Math.abs(sibling.getTranslationX()) > 0.5f) continue;
+                if (sibling.getWidth() >= screenW * 0.9f) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     private static View findShownById(View root, int id) {
         if (id == View.NO_ID) return null;
         if (root.getId() == id && root.isShown()) return root;
@@ -1878,6 +1919,8 @@ public final class NotificationLargeClockHook {
         boolean horizontalActive;
         float horizontalExit;
         long horizontalLastTime;
+        float pageRestX = Float.NaN;
+        int[] tmpLoc;
         boolean horizontalPresence;
         boolean awaitingVerticalSettle;
         boolean motionTickScheduled;
