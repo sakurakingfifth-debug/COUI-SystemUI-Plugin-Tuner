@@ -524,18 +524,26 @@ float4 composeWithInnerShadow(
 
 // Live backdrop fill: outside glyph coverage this opaque area replaces the raw backdrop
 // snapshot that RenderNode exposes inside the view bounds, using the same live scene.
+float4 liveBackdropSample(float2 fragCoord) {
+    return clamp(u_LiveBackdrop.eval(liveSceneCoord(fragCoord)), 0.0, 1.0);
+}
 float3 liveBackdropFill(float2 fragCoord) {
-    float3 c = float3(u_LiveBackdrop.eval(liveSceneCoord(fragCoord)).rgb);
-    return clamp(c, 0.0, 1.0);
+    return liveBackdropSample(fragCoord).rgb;
 }
 
 half4 liveOpaque(half4 premultipliedGlass, float2 fragCoord) {
-    float3 bg = liveBackdropFill(fragCoord);
-    return half4(premultipliedGlass.rgb + bg * (1.0 - premultipliedGlass.a), 1.0);
+    // 52.55：通知页背景尚未铺好（下拉刚露出桌面/收起末尾）时 backdrop 是透明的，
+    // 之前固定返回 alpha=1 会把透明底渲染成不透明黑块。这里让输出 alpha 跟随 backdrop，
+    // 背景透明时玻璃钟整体透明，露出桌面原生大时钟。
+    float4 backdrop = liveBackdropSample(fragCoord);
+    float visible = backdrop.a;
+    return half4(premultipliedGlass.rgb * visible + backdrop.rgb * (1.0 - premultipliedGlass.a),
+            visible);
 }
 
 half4 liveFill(float2 fragCoord) {
-    return half4(liveBackdropFill(fragCoord), 1.0);
+    float4 backdrop = liveBackdropSample(fragCoord);
+    return half4(backdrop.rgb, backdrop.a);
 }
 
 half4 glassMain(float2 fragCoord) {
@@ -646,9 +654,9 @@ half4 main(float2 viewportCoord) {
     float2 designCoord = viewportCoord - float2(u_LiveHorizontalOffset, 0.0);
     if (designCoord.x < 0.0 || designCoord.y < 0.0
             || designCoord.x >= u_resolution.x || designCoord.y >= u_resolution.y) {
-        // Backdrop RenderEffect exposes raw scene where shader alpha is zero. Always replace the
+        // Backdrop RenderEffect exposes raw scene where shader alpha is zero. Replace the
         // complete on-screen node rectangle with the live, blurred scene while the node is shifted.
-        return half4(liveBackdropFill(designCoord), 1.0);
+        return liveFill(designCoord);
     }
     return glassMain(designCoord);
 }
