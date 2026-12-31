@@ -35,7 +35,9 @@ final class NativeWidgets {
         private final GroupedSliderApi groupedSliders;
         private final Method created, deformation, inner, setListening;
         private final Method bindMedia, createMedia, recycleMedia;
-        private final Method setSliderRadius, sliderIcon, sliderSeekBar;
+        private final Method setSliderRadius, sliderIcon, sliderSeekBar, sliderSizeChanged;
+        private final Method sliderBgRadius, sliderBgWeight, sliderPadding, sliderUpdateRadius;
+        private final Method poolGlobalTheme, poolHighlightDefault, qsColorGlobalTheme;
         private final HorizontalSliderMaterial sliderMaterial;
         private final Method normalMediaLayout, mediaArtworkLighting, mediaBackground, mediaLaunchBounds, mediaLaunchGhost;
         private final Method inflateView, finishMediaInflation;
@@ -83,6 +85,19 @@ final class NativeWidgets {
             setSliderRadius = slider.getMethod("setCornerRadius", float.class);
             sliderIcon = slider.getMethod("getToggleView");
             sliderSeekBar = slider.getMethod("getSlider");
+            sliderSizeChanged = publicMethod(slider, "onSizeChanged",
+                    int.class, int.class, int.class, int.class);
+            Class<?> seekBar = sliderSeekBar.getReturnType();
+            sliderBgRadius = publicMethod(seekBar, "setBackgroundRadius", float.class);
+            sliderBgWeight = publicMethod(seekBar, "setBackgroundRoundCornerWeight", float.class);
+            sliderPadding = publicMethod(seekBar, "setPaddingVertical", float.class);
+            sliderUpdateRadius = publicMethod(seekBar, "updateBaseMixColorDrawableRadius", float.class);
+            poolGlobalTheme = optionalPublicMethod(loader, "com.oplus.systemui.qs.base.res.BaseQSResPool",
+                    "globalThemeApplied");
+            poolHighlightDefault = optionalPublicMethod(loader, "com.oplus.systemui.qs.base.res.StdQSResPool",
+                    "isHighlightDefaultShape");
+            qsColorGlobalTheme = optionalPublicMethod(loader, "com.oplus.systemui.qs.base.util.QsColorUtil",
+                    "isGlobalThemeApplied", Context.class);
             sliderMaterial = HorizontalSliderMaterial.resolve(loader);
             Class<?> normalMedia = loader.loadClass("com.oplus.systemui.qs.media.OplusQsNormalMediaPanelView");
             normalMediaLayout = normalMedia.getDeclaredMethod("updateCapsuleLayout");
@@ -155,11 +170,33 @@ final class NativeWidgets {
         void install(ControlCentreModule module, List<HookHandle> hooks) {
             installHorizontalSliderHooks(module, hooks);
             hooks.add(module.hook(setSliderRadius).intercept(chain -> {
-                Float widthProgress = sliderWidths.get(chain.getThisObject());
-                if (widthProgress == null || widthProgress == 0) return chain.proceed();
-                float stockRadius = (float) chain.getArg(0);
-                return chain.proceed(new Object[]{stockRadius * (1f - .21f * widthProgress)});
+                View layout = (View) chain.getThisObject();
+                Float widthProgress = sliderWidths.get(layout);
+                if (widthProgress != null && widthProgress != 0f) {
+                    float stockRadius = (float) chain.getArg(0);
+                    return chain.proceed(new Object[]{stockRadius * (1f - .21f * widthProgress)});
+                }
+                // 52.53：原生亮度/音量胶囊在“显示大小”调小后，圆角按当前 density 换算 dp，
+                // 而滑块尺寸仍按初始 density 固定，导致圆角比例改变。默认胶囊样式下按实际
+                // 宽度的一半固定圆角，与标准显示大小保持一致。
+                float pill = pillCornerRadius(layout);
+                if (pill > 0f) {
+                    Object result = chain.proceed(new Object[]{pill});
+                    pinPillCorner(layout, pill);
+                    return result;
+                }
+                return chain.proceed();
             }));
+            if (sliderSizeChanged != null) {
+                hooks.add(module.hook(sliderSizeChanged).intercept(chain -> {
+                    Object result = chain.proceed();
+                    if (chain.getThisObject() instanceof View layout) {
+                        float pill = pillCornerRadius(layout);
+                        if (pill > 0f) setSliderRadius.invoke(layout, pill);
+                    }
+                    return result;
+                }));
+            }
             hooks.add(module.hook(normalMediaLayout).intercept(chain -> {
                 MediaTileLayout layout = layoutOf(chain.getThisObject());
                 return layout != null && layout.usesCustomLayout() ? null : chain.proceed();
@@ -229,6 +266,42 @@ final class NativeWidgets {
                 }));
                 hooks.add(module.hook(mediaDebugEnabled).intercept(chain ->
                         Boolean.TRUE.equals(drawingYamadaAnimation.get()) ? false : chain.proceed()));
+            }
+        }
+
+        private float pillCornerRadius(View layout) {
+            String name = layout.getClass().getName();
+            boolean plugin = "com.oplus.systemui.plugins.qs.widget.OplusQsToggleSliderLayout".equals(name);
+            boolean stock = "com.oplus.systemui.qs.widget.OplusQsToggleSliderLayout".equals(name);
+            if (!plugin && !stock) return -1f;
+            if (layout.getParent() instanceof SliderFrame) return -1f;
+            try {
+                if (poolGlobalTheme != null && Boolean.TRUE.equals(poolGlobalTheme.invoke(null))) return -1f;
+                if (qsColorGlobalTheme != null
+                        && Boolean.TRUE.equals(qsColorGlobalTheme.invoke(null, layout.getContext()))) {
+                    return -1f;
+                }
+                if (stock && poolHighlightDefault != null
+                        && !Boolean.TRUE.equals(poolHighlightDefault.invoke(null))) {
+                    return -1f;
+                }
+            } catch (Throwable ignored) {
+                return -1f;
+            }
+            int width = layout.getWidth() > 0 ? layout.getWidth() : layout.getMeasuredWidth();
+            return width > 0 ? width / 2f : -1f;
+        }
+
+        private void pinPillCorner(View layout, float radius) {
+            try {
+                Object slider = sliderSeekBar.invoke(layout);
+                if (slider == null) return;
+                if (sliderBgRadius != null) sliderBgRadius.invoke(slider, radius);
+                if (sliderBgWeight != null) sliderBgWeight.invoke(slider, 1.0f);
+                if (sliderPadding != null) sliderPadding.invoke(slider, radius);
+                if (sliderUpdateRadius != null) sliderUpdateRadius.invoke(slider, radius);
+            } catch (Throwable error) {
+                Log.w(ControlCentreModule.TAG, "Unable to pin slider corner radius", error);
             }
         }
 
@@ -317,6 +390,23 @@ final class NativeWidgets {
             try {
                 return owner.getDeclaredMethod(name, parameters);
             } catch (NoSuchMethodException unavailable) {
+                return null;
+            }
+        }
+
+        private static Method publicMethod(Class<?> owner, String name, Class<?>... parameters) {
+            try {
+                return owner.getMethod(name, parameters);
+            } catch (ReflectiveOperationException | LinkageError unavailable) {
+                return null;
+            }
+        }
+
+        private static Method optionalPublicMethod(ClassLoader loader, String owner, String name,
+                Class<?>... parameters) {
+            try {
+                return publicMethod(loader.loadClass(owner), name, parameters);
+            } catch (ReflectiveOperationException | LinkageError unavailable) {
                 return null;
             }
         }
