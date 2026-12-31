@@ -335,6 +335,10 @@ public final class LauncherAppTiltAnim {
                             return;
                         }
                         markAnimActive(420L);
+                        // 52.58：打开应用时系统预启动的截图浮层（LauncherThumbSurface）在快速上滑回桌面时
+                        // 可能尚未释放；本模块只倾斜应用窗口，会把这张未倾斜的截图卡露在背后形成重影。
+                        // 关闭类动画开始时直接释放该预启动缩略图，只保留应用窗口本体。
+                        if (sStrengthK > 0f && isCloseType(type)) releasePrestartThumb();
                         Spec s = new Spec();
                         s.type = type;
                         s.scale = scale;
@@ -597,6 +601,34 @@ public final class LauncherAppTiltAnim {
     private static boolean isTargetType(String type) {
         for (String t : TYPES) if (t.equals(type)) return true;
         return false;
+    }
+
+    private static boolean isCloseType(String type) {
+        return "SWIPE_TO_HOME".equals(type) || "REMOTE_CLOSE_TO_HOME".equals(type)
+                || "PREDICTIVE_BACK_TO_HOME".equals(type);
+    }
+
+    private static Method sThumbGetter, sThumbRelease;
+    private static boolean sThumbTried;
+
+    /** 释放系统预启动3.0生成的 LauncherThumbSurface；没有则空操作。 */
+    private static void releasePrestartThumb() {
+        if (!sThumbTried) {
+            sThumbTried = true;
+            try {
+                Class<?> c = Class.forName(
+                        "com.android.launcher3.anim.ThumbSurfaceControlUtils", false, sCl);
+                sThumbGetter = c.getMethod("getSAppThumbSurfaceControl");
+                sThumbRelease = c.getMethod("forceReleaseThumbSurfaceIfNeeded");
+                sThumbRelease.setAccessible(true);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (sThumbGetter == null || sThumbRelease == null) return;
+        try {
+            if (sThumbGetter.invoke(null) != null) sThumbRelease.invoke(null);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static Context appContext() {
