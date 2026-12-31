@@ -1763,23 +1763,20 @@ internal fun DesktopSection() {
                 Haptics.edgeIf(it, 0, 200)
                 Prefs.putGlobalAsync(ctx, Const.K_DESKTOP_APP_TILT_STRENGTH, it)
             }
-            Box(
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.material3.FilledTonalButton(
+                onClick = {
+                    appAnimStrength = 100
+                    Prefs.putGlobalAsync(ctx, Const.K_DESKTOP_APP_TILT_STRENGTH, 100)
+                },
+                enabled = appAnimToggle.checked && appAnimStrength != 100,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp)
-                    .padding(bottom = 8.dp),
-                contentAlignment = Alignment.CenterEnd
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
-                com.panl.pui.PuiButton(
-                    text = stringResource(R.string.btn_reset),
-                    onClick = {
-                        appAnimStrength = 100
-                        Prefs.putGlobalAsync(ctx, Const.K_DESKTOP_APP_TILT_STRENGTH, 100)
-                    },
-                    style = com.panl.pui.PuiButtonStyle.Text,
-                    enabled = appAnimToggle.checked && appAnimStrength != 100
-                )
+                Text(stringResource(R.string.btn_reset))
             }
+            Spacer(Modifier.height(4.dp))
         }
     }
 }
