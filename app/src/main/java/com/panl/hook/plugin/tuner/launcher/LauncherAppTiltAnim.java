@@ -36,6 +36,8 @@ public final class LauncherAppTiltAnim {
      * （其 220 半径专为贴合屏幕圆角调校，普通圆形圆角在末段会露出屏幕圆角外的壁纸）。
      */
     private static final float TILT_END_SCALE = 0.98f;
+    /** 52.57：末段圆角预先从圆形(weight 2.0)平滑过渡到原厂超椭圆圆角，避免归位瞬间跳变。 */
+    private static final float CORNER_MORPH_START_SCALE = 0.92f;
 
     private static volatile Context sApp;
     private static volatile boolean sEnabled;
@@ -404,7 +406,7 @@ public final class LauncherAppTiltAnim {
         return false;
     }
 
-    private static Method sSet4x4, sSetMatrix2d, sSetCornerRadius;
+    private static Method sSet4x4, sSetMatrix2d, sSetCornerRadius, sSetCornerRadiusExt;
     private static boolean sSet4x4Tried;
 
     private static void resolveTxMethods() {
@@ -422,9 +424,17 @@ public final class LauncherAppTiltAnim {
                     && m.getParameterTypes()[0] == SurfaceControl.class && m.getParameterTypes()[1] == float.class) {
                 m.setAccessible(true);
                 sSetCornerRadius = m;
+            } else if (m.getName().equals("setCornerRadiusExt") && m.getParameterCount() == 4
+                    && m.getParameterTypes()[0] == SurfaceControl.class
+                    && m.getParameterTypes()[1] == float.class
+                    && m.getParameterTypes()[2] == float.class
+                    && m.getParameterTypes()[3] == int.class) {
+                m.setAccessible(true);
+                sSetCornerRadiusExt = m;
             }
         }
-        log("4x4=" + (sSet4x4 != null) + " matrix2d=" + (sSetMatrix2d != null) + " corner=" + (sSetCornerRadius != null));
+        log("4x4=" + (sSet4x4 != null) + " matrix2d=" + (sSetMatrix2d != null)
+                + " corner=" + (sSetCornerRadius != null) + " cornerExt=" + (sSetCornerRadiusExt != null));
     }
 
     private static void setCornerRadiusLegacy(SurfaceControl.Transaction txn, SurfaceControl sc, float r) throws Exception {
@@ -464,9 +474,27 @@ public final class LauncherAppTiltAnim {
                         if (s == null || s.scale <= 0f) return;
                         // 无透视（强度 0 或末段已回正）时走原厂超椭圆圆角，透视阶段用圆形圆角
                         if (sStrengthK <= 0f || s.scale >= TILT_END_SCALE) return;
-                        float radius = ((Float) p.args[0]) * Math.min(1f, s.scale);
+                        float stockRadius = (float) p.args[0];
+                        float radius = stockRadius * Math.min(1f, s.scale);
                         resolveTxMethods();
-                        if (sSetCornerRadius == null) {
+                        // 52.57：末段在透视归零前把圆形圆角(weight 2.0)平滑过渡到原厂超椭圆
+                        // 圆角(radius=args[0], weight=args[1], type=1)，与原厂 oma.f 参数连续衔接，
+                        // 避免 scale 到 0.98 时圆角半径和形状突然跳变。
+                        boolean nativeSmooth = p.args.length >= 3 && p.args[2] instanceof Number
+                                && ((Number) p.args[2]).intValue() == 2;
+                        boolean useExt = nativeSmooth && sSetCornerRadiusExt != null;
+                        float smoothWeight = 2.0f;
+                        if (useExt) {
+                            float nativeWeight = ((Number) p.args[1]).floatValue();
+                            if (s.scale > CORNER_MORPH_START_SCALE) {
+                                float t = (s.scale - CORNER_MORPH_START_SCALE)
+                                        / (TILT_END_SCALE - CORNER_MORPH_START_SCALE);
+                                t = Math.max(0f, Math.min(1f, t));
+                                t = t * t * (3f - 2f * t);
+                                radius += (stockRadius - radius) * t;
+                                smoothWeight = 2.0f + (nativeWeight - 2.0f) * t;
+                            }
+                        } else if (sSetCornerRadius == null) {
                             p.args[0] = radius;
                             return;
                         }
@@ -474,7 +502,16 @@ public final class LauncherAppTiltAnim {
                         SurfaceControl sc = (SurfaceControl) fSc.get(p.thisObject);
                         Object pma = fPma.get(p.thisObject);
                         SurfaceControl.Transaction txn = (SurfaceControl.Transaction) fTxn.get(pma);
-                        setCornerRadiusLegacy(txn, sc, radius);
+                        if (useExt) {
+                            try {
+                                // 与 oma.f 的 i==2 分支相同：setSmoothCornerRadius(sc, radius, weight, 1)
+                                sSetCornerRadiusExt.invoke(txn, sc, radius, smoothWeight, 1);
+                            } catch (Throwable t) {
+                                setCornerRadiusLegacy(txn, sc, radius);
+                            }
+                        } else {
+                            setCornerRadiusLegacy(txn, sc, radius);
+                        }
                     } catch (Throwable t) {
                         err("oma.f", t);
                     }
