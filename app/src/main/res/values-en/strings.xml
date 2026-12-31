@@ -57,6 +57,7 @@
     <string name="desktop_icon_align_sub">Fixes possible misalignment between large and regular icons on some devices</string>
     <string name="desktop_app_anim">3D card app animation</string>
     <string name="desktop_app_anim_sub">App windows open/close with a 3D tilted card that scales from/to the icon (instant)</string>
+    <string name="desktop_app_anim_strength">Animation intensity</string>
     <string name="entry_gallery">Gallery</string>
     <string name="sub_entry_gallery">Live Photo and details page style</string>
     <string name="entry_cc">Control center</string>

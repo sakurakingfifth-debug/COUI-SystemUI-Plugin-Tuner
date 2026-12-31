@@ -60,6 +60,7 @@
     <string name="desktop_icon_align_sub">优化部分设备可能出现的大小图标不对齐的问题</string>
     <string name="desktop_app_anim">3D 卡片应用动画</string>
     <string name="desktop_app_anim_sub">打开/退出应用时卡片带透视倾斜并缩放回图标，开关即时生效</string>
+    <string name="desktop_app_anim_strength">动画剧烈程度</string>
     <string name="entry_gallery">相册</string>
     <string name="sub_entry_gallery">实况照片与详情页样式</string>
     <string name="entry_cc">控制中心</string>

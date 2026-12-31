@@ -1680,6 +1680,9 @@ internal fun DesktopSection() {
     val appAnimToggle = remember {
         PrefToggleState(Prefs.getBool(ctx, Const.K_DESKTOP_APP_TILT, false))
     }
+    var appAnimStrength by remember {
+        mutableIntStateOf(Prefs.getInt(ctx, Const.K_DESKTOP_APP_TILT_STRENGTH, 100).coerceIn(0, 150))
+    }
     var num by remember { mutableIntStateOf(Prefs.getInt(ctx, "fct_desktop_num", 3)) }
 
     Column {
@@ -1742,8 +1745,24 @@ internal fun DesktopSection() {
                         if (appAnimToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
                     }
                 },
-                showDivider = false
+                showDivider = true
             )
+            PuiSliderRow(
+                icon = null,
+                vector = com.panl.pui.PuiSliderHorizontal,
+                label = stringResource(R.string.desktop_app_anim_strength),
+                value = appAnimStrength,
+                enabled = appAnimToggle.checked,
+                min = 0,
+                max = 150,
+                suffix = "%",
+                step = 5,
+                showDivider = false
+            ) {
+                appAnimStrength = it
+                Haptics.edgeIf(it, 0, 150)
+                Prefs.putGlobalAsync(ctx, Const.K_DESKTOP_APP_TILT_STRENGTH, it)
+            }
         }
     }
 }

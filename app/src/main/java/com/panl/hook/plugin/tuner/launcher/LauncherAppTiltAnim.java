@@ -39,6 +39,8 @@ public final class LauncherAppTiltAnim {
 
     private static volatile Context sApp;
     private static volatile boolean sEnabled;
+    /** 倾斜强度倍率（0–1.5），来自设置项百分比 / 100 */
+    private static volatile float sStrengthK = 1f;
     private static volatile long sCheckedAt;
     private static volatile int sScreenW;
     /** 桌面开/关 App 动画进行中的时间窗（含原厂 0.9 缩放尾段与 FIV 浮层生命周期） */
@@ -460,7 +462,8 @@ public final class LauncherAppTiltAnim {
                     try {
                         Spec s = TL.get();
                         if (s == null || s.scale <= 0f) return;
-                        if (s.scale >= TILT_END_SCALE) return; // 末段回正后走原厂超椭圆圆角，与屏幕圆角一致
+                        // 无透视（强度 0 或末段已回正）时走原厂超椭圆圆角，透视阶段用圆形圆角
+                        if (sStrengthK <= 0f || s.scale >= TILT_END_SCALE) return;
                         float radius = ((Float) p.args[0]) * Math.min(1f, s.scale);
                         resolveTxMethods();
                         if (sSetCornerRadius == null) {
@@ -491,8 +494,9 @@ public final class LauncherAppTiltAnim {
         // 原生启动 scale≈0.175、关闭末端 scale≈0.12：映射为 1→0 的倾斜强度。
         // 倾斜随 scale 连续减小到 TILT_END_SCALE 时正好归零（不是硬截断，不会出现底部瞬间外扩）；
         // 之后完全回到原厂仿射矩阵（4x4 透视行为 0，单应矩阵退化为单位矩阵）。
+        float k = sStrengthK;
         float tilt = 0f;
-        if (s.scale < TILT_END_SCALE) {
+        if (k > 0f && s.scale < TILT_END_SCALE) {
             tilt = Math.min(1.06f, (TILT_END_SCALE - s.scale) / (TILT_END_SCALE - 0.20f));
         }
         int screenW = screenWidth();
@@ -501,9 +505,10 @@ public final class LauncherAppTiltAnim {
         side = Math.max(-1f, Math.min(1f, side));
         // 顶部更近（宽）、底部后仰收窄：与参考视频一致，也让卡片底边不会提前盖住底部导航条。
         // w = 1 + z/D，RotX 正角让顶部(y<0)的 z<0（更近、放大），底部 z>0（更远、收窄）。
-        float thetaX = (float) Math.toRadians(16.0f * tilt);
-        float phiY = (float) Math.toRadians(-9.0f * tilt * side);
-        float psiZ = (float) Math.toRadians(2.2f * tilt * side);
+        float kt = tilt * k;
+        float thetaX = (float) Math.toRadians(16.0f * kt);
+        float phiY = (float) Math.toRadians(-9.0f * kt * side);
+        float psiZ = (float) Math.toRadians(2.2f * kt * side);
         float distance = screenW * 0.62f;
         float[] h = homography(card.centerX(), card.centerY(), thetaX, phiY, psiZ, distance);
         Matrix tiltM = new Matrix();
@@ -513,6 +518,7 @@ public final class LauncherAppTiltAnim {
         if (sLogs.get() < 16) {
             int id = sLogs.incrementAndGet();
             log("#" + id + " " + s.type + " scale=" + round(s.scale) + " tilt=" + round(tilt)
+                    + " k=" + round(k)
                     + " card=" + (int) card.left + "," + (int) card.top + "," + (int) card.right + "," + (int) card.bottom
                     + " side=" + round(side) + " h=" + round(h[1]) + "/" + round(h[7]) + "/" + round(h[8]));
         }
@@ -591,6 +597,14 @@ public final class LauncherAppTiltAnim {
             sEnabled = Settings.Global.getInt(ctx.getContentResolver(), Const.K_DESKTOP_APP_TILT, 0) != 0;
         } catch (Throwable ignored) {
             sEnabled = false;
+        }
+        try {
+            int pct = Settings.Global.getInt(ctx.getContentResolver(), Const.K_DESKTOP_APP_TILT_STRENGTH, 100);
+            if (pct < 0) pct = 0;
+            else if (pct > 150) pct = 150;
+            sStrengthK = pct / 100f;
+        } catch (Throwable ignored) {
+            sStrengthK = 1f;
         }
     }
 

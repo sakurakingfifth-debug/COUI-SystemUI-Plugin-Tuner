@@ -1,7 +1,7 @@
 minApiVersion=93
 targetApiVersion=100
 moduleName=COUI 插件调谐器
-moduleVersion=52.48
-moduleVersionCode=738
+moduleVersion=52.49
+moduleVersionCode=739
 moduleAuthor=panl
 moduleDescription=本插件主目的是给PUI Themed作辅助美化效果，但是也可以单独脱离PUI Themed使用。
