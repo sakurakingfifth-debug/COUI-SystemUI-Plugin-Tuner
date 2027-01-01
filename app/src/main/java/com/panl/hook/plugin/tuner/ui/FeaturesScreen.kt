@@ -164,6 +164,7 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
             Entry("camera", ctx.getString(R.string.lbl_camera_palette), "master palette camera 调色盘 大师模式 实验"),
             Entry("gallery", ctx.getString(R.string.lbl_pop_gallery), "gallery album export"),
             Entry("haptic", ctx.getString(R.string.entry_haptic), "vibration haptic motor 振感 振动 强度"),
+            Entry("gesture_more", ctx.getString(R.string.entry_gesture_more), "gesture four finger bubble 手势 四指 气泡 收拢 张开"),
             Entry("legacy", ctx.getString(R.string.entry_oldchip), "oldchip legacy performance blur 旧芯片 专场 模糊 性能"),
             Entry("feature", ctx.getString(R.string.entry_feature_completion), "feature aod texture 特性补全 全景 息屏 灵感 质感 视效 模糊 暗色 白名单 dark whitelist"),
             Entry("system_trim", ctx.getString(R.string.entry_system_software_trim), "system app trim clean 系统软件精简 精简 系统应用 软件商店"),
@@ -186,6 +187,7 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
     var galleryRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var desktopRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var hapticRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    var gestureMoreRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var legacyRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var featureRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var trimRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
@@ -205,7 +207,7 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
         "fluid", "gesture" -> sysuiLabel
         "gallery" -> galleryLabel
         "desktop" -> desktopLabel
-        "haptic" -> featuresLabel
+        "haptic", "gesture_more" -> featuresLabel
         "legacy" -> legacyLabel
         "feature" -> featureLabel
         "system_trim" -> trimLabel
@@ -312,6 +314,16 @@ private fun FeatureLanding(onOpen: (String, android.graphics.Rect?) -> Unit) {
                         showChevron = true,
                         modifier = Modifier.captureBounds { hapticRect = it },
                         onClick = { onOpen("haptic", hapticRect) }
+                    )
+                    com.panl.pui.PuiListRow(
+                        icon = null,
+                        vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_gesture_bubble),
+                        title = stringResource(R.string.entry_gesture_more),
+                        subtitle = stringResource(R.string.sub_entry_gesture_more),
+                        showDivider = true,
+                        showChevron = true,
+                        modifier = Modifier.captureBounds { gestureMoreRect = it },
+                        onClick = { onOpen("gesture_more", gestureMoreRect) }
                     )
                     com.panl.pui.PuiListRow(
                         icon = null,

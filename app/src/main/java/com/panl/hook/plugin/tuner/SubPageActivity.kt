@@ -27,6 +27,7 @@ import com.itgsa.animation.sharedview.ViewAnimationType
 import com.panl.hook.plugin.tuner.ui.ControlCentreSection
 import com.panl.hook.plugin.tuner.ui.FeatureCompletionSection
 import com.panl.hook.plugin.tuner.ui.GallerySection
+import com.panl.hook.plugin.tuner.ui.GestureSection
 import com.panl.hook.plugin.tuner.ui.HapticSection
 import com.panl.hook.plugin.tuner.ui.HomeSection
 import com.panl.hook.plugin.tuner.ui.LangSection
@@ -108,6 +109,7 @@ class SubPageActivity : ComponentActivity() {
         const val PAGE_MISC = "misc"
         const val PAGE_LANG = "lang"
         const val PAGE_HAPTIC = "haptic"
+        const val PAGE_GESTURE_MORE = "gesture_more"
     const val PAGE_LEGACY = "legacy"
     const val PAGE_FEATURE = "feature"
     const val PAGE_SYSTEM_TRIM = "system_trim"
@@ -132,6 +134,7 @@ private fun SubPageBody(
         SubPageActivity.PAGE_MISC -> stringResource(R.string.entry_misc)
         SubPageActivity.PAGE_LANG -> stringResource(R.string.entry_lang)
         SubPageActivity.PAGE_HAPTIC -> stringResource(R.string.entry_haptic)
+        SubPageActivity.PAGE_GESTURE_MORE -> stringResource(R.string.entry_gesture_more)
             SubPageActivity.PAGE_LEGACY -> stringResource(R.string.entry_oldchip)
             SubPageActivity.PAGE_FEATURE -> stringResource(R.string.entry_feature_completion)
             SubPageActivity.PAGE_SYSTEM_TRIM -> stringResource(R.string.entry_system_software_trim)
@@ -198,6 +201,10 @@ private fun SubPageBody(
             SubPageActivity.PAGE_HAPTIC -> item {
                 Spacer(Modifier.height(6.dp))
                 HapticSection()
+            }
+            SubPageActivity.PAGE_GESTURE_MORE -> item {
+                Spacer(Modifier.height(6.dp))
+                GestureSection()
             }
             SubPageActivity.PAGE_LEGACY -> item {
                 Spacer(Modifier.height(6.dp))

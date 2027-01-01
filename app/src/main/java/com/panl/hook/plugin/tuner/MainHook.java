@@ -138,6 +138,12 @@ public class MainHook implements IXposedHookLoadPackage {
             } catch (Throwable t) {
                 de.robv.android.xposed.XposedBridge.log("MainHook: DarkModeWhitelistHook install failed — " + t);
             }
+            // 四指气泡手势开启时，强制所有（包括非可调整大小）应用可进入气泡窗口。
+            try {
+                com.panl.hook.plugin.tuner.feature.AppBubbleGestureHook.installSystemServer(lp.classLoader);
+            } catch (Throwable t) {
+                de.robv.android.xposed.XposedBridge.log("MainHook: AppBubbleGesture system hook failed — " + t);
+            }
             return;
         }
         if ("com.oplus.pscanvas".equals(lp.packageName)) {
@@ -213,6 +219,12 @@ public class MainHook implements IXposedHookLoadPackage {
                 com.panl.hook.plugin.tuner.legacy.LegacyBlurHook.install(cl);
                 com.panl.hook.plugin.tuner.feature.FeatureRestore.hookSystemUi(cl);
                 com.panl.hook.plugin.tuner.feature.NotificationLargeClockHook.install(cl);
+                // 四指收拢/张开切换 Android 17 应用气泡模式（默认关闭，开关在「功能 → 手势」）。
+                try {
+                    com.panl.hook.plugin.tuner.feature.AppBubbleGestureHook.install(cl);
+                } catch (Throwable t) {
+                    XposedBridge.log("[FCT-BubbleGesture] install failed: " + t);
+                }
                 // 控制中心内嵌设备空间的手表磁贴：只在 SystemUI 进程中把桥接手表交给设备空间。
                 try {
                     com.panl.hook.plugin.tuner.wearable.DeviceSpaceWatchBridge.installControlCentre(cl);

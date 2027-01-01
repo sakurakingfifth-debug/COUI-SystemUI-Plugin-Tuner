@@ -197,6 +197,13 @@
     <string name="sub_entry_misc">DPI 等其它调整</string>
     <string name="entry_haptic">振动</string>
     <string name="sub_entry_haptic">触摸、通知、铃声强度</string>
+    <string name="entry_gesture_more">手势</string>
+    <string name="sub_entry_gesture_more">四指收拢进入气泡，四指张开退出</string>
+    <string name="grp_gesture_bubble">气泡模式</string>
+    <string name="gesture_bubble_on">四指手势切换气泡模式</string>
+    <string name="gesture_bubble_on_sub">四指收拢把当前应用收为气泡并展开，四指张开恢复全屏；开启后强制所有应用支持气泡模式</string>
+    <string name="gesture_bubble_blur_on">气泡模式背景模糊</string>
+    <string name="gesture_bubble_blur_on_sub">处于气泡模式时给背景添加模糊</string>
     <string name="grp_haptic">振动强度</string>
     <string name="grp_stack">最近任务</string>
     <string name="haptic_touch_ms">触摸振动时长</string>
