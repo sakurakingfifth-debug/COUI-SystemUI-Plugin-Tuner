@@ -80,11 +80,15 @@ public final class AppBubbleGestureHook {
 
     // SystemUI 侧设置缓存（间隔 350ms 重新读取）
     private static long sCheckedAt;
-    private static boolean sEnabled;
+    private static boolean sBubbleOn;
+    private static boolean sSmallOn;
     private static long sBlurCheckedAt;
     private static boolean sBlurEnabled;
     private static boolean sLoggedNoService;
     private static boolean sInputErrLogged;
+    private static ClassLoader sHostCl;
+    private static Method sFlexibleCheckMethod;
+    private static boolean sFlexLogged;
 
     // system_server 侧设置缓存
     private static long sSysCheckedAt;
@@ -103,6 +107,7 @@ public final class AppBubbleGestureHook {
             return;
         }
         sInstalled = true;
+        sHostCl = cl;
         ensureHandler();
         boolean controllerHooked = false;
         try {
@@ -173,7 +178,7 @@ public final class AppBubbleGestureHook {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
                         try {
-                            if (isEnabled()) param.setResult(Boolean.TRUE);
+                            if (isBubbleOn()) param.setResult(Boolean.TRUE);
                         } catch (Throwable ignored) {
                         }
                     }
@@ -194,7 +199,7 @@ public final class AppBubbleGestureHook {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
                         try {
-                            if (isEnabled()) param.setResult(Boolean.TRUE);
+                            if (isBubbleOn()) param.setResult(Boolean.TRUE);
                         } catch (Throwable ignored) {
                         }
                     }
@@ -240,6 +245,59 @@ public final class AppBubbleGestureHook {
             ok = true;
         } catch (Throwable t) {
             log("blur data hook failed: " + t);
+        }
+        // 气泡视图实际展开/收起时刷新模糊；最小化悬浮气泡时 data.isExpanded 仍可能为 true，不能只看数据层。
+        try {
+            Class<?> stack = Class.forName("com.android.wm.shell.bubbles.BubbleStackView", false, cl);
+            XC_MethodHook refresh = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    scheduleBubbleBlur();
+                }
+            };
+            XposedBridge.hookAllMethods(stack, "expand", refresh);
+            XposedBridge.hookAllMethods(stack, "animateCollapse", refresh);
+            ok = true;
+        } catch (Throwable t) {
+            log("blur stack hook failed: " + t);
+        }
+        try {
+            Class<?> bar = Class.forName("com.android.wm.shell.bubbles.bar.BubbleBarLayerView", false, cl);
+            XC_MethodHook refresh = new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    scheduleBubbleBlur();
+                }
+            };
+            XposedBridge.hookAllMethods(bar, "prepareExpandedView", refresh);
+            XposedBridge.hookAllMethods(bar, "collapse", refresh);
+            ok = true;
+        } catch (Throwable t) {
+            log("blur bar hook failed: " + t);
+        }
+        try {
+            Class<?> expanded = Class.forName("com.android.wm.shell.bubbles.BubbleExpandedView", false, cl);
+            XposedBridge.hookAllMethods(expanded, "setContentVisibility", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    scheduleBubbleBlur();
+                }
+            });
+            ok = true;
+        } catch (Throwable t) {
+            log("blur expanded hook failed: " + t);
+        }
+        try {
+            Class<?> barExpanded = Class.forName("com.android.wm.shell.bubbles.bar.BubbleBarExpandedView", false, cl);
+            XposedBridge.hookAllMethods(barExpanded, "setContentVisibility", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    scheduleBubbleBlur();
+                }
+            });
+            ok = true;
+        } catch (Throwable t) {
+            log("blur bar expanded hook failed: " + t);
         }
         return ok;
     }
@@ -293,8 +351,32 @@ public final class AppBubbleGestureHook {
     private static void applyBubbleBlur() {
         Object controller = sController;
         if (controller == null) return;
-        Object data = getField(controller, "mBubbleData");
-        boolean expanded = data != null && isBubbleUiExpanded(controller, data);
+        Object layer = getField(controller, "mLayerView");
+        boolean layerExp = false;
+        try {
+            layerExp = layer != null && callBool(layer, "isExpanded", new Class<?>[0]);
+        } catch (Throwable ignored) {
+        }
+        Object stack = getField(controller, "mStackView");
+        boolean stackExp = false;
+        try {
+            stackExp = stack != null && callBool(stack, "isExpanded", new Class<?>[0]);
+        } catch (Throwable ignored) {
+        }
+        // 最小化/收起到悬浮气泡时 data.isExpanded 可能仍为 true，BubbleStackView.mIsExpanded 也可能残留 true，
+        // 真正的展开状态要看展开内容是否可见。
+        boolean stackContentVisible = false;
+        if (stackExp) {
+            Object eb = getField(stack, "mExpandedBubble");
+            Object ev = eb != null ? callQuiet(eb, "getExpandedView", new Class<?>[0]) : null;
+            if (ev != null) {
+                try {
+                    stackContentVisible = callBool(ev, "getContentVisibility", new Class<?>[0]);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        boolean expanded = layerExp || (stackExp && stackContentVisible);
         boolean want = expanded && isBlurOn();
         Object paramsObj = getField(controller, "mWmLayoutParams");
         if (!(paramsObj instanceof WindowManager.LayoutParams)) return;
@@ -419,19 +501,45 @@ public final class AppBubbleGestureHook {
         }
     }
 
-    private static boolean isEnabled() {
+    /** 同时刷新气泡 / 小窗两个手势开关；两个都开时气泡优先，保证二选一。 */
+    private static void refreshModes() {
         long now = SystemClock.uptimeMillis();
-        if (sCheckedAt != 0L && now - sCheckedAt < 350L) return sEnabled;
-        Context ctx = AppCtx.current();
-        if (ctx == null) return false;
+        if (sCheckedAt != 0L && now - sCheckedAt < 350L) return;
         sCheckedAt = now;
+        Context ctx = AppCtx.current();
+        if (ctx == null) {
+            sBubbleOn = false;
+            sSmallOn = false;
+            return;
+        }
         try {
-            sEnabled = Settings.Global.getInt(ctx.getContentResolver(),
+            sBubbleOn = Settings.Global.getInt(ctx.getContentResolver(),
                     Const.K_APP_BUBBLE_GESTURE, 0) != 0;
         } catch (Throwable t) {
-            sEnabled = false;
+            sBubbleOn = false;
         }
-        return sEnabled;
+        try {
+            sSmallOn = Settings.Global.getInt(ctx.getContentResolver(),
+                    Const.K_APP_SMALLWINDOW_GESTURE, 0) != 0;
+        } catch (Throwable t) {
+            sSmallOn = false;
+        }
+        if (sBubbleOn) sSmallOn = false;
+    }
+
+    private static boolean isBubbleOn() {
+        refreshModes();
+        return sBubbleOn;
+    }
+
+    private static boolean isSmallOn() {
+        refreshModes();
+        return sSmallOn;
+    }
+
+    private static boolean isAnyModeOn() {
+        refreshModes();
+        return sBubbleOn || sSmallOn;
     }
 
     private static boolean isBlurOn() {
@@ -462,7 +570,7 @@ public final class AppBubbleGestureHook {
             return;
         }
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            if (!isEnabled()) {
+            if (!isAnyModeOn()) {
                 synchronized (LOCK) {
                     sTracking = false;
                     sConsumed = false;
@@ -484,7 +592,7 @@ public final class AppBubbleGestureHook {
             }
             return;
         }
-        if (!isEnabled()) {
+        if (!isAnyModeOn()) {
             synchronized (LOCK) {
                 sTracking = false;
             }
@@ -543,8 +651,13 @@ public final class AppBubbleGestureHook {
             @Override
             public void run() {
                 try {
-                    if (action == 1) enterBubble();
-                    else exitBubble();
+                    if (isSmallOn()) {
+                        if (action == 1) enterSmallWindow();
+                        else exitSmallWindow();
+                    } else {
+                        if (action == 1) enterBubble();
+                        else exitBubble();
+                    }
                 } catch (Throwable t) {
                     log("gesture action failed: " + t);
                 }
@@ -901,6 +1014,188 @@ public final class AppBubbleGestureHook {
 
     private static boolean isBubble(Object obj) {
         return obj != null && BUBBLE_CLASS.equals(obj.getClass().getName());
+    }
+
+    // ==================== ColorOS 小窗（FlexibleWindow） ====================
+
+    private static final int SMALL_RETRY_MAX = 5;
+    private static final long SMALL_RETRY_DELAY_MS = 300L;
+
+    private static void enterSmallWindow() {
+        enterSmallWindowAttempt(0);
+    }
+
+    private static void enterSmallWindowAttempt(int attempt) {
+        if (attempt > 0 && !isSmallOn()) return;
+        Object controller = sController;
+        if (controller == null) {
+            if (attempt == 0) log("small pinch: controller not ready");
+            return;
+        }
+        Context ctx = AppCtx.current();
+        if (ctx == null || !isInteractiveAndUnlocked(ctx)) return;
+        Object organizer = getField(controller, "mTaskOrganizer");
+        ActivityManager.RunningTaskInfo task = findFocusedTask(organizer);
+        if (task == null) {
+            if (attempt == 0) log("small pinch: no focused task");
+            return;
+        }
+        if (isFlexibleTask(task)) {
+            if (attempt == 0) log("small pinch: already smallwindow, skip");
+            return;
+        }
+        int mode = windowingMode(task);
+        int type = activityType(task);
+        if (mode != 1 || type != 1) {
+            if (attempt == 0) log("small pinch: skip mode=" + mode + " type=" + type);
+            return;
+        }
+        String pkg = packageOf(task);
+        if (pkg == null || pkg.isEmpty() || isExcludedPackage(pkg)) {
+            if (attempt == 0) log("small pinch: skip pkg=" + pkg);
+            return;
+        }
+        int taskId;
+        try {
+            taskId = XposedHelpers.getIntField(task, "taskId");
+        } catch (Throwable t) {
+            log("small pinch failed: " + t);
+            return;
+        }
+        boolean ok;
+        try {
+            ok = toggleFlexibleWindow(taskId);
+        } catch (Throwable t) {
+            log("small pinch failed: " + t);
+            return;
+        }
+        if (ok) {
+            log("small pinch -> smallwindow " + pkg + " task=" + taskId
+                    + (attempt > 0 ? " retry=" + attempt : ""));
+        } else if (attempt < SMALL_RETRY_MAX) {
+            scheduleSmallRetry(false, attempt + 1);
+        } else {
+            log("small pinch -> failed " + pkg + " task=" + taskId);
+        }
+    }
+
+    private static void exitSmallWindow() {
+        exitSmallWindowAttempt(0);
+    }
+
+    private static void exitSmallWindowAttempt(int attempt) {
+        if (attempt > 0 && !isSmallOn()) return;
+        Object controller = sController;
+        if (controller == null) {
+            if (attempt == 0) log("small spread: controller not ready");
+            return;
+        }
+        Context ctx = AppCtx.current();
+        if (ctx == null || !isInteractiveAndUnlocked(ctx)) return;
+        Object organizer = getField(controller, "mTaskOrganizer");
+        ActivityManager.RunningTaskInfo task = findFlexibleTask(organizer);
+        if (task == null) {
+            if (attempt == 0) log("small spread: no smallwindow task, skip");
+            return;
+        }
+        String pkg = packageOf(task);
+        int taskId;
+        try {
+            taskId = XposedHelpers.getIntField(task, "taskId");
+        } catch (Throwable t) {
+            log("small spread failed: " + t);
+            return;
+        }
+        boolean ok;
+        try {
+            ok = toggleFlexibleWindow(taskId);
+        } catch (Throwable t) {
+            log("small spread failed: " + t);
+            return;
+        }
+        if (ok) {
+            log("small spread -> fullscreen " + pkg + " task=" + taskId
+                    + (attempt > 0 ? " retry=" + attempt : ""));
+        } else if (attempt < SMALL_RETRY_MAX) {
+            scheduleSmallRetry(true, attempt + 1);
+        } else {
+            log("small spread -> failed " + pkg + " task=" + taskId);
+        }
+    }
+
+    private static void scheduleSmallRetry(final boolean exit, final int attempt) {
+        Handler h = ensureHandler();
+        if (h == null) return;
+        h.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (exit) exitSmallWindowAttempt(attempt);
+                    else enterSmallWindowAttempt(attempt);
+                } catch (Throwable t) {
+                    log("small retry failed: " + t);
+                }
+            }
+        }, SMALL_RETRY_DELAY_MS);
+    }
+
+    private static ActivityManager.RunningTaskInfo findFlexibleTask(Object organizer) {
+        if (organizer == null) return null;
+        try {
+            Object listObj = call(organizer, "getRunningTasks", new Class<?>[]{int.class}, 0);
+            if (listObj instanceof List) {
+                ActivityManager.RunningTaskInfo fallback = null;
+                for (Object o : (List<?>) listObj) {
+                    if (!(o instanceof ActivityManager.RunningTaskInfo)) continue;
+                    ActivityManager.RunningTaskInfo t = (ActivityManager.RunningTaskInfo) o;
+                    if (isFlexibleTask(t)) {
+                        if (isFocused(t)) return t;
+                        if (fallback == null) fallback = t;
+                    }
+                }
+                return fallback;
+            }
+        } catch (Throwable t) {
+            log("organizer flexible tasks failed: " + t);
+        }
+        return null;
+    }
+
+    private static boolean isFlexibleTask(ActivityManager.RunningTaskInfo task) {
+        if (task == null) return false;
+        try {
+            Method m = sFlexibleCheckMethod;
+            if (m == null) {
+                Class<?> cls = findClass("com.oplus.flexibletask.utils.FlexibleUtils", sHostCl);
+                if (cls == null) {
+                    if (!sFlexLogged) {
+                        sFlexLogged = true;
+                        log("FlexibleUtils not found");
+                    }
+                    return false;
+                }
+                m = cls.getMethod("isFlexibleTaskAndHasCaption", ActivityManager.RunningTaskInfo.class);
+                sFlexibleCheckMethod = m;
+            }
+            Object r = m.invoke(null, task);
+            return r instanceof Boolean && (Boolean) r;
+        } catch (Throwable t) {
+            if (!sFlexLogged) {
+                sFlexLogged = true;
+                log("isFlexibleTask failed: " + t);
+            }
+            return false;
+        }
+    }
+
+    private static boolean toggleFlexibleWindow(int taskId) throws Exception {
+        Class<?> cls = findClass("com.oplus.flexiblewindow.FlexibleWindowManager", sHostCl);
+        if (cls == null) throw new ClassNotFoundException("FlexibleWindowManager");
+        Object inst = cls.getMethod("getInstance").invoke(null);
+        Method m = cls.getMethod("toggleFlexibleWindow", android.app.Activity.class,
+                int.class, boolean.class, boolean.class);
+        Object r = m.invoke(inst, null, taskId, true, false);
+        return r instanceof Boolean && (Boolean) r;
     }
 
     // ==================== system_server 安装：强制所有应用可进气泡 ====================

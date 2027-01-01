@@ -17,7 +17,10 @@ import com.panl.pui.PuiGroup
 import com.panl.pui.PuiSwitchRow
 
 /**
- * 手势页：四指收拢 / 张开切换 Android 17 应用气泡模式，以及气泡模式背景模糊。
+ * 手势页：
+ *  - 四指手势切换 Android 17 应用气泡模式（开启时强制所有应用支持气泡）
+ *  - 气泡模式背景模糊
+ *  - 四指手势切换 ColorOS 小窗（与气泡模式二选一，开启任一个会自动关闭另一个）
  * 设置写入 Settings.Global，由 SystemUI（和 system_server 的强制支持钩子）读取。
  */
 @Composable
@@ -29,6 +32,9 @@ internal fun GestureSection() {
     }
     val blurToggle = remember {
         PrefToggleState(Prefs.getBool(ctx, Const.K_APP_BUBBLE_BLUR, false))
+    }
+    val smallToggle = remember {
+        PrefToggleState(Prefs.getBool(ctx, Const.K_APP_SMALLWINDOW_GESTURE, false))
     }
 
     Column {
@@ -42,12 +48,33 @@ internal fun GestureSection() {
                 showDivider = true,
                 onChange = { want ->
                     val token = bubbleToggle.request(want)
-                    Prefs.putGlobalAsync(
-                        ctx,
-                        Const.K_APP_BUBBLE_GESTURE,
-                        if (want) 1 else 0
-                    ) { r ->
-                        if (bubbleToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                    if (want) {
+                        // 与 ColorOS 小窗二选一：先写关闭小窗，再把气泡开关键放最后
+                        val otherToken = if (smallToggle.checked) smallToggle.request(false) else -1
+                        Prefs.putGlobalIntsAsync(
+                            ctx,
+                            arrayOf(Const.K_APP_SMALLWINDOW_GESTURE, Const.K_APP_BUBBLE_GESTURE),
+                            intArrayOf(0, 1)
+                        ) { r ->
+                            if (r == Prefs.OK) {
+                                bubbleToggle.settle(token, true, Prefs.OK)
+                                if (otherToken >= 0) smallToggle.settle(otherToken, false, Prefs.OK)
+                            } else {
+                                if (bubbleToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                                if (otherToken >= 0) {
+                                    smallToggle.settle(otherToken, false, Prefs.OK)
+                                    smallToggle.settle(
+                                        otherToken,
+                                        Prefs.getBool(ctx, Const.K_APP_SMALLWINDOW_GESTURE, false),
+                                        Prefs.OK
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Prefs.putGlobalAsync(ctx, Const.K_APP_BUBBLE_GESTURE, 0) { r ->
+                            if (bubbleToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                        }
                     }
                 }
             )
@@ -57,7 +84,7 @@ internal fun GestureSection() {
                 title = stringResource(R.string.gesture_bubble_blur_on),
                 subtitle = stringResource(R.string.gesture_bubble_blur_on_sub),
                 checked = blurToggle.checked,
-                showDivider = false,
+                showDivider = true,
                 onChange = { want ->
                     val token = blurToggle.request(want)
                     Prefs.putGlobalAsync(
@@ -66,6 +93,45 @@ internal fun GestureSection() {
                         if (want) 1 else 0
                     ) { r ->
                         if (blurToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                    }
+                }
+            )
+            PuiSwitchRow(
+                icon = null,
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_gesture_smallwindow),
+                title = stringResource(R.string.gesture_smallwindow_on),
+                subtitle = stringResource(R.string.gesture_smallwindow_on_sub),
+                checked = smallToggle.checked,
+                showDivider = false,
+                onChange = { want ->
+                    val token = smallToggle.request(want)
+                    if (want) {
+                        // 与气泡模式二选一：先写关闭气泡，再把小窗开关键放最后
+                        val otherToken = if (bubbleToggle.checked) bubbleToggle.request(false) else -1
+                        Prefs.putGlobalIntsAsync(
+                            ctx,
+                            arrayOf(Const.K_APP_BUBBLE_GESTURE, Const.K_APP_SMALLWINDOW_GESTURE),
+                            intArrayOf(0, 1)
+                        ) { r ->
+                            if (r == Prefs.OK) {
+                                smallToggle.settle(token, true, Prefs.OK)
+                                if (otherToken >= 0) bubbleToggle.settle(otherToken, false, Prefs.OK)
+                            } else {
+                                if (smallToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                                if (otherToken >= 0) {
+                                    bubbleToggle.settle(otherToken, false, Prefs.OK)
+                                    bubbleToggle.settle(
+                                        otherToken,
+                                        Prefs.getBool(ctx, Const.K_APP_BUBBLE_GESTURE, false),
+                                        Prefs.OK
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Prefs.putGlobalAsync(ctx, Const.K_APP_SMALLWINDOW_GESTURE, 0) { r ->
+                            if (smallToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                        }
                     }
                 }
             )

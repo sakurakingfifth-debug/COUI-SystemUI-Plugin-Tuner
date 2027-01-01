@@ -34,6 +34,7 @@ object FirstRun {
         "fct_stack_haptic",
         Const.K_APP_BUBBLE_GESTURE,
         Const.K_APP_BUBBLE_BLUR,
+        Const.K_APP_SMALLWINDOW_GESTURE,
         Const.K_CAMERA_PALETTE
     )
 

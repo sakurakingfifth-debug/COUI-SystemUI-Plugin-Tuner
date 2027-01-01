@@ -158,11 +158,13 @@
     <string name="sub_entry_haptic">Touch, notification and ringtone strength</string>
     <string name="entry_gesture_more">Gestures</string>
     <string name="sub_entry_gesture_more">Four-finger pinch for app bubbles</string>
-    <string name="grp_gesture_bubble">Bubble mode</string>
+    <string name="grp_gesture_bubble">Gesture modes</string>
     <string name="gesture_bubble_on">Four-finger bubble gesture</string>
-    <string name="gesture_bubble_on_sub">Pinch in with four fingers to bubble and expand the current app; spread out to restore full screen. When on, all apps are forced to support bubble mode</string>
+    <string name="gesture_bubble_on_sub">Pinch in to bubble, spread out to restore full screen</string>
     <string name="gesture_bubble_blur_on">Blur background in bubble mode</string>
-    <string name="gesture_bubble_blur_on_sub">Add background blur while a bubble is open</string>
+    <string name="gesture_bubble_blur_on_sub">Blur background while bubble is open</string>
+    <string name="gesture_smallwindow_on">Four-finger ColorOS small window gesture</string>
+    <string name="gesture_smallwindow_on_sub">Pinch in for a small window, spread out to restore full screen</string>
     <string name="grp_haptic">Vibration strength</string>
     <string name="grp_stack">Recents</string>
     <string name="haptic_touch_ms">Touch vibration duration</string>
