@@ -204,6 +204,8 @@
     <string name="gesture_bubble_on_sub">四指收拢进气泡，张开恢复全屏</string>
     <string name="gesture_bubble_blur_on">气泡模式背景模糊</string>
     <string name="gesture_bubble_blur_on_sub">气泡展开时模糊背景</string>
+    <string name="gesture_bubble_icon_pack_on">气泡图标跟随桌面图标包</string>
+    <string name="gesture_bubble_icon_pack_on_sub">同步桌面图标样式并去除白边</string>
     <string name="gesture_smallwindow_on">四指手势切换 ColorOS 小窗</string>
     <string name="gesture_smallwindow_on_sub">四指收拢进小窗，张开恢复全屏</string>
     <string name="grp_haptic">振动强度</string>

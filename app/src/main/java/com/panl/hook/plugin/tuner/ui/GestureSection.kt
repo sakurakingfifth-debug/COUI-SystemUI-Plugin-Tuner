@@ -33,6 +33,9 @@ internal fun GestureSection() {
     val blurToggle = remember {
         PrefToggleState(Prefs.getBool(ctx, Const.K_APP_BUBBLE_BLUR, false))
     }
+    val iconPackToggle = remember {
+        PrefToggleState(Prefs.getBool(ctx, Const.K_APP_BUBBLE_ICON_PACK, false))
+    }
     val smallToggle = remember {
         PrefToggleState(Prefs.getBool(ctx, Const.K_APP_SMALLWINDOW_GESTURE, false))
     }
@@ -93,6 +96,24 @@ internal fun GestureSection() {
                         if (want) 1 else 0
                     ) { r ->
                         if (blurToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
+                    }
+                }
+            )
+            PuiSwitchRow(
+                icon = null,
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_gesture_bubble),
+                title = stringResource(R.string.gesture_bubble_icon_pack_on),
+                subtitle = stringResource(R.string.gesture_bubble_icon_pack_on_sub),
+                checked = iconPackToggle.checked,
+                showDivider = true,
+                onChange = { want ->
+                    val token = iconPackToggle.request(want)
+                    Prefs.putGlobalAsync(
+                        ctx,
+                        Const.K_APP_BUBBLE_ICON_PACK,
+                        if (want) 1 else 0
+                    ) { r ->
+                        if (iconPackToggle.settle(token, want, r)) showSaveFailure(appCtx, r)
                     }
                 }
             )

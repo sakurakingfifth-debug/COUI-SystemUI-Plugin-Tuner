@@ -35,6 +35,7 @@ object FirstRun {
         Const.K_APP_BUBBLE_GESTURE,
         Const.K_APP_BUBBLE_BLUR,
         Const.K_APP_SMALLWINDOW_GESTURE,
+        Const.K_APP_BUBBLE_ICON_PACK,
         Const.K_CAMERA_PALETTE
     )
 

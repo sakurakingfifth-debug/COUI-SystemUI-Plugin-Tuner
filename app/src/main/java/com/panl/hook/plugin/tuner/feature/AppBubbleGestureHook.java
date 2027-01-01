@@ -6,6 +6,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.database.ContentObserver;
+import android.graphics.drawable.Drawable;
 import android.os.Binder;
 import android.os.Handler;
 import android.os.IBinder;
@@ -84,6 +85,9 @@ public final class AppBubbleGestureHook {
     private static boolean sSmallOn;
     private static long sBlurCheckedAt;
     private static boolean sBlurEnabled;
+    private static long sIconPackCheckedAt;
+    private static boolean sIconPackEnabled;
+    private static boolean sIconPackErrLogged;
     private static boolean sLoggedNoService;
     private static boolean sInputErrLogged;
     private static ClassLoader sHostCl;
@@ -134,7 +138,9 @@ public final class AppBubbleGestureHook {
         }
         boolean forceHooked = hookForceAll(cl);
         boolean blurHooked = hookBubbleBlur(cl);
-        log("installed controller=" + controllerHooked + " force=" + forceHooked + " blur=" + blurHooked);
+        boolean iconPackHooked = hookBubbleIconPack(cl);
+        log("installed controller=" + controllerHooked + " force=" + forceHooked
+                + " blur=" + blurHooked + " iconPack=" + iconPackHooked);
         ensureInputMonitor(0);
     }
 
@@ -300,6 +306,51 @@ public final class AppBubbleGestureHook {
             log("blur bar expanded hook failed: " + t);
         }
         return ok;
+    }
+
+    /**
+     * 气泡顶部图标跟随系统桌面图标包样式：
+     * PackageManagerBubbleAppInfoProvider.resolveAppInfo 默认用 Icon.createWithResource 加载原始图标，
+     * 绕过 Oplus 主题图标引擎；这里在开关开启时改用 applicationInfo.loadUnbadgedIcon() 得到的主题图标。
+     */
+    private static boolean hookBubbleIconPack(ClassLoader cl) {
+        try {
+            Class<?> provider = Class.forName(
+                    "com.android.wm.shell.bubbles.appinfo.PackageManagerBubbleAppInfoProvider", false, cl);
+            Class<?> infoCls = Class.forName(
+                    "com.android.wm.shell.bubbles.appinfo.BubbleAppInfo", false, cl);
+            final java.lang.reflect.Constructor<?> ctor = infoCls.getConstructor(
+                    String.class, Drawable.class, Drawable.class, android.os.UserHandle.class);
+            XposedBridge.hookAllMethods(provider, "resolveAppInfo", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (!isIconPackOn()) return;
+                    try {
+                        Object info = param.getResult();
+                        if (info == null) return;
+                        Object badge = call(info, "getBadgeIcon", new Class<?>[0]);
+                        if (!(badge instanceof Drawable)) return;
+                        Object name = callQuiet(info, "getAppName", new Class<?>[0]);
+                        Object user = callQuiet(info, "getUser", new Class<?>[0]);
+                        if (!(user instanceof android.os.UserHandle)) return;
+                        Object replaced = ctor.newInstance(
+                                name instanceof String ? name : null,
+                                badge, badge, user);
+                        param.setResult(replaced);
+                    } catch (Throwable t) {
+                        if (!sIconPackErrLogged) {
+                            sIconPackErrLogged = true;
+                            log("bubble icon pack replace failed: " + t);
+                        }
+                    }
+                }
+            });
+            log("icon pack hook installed");
+            return true;
+        } catch (Throwable t) {
+            log("icon pack hook failed: " + t);
+            return false;
+        }
     }
 
     private static void registerBlurObserver(Object controller) {
@@ -555,6 +606,21 @@ public final class AppBubbleGestureHook {
             sBlurEnabled = false;
         }
         return sBlurEnabled;
+    }
+
+    private static boolean isIconPackOn() {
+        long now = SystemClock.uptimeMillis();
+        if (sIconPackCheckedAt != 0L && now - sIconPackCheckedAt < 350L) return sIconPackEnabled;
+        Context ctx = AppCtx.current();
+        if (ctx == null) return false;
+        sIconPackCheckedAt = now;
+        try {
+            sIconPackEnabled = Settings.Global.getInt(ctx.getContentResolver(),
+                    Const.K_APP_BUBBLE_ICON_PACK, 0) != 0;
+        } catch (Throwable t) {
+            sIconPackEnabled = false;
+        }
+        return sIconPackEnabled;
     }
 
     private static void onGlobalInputEvent(InputEvent event) {

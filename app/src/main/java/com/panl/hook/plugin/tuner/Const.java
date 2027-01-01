@@ -26,6 +26,8 @@ public final class Const {
     public static final String K_APP_BUBBLE_BLUR = "fct_app_bubble_blur";
     /** 四指收拢/张开进入退出 ColorOS 小窗：缺失或 0 关闭，1 开启；与气泡手势二选一。 */
     public static final String K_APP_SMALLWINDOW_GESTURE = "fct_app_smallwindow_gesture";
+    /** 气泡顶部图标跟随系统桌面图标包样式并优化白边：缺失或 0 关闭，1 开启。 */
+    public static final String K_APP_BUBBLE_ICON_PACK = "fct_app_bubble_icon_pack";
     /** 设备空间识别国际版 OHealth 已配对的欧加手表/手环；缺失/0关闭，1开启。 */
     public static final String K_DEVICE_SPACE_WATCH_BRIDGE = "fct_device_space_watch_bridge";
     /**

@@ -163,6 +163,8 @@
     <string name="gesture_bubble_on_sub">Pinch in to bubble, spread out to restore full screen</string>
     <string name="gesture_bubble_blur_on">Blur background in bubble mode</string>
     <string name="gesture_bubble_blur_on_sub">Blur background while bubble is open</string>
+    <string name="gesture_bubble_icon_pack_on">Bubble icons follow icon pack</string>
+    <string name="gesture_bubble_icon_pack_on_sub">Use launcher icon style and remove white borders</string>
     <string name="gesture_smallwindow_on">Four-finger ColorOS small window gesture</string>
     <string name="gesture_smallwindow_on_sub">Pinch in for a small window, spread out to restore full screen</string>
     <string name="grp_haptic">Vibration strength</string>
