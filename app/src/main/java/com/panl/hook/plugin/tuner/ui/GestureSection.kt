@@ -44,7 +44,7 @@ internal fun GestureSection() {
         PuiGroup(title = stringResource(R.string.grp_gesture_bubble)) {
             PuiSwitchRow(
                 icon = null,
-                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_gesture_bubble),
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_gesture_mode_bubble),
                 title = stringResource(R.string.gesture_bubble_on),
                 subtitle = stringResource(R.string.gesture_bubble_on_sub),
                 checked = bubbleToggle.checked,
@@ -83,7 +83,7 @@ internal fun GestureSection() {
             )
             PuiSwitchRow(
                 icon = null,
-                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_gesture_bubble),
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_gesture_mode_blur),
                 title = stringResource(R.string.gesture_bubble_blur_on),
                 subtitle = stringResource(R.string.gesture_bubble_blur_on_sub),
                 checked = blurToggle.checked,
@@ -101,7 +101,7 @@ internal fun GestureSection() {
             )
             PuiSwitchRow(
                 icon = null,
-                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_gesture_bubble),
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_gesture_mode_iconpack),
                 title = stringResource(R.string.gesture_bubble_icon_pack_on),
                 subtitle = stringResource(R.string.gesture_bubble_icon_pack_on_sub),
                 checked = iconPackToggle.checked,
@@ -119,7 +119,7 @@ internal fun GestureSection() {
             )
             PuiSwitchRow(
                 icon = null,
-                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_gesture_smallwindow),
+                vector = androidx.compose.ui.graphics.vector.ImageVector.vectorResource(R.drawable.ic_gesture_mode_smallwindow),
                 title = stringResource(R.string.gesture_smallwindow_on),
                 subtitle = stringResource(R.string.gesture_smallwindow_on_sub),
                 checked = smallToggle.checked,
